@@ -1881,5 +1881,21 @@
     "Markdown is supported.": "Markdown is supported.",
     "Formatting": "Formatting",
     "Upcoming Opportunities": "Upcoming Opportunities",
-    "Other opportunities": "Other opportunities"
+    "Other opportunities": "Other opportunities",
+    "Event groups": "Event groups",
+    "Event group": "Event group",
+    "No group": "No group",
+    "Add group": "Add group",
+    "Group name": "Group name",
+    "Move {{name}} up": "Move {{name}} up",
+    "Move {{name}} down": "Move {{name}} down",
+    "Edit {{name}}": "Edit {{name}}",
+    "Delete {{name}}": "Delete {{name}}",
+    "Delete this group? Its events will not be deleted; they will become ungrouped.": "Delete this group? Its events will not be deleted; they will become ungrouped.",
+    "No event groups yet. Events are listed without headings until you add one.": "No event groups yet. Events are listed without headings until you add one.",
+    "Show past events": "Show past events",
+    "{{count}} event": "{{count}} event",
+    "{{count}} event_plural": "{{count}} events",
+    "The groups changed; please try again.": "The groups changed; please try again.",
+    "Events": "Events"
 }

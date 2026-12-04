@@ -1880,5 +1880,21 @@
     "Markdown is supported.": "Le Markdown est pris en charge.",
     "Formatting": "Mise en forme",
     "Upcoming Opportunities": "Opportunités à venir",
-    "Other opportunities": "Autres opportunités"
+    "Other opportunities": "Autres opportunités",
+    "Event groups": "Groupes d'événements",
+    "Event group": "Groupe d'événements",
+    "No group": "Aucun groupe",
+    "Add group": "Ajouter un groupe",
+    "Group name": "Nom du groupe",
+    "Move {{name}} up": "Monter {{name}}",
+    "Move {{name}} down": "Descendre {{name}}",
+    "Edit {{name}}": "Modifier {{name}}",
+    "Delete {{name}}": "Supprimer {{name}}",
+    "Delete this group? Its events will not be deleted; they will become ungrouped.": "Supprimer ce groupe ? Ses événements ne seront pas supprimés ; ils ne seront plus regroupés.",
+    "No event groups yet. Events are listed without headings until you add one.": "Aucun groupe d'événements pour le moment. Les événements sont listés sans titres tant que vous n'en ajoutez pas.",
+    "Show past events": "Afficher les événements passés",
+    "{{count}} event": "{{count}} événement",
+    "{{count}} event_plural": "{{count}} événements",
+    "The groups changed; please try again.": "Les groupes ont changé ; veuillez réessayer.",
+    "Events": "Événements"
 }
