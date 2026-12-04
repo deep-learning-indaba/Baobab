@@ -2511,3 +2511,101 @@ class EventGroupModelTest(ApiTestCase):
         group = EventGroup.query.get(group_id)
         self.assertEqual([e.id for e in group.events], [event.id])
         self.assertEqual(event.event_group.id, group_id)
+
+
+class EventGroupEndpointsTest(EventLanguagesTest):
+    """The event group on GET/POST/PUT /api/v1/event and GET /api/v1/events."""
+
+    def seed_groups(self):
+        self.seed_static_data()
+        self.add_organisation(name='Other Org', domain='other')
+        self.own_group_id = self.add_event_group({'en': 'Own', 'fr': 'Propre'}, 1, 3).id
+        self.other_group_id = self.add_event_group({'en': 'Other'}, 2).id
+        event = self.add_event({'en': 'Grouped'}, {'en': 'Desc'}, key='GROUPED', languages=['en'])
+        event.event_group_id = self.own_group_id
+        db.session.commit()
+        self.grouped_event_id = event.id
+
+    def _group_payload(self, key, event_id=None, **extra):
+        payload = self._event_payload(key, {'en': 'E'}, {'en': 'D'}, languages=['en'], event_id=event_id)
+        payload.update(extra)
+        return payload
+
+    def _get_event(self, event_id):
+        return json.loads(self.app.get(
+            'api/v1/event', headers=self.get_auth_header_for(self.admin_email),
+            query_string={'id': event_id}).data)
+
+    def test_get_event_includes_group_id(self):
+        self.seed_groups()
+        self.assertEqual(self._get_event(self.grouped_event_id)['event_group_id'], self.own_group_id)
+        self.assertIsNone(self._get_event(self.english_event_id)['event_group_id'])
+
+    def test_events_list_includes_group_and_iso_date(self):
+        self.seed_groups()
+        response = self.app.get(
+            'api/v1/events', headers=self.get_auth_header_for(self.user_email),
+            query_string={'language': 'fr'})
+        self.assertEqual(response.status_code, 200)
+        by_id = {e['id']: e for e in json.loads(response.data)}
+        self.assertEqual(by_id[self.grouped_event_id]['event_group'],
+                         {'id': self.own_group_id, 'name': 'Propre', 'sort_order': 3})
+        for event in by_id.values():
+            self.assertTrue(event['start_date_iso'])
+        ungrouped = [e for i, e in by_id.items() if i != self.grouped_event_id]
+        self.assertTrue(ungrouped)
+        for event in ungrouped:
+            self.assertIsNone(event['event_group'])
+
+    def test_put_without_key_keeps_group(self):
+        self.seed_groups()
+        response = self._put(self._group_payload('GROUPED', self.grouped_event_id))
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(json.loads(response.data)['event_group_id'], self.own_group_id)
+
+    def test_put_null_clears_group(self):
+        self.seed_groups()
+        response = self._put(self._group_payload('GROUPED', self.grouped_event_id, event_group_id=None))
+        self.assertEqual(response.status_code, 200)
+        self.assertIsNone(json.loads(response.data)['event_group_id'])
+
+    def test_put_sets_group(self):
+        self.seed_groups()
+        response = self._put(self._group_payload(
+            'ENONLY', self.english_event_id, event_group_id=self.own_group_id))
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(json.loads(response.data)['event_group_id'], self.own_group_id)
+
+    def test_put_other_organisation_group_is_404_and_unchanged(self):
+        self.seed_groups()
+        response = self._put(self._group_payload(
+            'GROUPED', self.grouped_event_id, event_group_id=self.other_group_id, url='changed.com'))
+        self.assertEqual(response.status_code, 404)
+        event = self._get_event(self.grouped_event_id)
+        self.assertEqual(event['event_group_id'], self.own_group_id)
+        self.assertNotEqual(event['url'], 'changed.com')
+
+    def test_put_unknown_group_is_404(self):
+        self.seed_groups()
+        response = self._put(self._group_payload(
+            'GROUPED', self.grouped_event_id, event_group_id=9999))
+        self.assertEqual(response.status_code, 404)
+
+    def test_post_with_group(self):
+        self.seed_groups()
+        response = self._post(self._group_payload('NEWGRP', event_group_id=self.own_group_id))
+        self.assertEqual(response.status_code, 201)
+        self.assertEqual(json.loads(response.data)['event_group_id'], self.own_group_id)
+
+    def test_post_without_group_is_ungrouped(self):
+        self.seed_groups()
+        response = self._post(self._group_payload('NEWNOGRP'))
+        self.assertEqual(response.status_code, 201)
+        self.assertIsNone(json.loads(response.data)['event_group_id'])
+
+    def test_post_other_organisation_group_is_404_and_creates_nothing(self):
+        self.seed_groups()
+        before = Event.query.count()
+        response = self._post(self._group_payload('NEWBAD', event_group_id=self.other_group_id))
+        self.assertEqual(response.status_code, 404)
+        self.assertEqual(Event.query.count(), before)
