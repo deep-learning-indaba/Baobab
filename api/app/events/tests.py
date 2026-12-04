@@ -2242,9 +2242,9 @@ class EventSurveyFormAPITest(ApiTestCase):
         event = db.session.query(Event).filter_by(id=self.event.id).first()
         self.assertIsNone(event.survey_open)
 
-class EventLanguagesTest(ApiTestCase):
-    """Events choose a subset of their organisation's languages at creation and
-    serve content in the viewer's language only when the event supports it."""
+class EventPayloadTestCase(ApiTestCase):
+    """An en/fr organisation with one English and one French event, and helpers
+    to POST and PUT events as an admin."""
 
     def seed_static_data(self):
         organisation = db.session.query(Organisation).get(1)
@@ -2299,6 +2299,11 @@ class EventLanguagesTest(ApiTestCase):
     def _put(self, payload):
         return self.app.put('api/v1/event', headers=self.get_auth_header_for(self.admin_email),
                             data=json.dumps(payload), content_type='application/json')
+
+
+class EventLanguagesTest(EventPayloadTestCase):
+    """Events choose a subset of their organisation's languages at creation and
+    serve content in the viewer's language only when the event supports it."""
 
     def test_create_single_language_event(self):
         self.seed_static_data()
@@ -2513,7 +2518,7 @@ class EventGroupModelTest(ApiTestCase):
         self.assertEqual(event.event_group.id, group_id)
 
 
-class EventGroupEndpointsTest(EventLanguagesTest):
+class EventGroupEndpointsTest(EventPayloadTestCase):
     """The event group on GET/POST/PUT /api/v1/event and GET /api/v1/events."""
 
     def seed_groups(self):
