@@ -114,7 +114,7 @@ Flask routing matches the literal `order` and `events` segments before `<int:gro
   },
   ```
   `requested_language` is the `language` argument as passed in, before `event.resolve_language`, so a group heading follows the UI language rather than each event's content language.
-- `EventAPI.post` and `EventAPI.put` accept an optional `event_group_id`. Read it from `request.get_json()` directly rather than `reqparse`, so that an **absent key leaves the group unchanged** and `null` clears it. Without this, any client that doesn't send the field (older bundles, scripts) would silently ungroup the event on every save. A group from another organisation returns 404 `EVENT_GROUP_NOT_FOUND`. Who may change it on `PUT` depends on open question 1; the design below assumes the recommended answer (any event admin of the event). If no `event_group_id` key is added to `EventMixin.req_parser`, the CRLF `mixins.py` doesn't need to change.
+- `EventAPI.post` and `EventAPI.put` accept an optional `event_group_id`. Read it from `request.get_json()` directly rather than `reqparse`, so that an **absent key leaves the group unchanged** and `null` clears it. Without this, any client that doesn't send the field (older bundles, scripts) would silently ungroup the event on every save. A group from another organisation returns 404 `EVENT_GROUP_NOT_FOUND`. Any event admin of the event may change it on `PUT` (resolved question 1). If no `event_group_id` key is added to `EventMixin.req_parser`, the CRLF `mixins.py` doesn't need to change.
 
 ### Permissions
 
@@ -122,7 +122,7 @@ Flask routing matches the literal `order` and `events` segments before `<int:gro
 | --- | --- |
 | Read the organisation's groups | Any signed-in user of the organisation |
 | Create, rename, delete, reorder groups; list all events; assign from the management page | Org admin (`org_admin_required`: `is_admin` in the DB and the same organisation) |
-| Choose the group on the event details page | Event admins of that event (open question 1); org admins already pass `is_event_admin` |
+| Choose the group on the event details page | Event admins of that event (resolved question 1); org admins already pass `is_event_admin` |
 
 Every group lookup is filtered by `organisation_id == g.organisation.id`, so an admin of organisation A can't read or touch organisation B's groups by id.
 
@@ -172,23 +172,15 @@ Layout, as `Card`s:
 - **A separate "Event groups" page, not a section of Organisation settings**: Organisation settings is one form with a single Save button, while group changes save immediately row by row.
 - **New endpoints in `events/event_groups_api.py`**: `events/api.py` is already over 1,000 lines.
 
-## 5. Open questions
+## 5. Resolved questions
 
-1. **Who can set an event's group on the event details page?**
-   - A: Any event admin of that event (the page's existing gate). Simple and consistent with every other field on the page, but an event admin can put their event into another team's group and change where it appears on the org home page.
-   - B: Org admins only. For other event admins the field is read-only (showing the current group), and `PUT /api/v1/event` returns 403 if a non-org-admin changes `event_group_id`. Adds one permission branch and a read-only state.
-   - Recommendation: **A**. Event admins already control the event's name, dates and type, which affect the home page just as much, and org admins can always fix the group on the Event groups page. If you choose B, Task 3 adds the 403 check and Task 5 adds the read-only state.
+Answered by the maintainer on the design PR:
 
-2. **How are events ordered inside a group?**
-   - A: As today: by type (events, awards, calls, programmes, journals), then API order (effectively creation order). No extra data, and organisations without groups see no change at all.
-   - B: As A, but sort each bucket by `start_date` ascending. Better for groups like "IndabaX 2027" with many country events, but it also reorders the list for organisations without groups.
-   - C: Manual per-event order inside each group (a `group_sort_order` column on `event` and up/down buttons per event on the Event groups page). Most control, but more UI and API.
-   - Recommendation: **B**. Start date is what users scan for, and the current order is effectively arbitrary. C can be added later without changing the group model.
+1. **Who can set an event's group on the event details page?** A: any event admin of that event. No extra permission branch on `PUT /api/v1/event`.
+2. **How are events ordered inside a group?** B: by type as today (events, awards, calls, programmes, journals), then `start_date` ascending. This also applies to the flat list of organisations without groups.
+3. **Should groups affect anything outside the home page?** A: home page "Upcoming Opportunities" only.
 
-3. **Should groups also affect anything outside the home page?** The issue says "when displaying a list of events, like on the home page". The home page is the only event list in the webapp today.
-   - A: Home page "Upcoming Opportunities" only (this design).
-   - B: Also show the group name on the event's own pages (e.g. a small label above the title on the event home page), to help tell "Deep Learning Indaba 2027" and "IndabaX South Africa 2027" apart once inside an event.
-   - Recommendation: **A**. The confusion the issue describes is choosing between similar names in a list; B can be added later from `event_info().event_group` without backend changes.
+Also from review: when no upcoming event is grouped, there must be no "Other opportunities" heading (the list renders flat, as in step 2 of "Home page"). The heading is only shown when at least one group heading is shown above it and there are ungrouped events.
 
 ## 6. Implementation plan
 
@@ -221,21 +213,21 @@ Layout, as `Card`s:
 
 - **Depends on:** Task 1
 - **Files:** `api/app/events/api.py`, `api/app/events/tests.py`
-- **Change:** Add `event_group_id` to `event_fields`. Add `event_group` to `event_info()` as shown in "Changes to existing endpoints", using the requested language (before `resolve_language`). In `EventAPI.post` and `EventAPI.put`, read `event_group_id` from `request.get_json(silent=True) or {}`: if the key is absent leave it unchanged (POST: `None`); if `null` clear it; otherwise it must be the id of a group whose `organisation_id` equals the event's organisation, else return `EVENT_GROUP_NOT_FOUND`. Don't add it to `EventMixin.req_parser` (`mixins.py` has CRLF line endings and doesn't need to change). If open question 1 was answered B, `PUT` returns `FORBIDDEN` when a user who isn't an org admin changes the value.
+- **Change:** Add `event_group_id` to `event_fields`. Add `event_group` to `event_info()` as shown in "Changes to existing endpoints", using the requested language (before `resolve_language`). In `EventAPI.post` and `EventAPI.put`, read `event_group_id` from `request.get_json(silent=True) or {}`: if the key is absent leave it unchanged (POST: `None`); if `null` clear it; otherwise it must be the id of a group whose `organisation_id` equals the event's organisation, else return `EVENT_GROUP_NOT_FOUND`. Don't add it to `EventMixin.req_parser` (`mixins.py` has CRLF line endings and doesn't need to change).
 - **Acceptance criteria:**
   - `GET /api/v1/event?id=` includes `event_group_id`.
-  - `GET /api/v1/events?language=fr` returns `event_group: {id, name, sort_order}` with the French name for grouped events, and `null` for ungrouped ones.
+  - `GET /api/v1/events?language=fr` returns `event_group: {id, name, sort_order}` with the French name for grouped events, and `null` for ungrouped ones, plus `start_date_iso` (`YYYY-MM-DDTHH:MM:SS`) for every event.
   - `PUT /api/v1/event` without the key keeps the group; with `null` clears it; with another organisation's group id returns 404 and leaves it unchanged.
   - `POST /api/v1/event` with a valid `event_group_id` creates the event in that group.
-- **Tests:** each acceptance criterion; existing `EventAPITest` and `EventsAPITest` still pass.
+- **Tests:** each acceptance criterion; `event_info` includes `start_date_iso`; existing `EventAPITest` and `EventsAPITest` still pass.
 
 ### Task 4: Grouped home page
 
 - **Depends on:** Task 3
 - **Files:** `webapp/src/pages/home/Home.js`, `webapp/public/locales/{en,fr}/translation.json`
-- **Change:** Add `groupUpcoming(list)` and render the Upcoming Opportunities list as described under "Home page": no headings when nothing is grouped; otherwise group headings in `sort_order`, ungrouped last under "Other opportunities". Within each bucket order according to open question 2 (recommended: by type as today, then `start_date` ascending; `start_date` from `event_info` is `"%d %B %Y"`, so parse it with `new Date()` or sort by the ISO date if one is added). Add the "Upcoming Opportunities" and "Other opportunities" keys.
+- **Change:** Add `groupUpcoming(list)` and render the Upcoming Opportunities list as described under "Home page": no headings when nothing is grouped; otherwise group headings in `sort_order`, ungrouped last under "Other opportunities". Within each bucket, order by type as today, then `start_date` ascending (resolved question 2). This sort applies to the flat (ungrouped) list too. `start_date` from `event_info` is `"%d %B %Y"` (English month names), which `new Date()` doesn't parse reliably across browsers, so add an ISO `start_date_iso` (`event.start_date.isoformat()`) to `event_info()` in Task 3 and sort on that. Add the "Upcoming Opportunities" and "Other opportunities" keys.
 - **Acceptance criteria:**
-  - With no grouped upcoming events, the section looks exactly as before.
+  - With no grouped upcoming events, the section is a flat list with no headings and no "Other opportunities" heading, sorted by type then start date.
   - With grouped events, headings appear in group order, each with its events, and ungrouped events appear last under "Other opportunities".
   - Groups with no upcoming events don't appear.
   - `pnpm run build` passes.
@@ -262,8 +254,8 @@ Seeded data has one upcoming event, `agent-test` (type Event). Scenarios 2–4 a
 | 1 | `admin` | `/` | Click "Event groups". Add "Indaba 2027" and "IndabaX 2027" (with French names). Move "IndabaX 2027" up. Rename "Indaba 2027" to "Deep Learning Indaba 2027". Reload. | Both groups listed, IndabaX first, renamed name shown; order and names persist after reload. |
 | 2 | `admin` | `/eventGroups` | In the Events card, set `agent-test` to "Deep Learning Indaba 2027" and `agent-test-2` to "No group". Reload. | Selects show the saved values after reload. |
 | 3 | `user` | `/` | View Upcoming Opportunities. | "IndabaX 2027" doesn't appear (no events). "Deep Learning Indaba 2027" heading with `agent-test` under it, then "Other opportunities" with `agent-test-2`. |
-| 4 | `admin` | `/eventGroups` | Set `agent-test` to "No group". Then as `user` open `/`. | Upcoming Opportunities is a flat list with no headings, as before the feature. |
-| 5 | `event-admin` | `/agent-test/eventConfig` | Choose "IndabaX 2027" in "Event group" and save. Reopen the page. Change only the event name and save. | Group shows "IndabaX 2027" after both saves (an untouched select doesn't clear it). Under open question 1 option B, the field is read-only instead. |
+| 4 | `admin` | `/eventGroups` | Set `agent-test` to "No group". Then as `user` open `/`. | Upcoming Opportunities is a flat list with no headings and no "Other opportunities". |
+| 5 | `event-admin` | `/agent-test/eventConfig` | Choose "IndabaX 2027" in "Event group" and save. Reopen the page. Change only the event name and save. | Group shows "IndabaX 2027" after both saves (an untouched select doesn't clear it). |
 | 6 | `admin` | `/eventGroups` | Delete "IndabaX 2027" and confirm. | Group gone; `agent-test` shows "No group" in the Events card; `agent-test` still exists. |
 | 7 | `user` | `/` | Switch the UI language to French. | Group headings use the French names; "Other opportunities" is translated. |
 | 8 | `user` | `/eventGroups` | Open the page directly. Also `POST /api/v1/event-groups` with the user's token. | Permission message, no group controls; API returns 403. No "Event groups" button on `/`. |
