@@ -4,7 +4,7 @@ from unittest import mock
 
 from datetime import datetime, date, timedelta
 from app import app, db, LOGGER
-from app.events.models import Event, EventFee, EventResourceLink
+from app.events.models import Event, EventFee, EventGroup, EventResourceLink
 from app.utils.testing import ApiTestCase
 from app.responses.models import Response, Answer
 from app.outbox.models import OutboxMessage
@@ -2481,3 +2481,33 @@ class EventScopedRemindersTest(ApiTestCase):
 
         self.app.post('/api/v1/reminder-unsubmitted', headers=self.headers, data={'event_id': self.event_id})
         self.assertEqual(self._recipients('application-not-submitted'), {new_user_id})
+
+
+class EventGroupModelTest(ApiTestCase):
+
+    def test_get_name_returns_requested_language(self):
+        self.add_organisation()
+        group = self.add_event_group({'en': 'English', 'fr': 'Francais'})
+        self.assertEqual(group.get_name('fr'), 'Francais')
+
+    def test_get_name_falls_back_to_first_non_empty(self):
+        self.add_organisation()
+        group = self.add_event_group({'en': '', 'fr': 'Francais'})
+        self.assertEqual(group.get_name('en'), 'Francais')
+        self.assertEqual(group.get_name('pt'), 'Francais')
+
+    def test_get_name_empty_dict(self):
+        self.add_organisation()
+        group = self.add_event_group({})
+        self.assertEqual(group.get_name('en'), '')
+
+    def test_event_can_be_assigned_to_group(self):
+        self.add_organisation()
+        group = self.add_event_group({'en': 'Group'})
+        group_id = group.id
+        event = self.add_event()
+        event.event_group_id = group_id
+        db.session.commit()
+        group = EventGroup.query.get(group_id)
+        self.assertEqual([e.id for e in group.events], [event.id])
+        self.assertEqual(event.event_group.id, group_id)
