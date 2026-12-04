@@ -198,7 +198,8 @@ const EventGroups = () => {
   };
 
   const assign = (event, groupId) => {
-    setRowStatus((s) => ({ ...s, [event.id]: null }));
+    if ((event.event_group_id ?? null) === groupId) return;
+    setRowStatus({});
     eventGroupService.assignEvent(event.id, groupId).then((result) => {
       if (result.error) {
         setRowStatus((s) => ({ ...s, [event.id]: { error: result.error } }));
