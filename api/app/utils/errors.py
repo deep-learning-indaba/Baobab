@@ -208,3 +208,10 @@ EMAIL_MESSAGE_NOT_FOUND = ({'message': 'No email with that ID was sent to this p
 EMAIL_CONTENT_UNAVAILABLE = ({'message': 'This email cannot be resent: its content was removed, '
                                          'either because it contained a login or reset link or '
                                          'because it is older than the retention period.'}, 400)
+
+# Event groups
+EVENT_GROUP_NOT_FOUND = ({'message': 'No event group exists with that ID.'}, 404)
+
+
+def EVENT_GROUP_INVALID(message):
+    return {'message': message}, 400

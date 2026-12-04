@@ -1,0 +1,261 @@
+import json
+from datetime import datetime, timedelta
+
+from app import db
+from app.events.models import Event, EventGroup
+from app.organisation.resolver import OrganisationResolver
+from app.utils.testing import ApiTestCase
+
+URL = '/api/v1/event-groups'
+
+
+class EventGroupsApiTest(ApiTestCase):
+    def setUp(self):
+        super().setUp()
+        self.other_org_id = self.add_organisation(domain='otherorg', name='Other Org').id
+        self.add_user(email='admin@user.com', is_admin=True)
+        self.add_user(email='user@user.com')
+        self.add_user(email='other@admin.com', is_admin=True, organisation_id=self.other_org_id)
+        self.admin = self.get_auth_header_for('admin@user.com')
+        self.user = self.get_auth_header_for('user@user.com')
+        response = self.app.post('api/v1/authenticate', data={'email': 'other@admin.com', 'password': 'abc'},
+                                 headers={'Origin': 'https://baobab.otherorg.com'})
+        self.other_admin = {'Authorization': json.loads(response.data)['token']}
+
+    def tearDown(self):
+        OrganisationResolver.reset_cache()
+        super().tearDown()
+
+    def call(self, method, path, body=None, header=None):
+        kwargs = {'headers': header if header is not None else self.admin}
+        if body is not None:
+            kwargs.update(data=json.dumps(body), content_type='application/json')
+        return getattr(self.app, method)(path, **kwargs)
+
+    def data(self, response):
+        return json.loads(response.data)
+
+    def make_group(self, name='G', sort_order=0, organisation_id=1):
+        return self.add_event_group({'en': name}, organisation_id, sort_order).id
+
+    def stored_orders(self):
+        db.session.expire_all()
+        return {g.id: g.sort_order for g in EventGroup.query.filter_by(organisation_id=1).all()}
+
+    # Create / rename / delete
+
+    def test_admin_creates_group(self):
+        response = self.call('post', URL, {'name': {'en': ' Indaba 2027 '}})
+        self.assertEqual(response.status_code, 201)
+        data = self.data(response)
+        self.assertEqual(set(data), {'id', 'name', 'sort_order'})
+        self.assertEqual(data['name'], {'en': 'Indaba 2027'})
+        self.assertEqual(data['sort_order'], 0)
+
+    def test_new_group_gets_max_plus_one(self):
+        self.make_group('A', 0)
+        self.make_group('B', 4)
+        self.make_group('Other org', 9, organisation_id=self.other_org_id)
+        response = self.call('post', URL, {'name': {'en': 'C'}})
+        self.assertEqual(self.data(response)['sort_order'], 5)
+
+    def test_admin_renames_group(self):
+        group_id = self.make_group('Old', 2)
+        response = self.call('put', '{}/{}'.format(URL, group_id), {'name': {'en': 'New'}})
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(self.data(response), {'id': group_id, 'name': {'en': 'New'}, 'sort_order': 2})
+
+    def test_admin_deletes_group_and_renumbers(self):
+        a = self.make_group('A', 0)
+        b = self.make_group('B', 1)
+        c = self.make_group('C', 2)
+        event_id = self.add_event(key='E1').id
+        Event.query.get(event_id).event_group_id = b
+        db.session.commit()
+
+        response = self.call('delete', '{}/{}'.format(URL, b))
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(self.data(response), {})
+
+        db.session.expire_all()
+        self.assertIsNone(Event.query.get(event_id).event_group_id)
+        self.assertIsNone(EventGroup.query.get(b))
+        self.assertEqual(self.stored_orders(), {a: 0, c: 1})
+
+    # Reading
+
+    def test_non_admin_can_list_own_org_groups_in_order(self):
+        second = self.make_group('Second', 1)
+        first = self.make_group('First', 0)
+        self.make_group('Other', 0, organisation_id=self.other_org_id)
+        response = self.call('get', URL, header=self.user)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual([g['id'] for g in self.data(response)], [first, second])
+
+    def test_list_without_token_is_401(self):
+        self.assertEqual(self.app.get(URL).status_code, 401)
+
+    # Permissions
+
+    def test_non_admin_gets_403_on_writes_and_event_list(self):
+        group_id = self.make_group()
+        event_id = self.add_event().id
+        calls = [
+            ('post', URL, {'name': {'en': 'X'}}),
+            ('put', '{}/{}'.format(URL, group_id), {'name': {'en': 'X'}}),
+            ('delete', '{}/{}'.format(URL, group_id), None),
+            ('put', URL + '/order', {'ordered_ids': [group_id]}),
+            ('get', URL + '/events', None),
+            ('put', '{}/events/{}'.format(URL, event_id), {'event_group_id': group_id}),
+        ]
+        for method, path, body in calls:
+            response = self.call(method, path, body, header=self.user)
+            self.assertEqual(response.status_code, 403, (method, path))
+        self.assertEqual(self.stored_orders(), {group_id: 0})
+
+    def test_no_token_gets_401_on_writes(self):
+        group_id = self.make_group()
+        event_id = self.add_event().id
+        calls = [
+            ('post', URL, {'name': {'en': 'X'}}),
+            ('put', '{}/{}'.format(URL, group_id), {'name': {'en': 'X'}}),
+            ('delete', '{}/{}'.format(URL, group_id), None),
+            ('put', URL + '/order', {'ordered_ids': [group_id]}),
+            ('get', URL + '/events', None),
+            ('put', '{}/events/{}'.format(URL, event_id), {'event_group_id': None}),
+        ]
+        for method, path, body in calls:
+            response = self.call(method, path, body, header={})
+            self.assertEqual(response.status_code, 401, (method, path))
+
+    def test_admin_of_other_organisation_gets_403(self):
+        group_id = self.make_group()
+        event_id = self.add_event().id
+        calls = [
+            ('post', URL, {'name': {'en': 'X'}}),
+            ('put', '{}/{}'.format(URL, group_id), {'name': {'en': 'X'}}),
+            ('delete', '{}/{}'.format(URL, group_id), None),
+            ('put', URL + '/order', {'ordered_ids': [group_id]}),
+            ('get', URL + '/events', None),
+            ('put', '{}/events/{}'.format(URL, event_id), {'event_group_id': None}),
+        ]
+        for method, path, body in calls:
+            kwargs = {'headers': self.other_admin}
+            if body is not None:
+                kwargs.update(data=json.dumps(body), content_type='application/json')
+            response = getattr(self.app, method)(path, **kwargs)
+            self.assertEqual(response.status_code, 403, (method, path))
+        self.assertEqual(self.stored_orders(), {group_id: 0})
+
+    def test_group_from_other_organisation_is_404(self):
+        other_group = self.make_group('Other', 0, organisation_id=self.other_org_id)
+        event_id = self.add_event().id
+        self.assertEqual(
+            self.call('put', '{}/{}'.format(URL, other_group), {'name': {'en': 'X'}}).status_code, 404)
+        self.assertEqual(self.call('delete', '{}/{}'.format(URL, other_group)).status_code, 404)
+        response = self.call('put', '{}/events/{}'.format(URL, event_id), {'event_group_id': other_group})
+        self.assertEqual(response.status_code, 404)
+        db.session.expire_all()
+        self.assertIsNotNone(EventGroup.query.get(other_group))
+        self.assertIsNone(Event.query.get(event_id).event_group_id)
+
+    def test_event_from_other_organisation_is_404(self):
+        group_id = self.make_group()
+        event_id = self.add_event(key='OTHER', organisation_id=self.other_org_id).id
+        response = self.call('put', '{}/events/{}'.format(URL, event_id), {'event_group_id': group_id})
+        self.assertEqual(response.status_code, 404)
+
+    # Name validation
+
+    def test_name_requires_primary_language(self):
+        for name in ({}, {'en': '  '}, {'en': None}, None, 'text'):
+            response = self.call('post', URL, {'name': name})
+            self.assertEqual(response.status_code, 400, name)
+        self.assertEqual(self.call('post', URL).status_code, 400)
+        self.assertEqual(self.stored_orders(), {})
+
+    def test_name_rejects_unknown_language(self):
+        response = self.call('post', URL, {'name': {'en': 'A', 'de': 'B'}})
+        self.assertEqual(response.status_code, 400)
+        self.assertIn('message', self.data(response))
+
+    def test_name_rejects_over_100_characters(self):
+        self.assertEqual(self.call('post', URL, {'name': {'en': 'x' * 101}}).status_code, 400)
+        self.assertEqual(self.call('post', URL, {'name': {'en': 'x' * 100}}).status_code, 201)
+
+    def test_empty_secondary_language_is_dropped(self):
+        org = self.add_organisation(domain='fr-org2', name='Fr Org 2')
+        org.languages = [{'code': 'en', 'description': 'English'}, {'code': 'fr', 'description': 'French'}]
+        db.session.commit()
+        self.add_user(email='fr-admin@user.com', is_admin=True, organisation_id=org.id)
+        response = self.app.post('api/v1/authenticate', data={'email': 'fr-admin@user.com', 'password': 'abc'},
+                                 headers={'Origin': 'https://baobab.fr-org2.com'})
+        header = {'Authorization': json.loads(response.data)['token'], 'Origin': 'https://baobab.fr-org2.com'}
+        response = self.app.post(URL, headers=header, content_type='application/json',
+                                 data=json.dumps({'name': {'en': 'A', 'fr': '  '}}))
+        self.assertEqual(response.status_code, 201)
+        self.assertEqual(self.data(response)['name'], {'en': 'A'})
+
+    # Reorder
+
+    def test_reorder_sets_sort_order(self):
+        a = self.make_group('A', 0)
+        b = self.make_group('B', 1)
+        c = self.make_group('C', 2)
+        response = self.call('put', URL + '/order', {'ordered_ids': [c, a, b]})
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual([(g['id'], g['sort_order']) for g in self.data(response)], [(c, 0), (a, 1), (b, 2)])
+        self.assertEqual(self.stored_orders(), {c: 0, a: 1, b: 2})
+
+    def test_reorder_with_bad_ids_is_400_and_changes_nothing(self):
+        a = self.make_group('A', 0)
+        b = self.make_group('B', 1)
+        other = self.make_group('Other', 0, organisation_id=self.other_org_id)
+        bad = [[a], [a, b, b], [a, b, 9999], [a, b, other], [b, a, a], [], None, 'x', [a, 'b']]
+        for ids in bad:
+            response = self.call('put', URL + '/order', {'ordered_ids': ids})
+            self.assertEqual(response.status_code, 400, ids)
+        self.assertEqual(self.call('put', URL + '/order', {}).status_code, 400)
+        self.assertEqual(self.stored_orders(), {a: 0, b: 1})
+
+    # Events
+
+    def test_event_list_shape_scope_and_order(self):
+        now = datetime.now()
+        group_id = self.make_group()
+        old = self.add_event(key='OLD', name={'en': 'Old'}, start_date=now - timedelta(days=400),
+                             end_date=now - timedelta(days=390)).id
+        new = self.add_event(key='NEW', name={'en': 'New'}, start_date=now + timedelta(days=100),
+                             end_date=now + timedelta(days=110)).id
+        self.add_event(key='OTHER', organisation_id=self.other_org_id)
+        Event.query.get(new).event_group_id = group_id
+        db.session.commit()
+
+        response = self.call('get', URL + '/events?language=en')
+        self.assertEqual(response.status_code, 200)
+        rows = self.data(response)
+        self.assertEqual([r['id'] for r in rows], [new, old])
+        self.assertEqual(set(rows[0]),
+                         {'id', 'key', 'name', 'event_type', 'start_date', 'end_date', 'event_group_id'})
+        self.assertEqual(rows[0]['key'], 'NEW')
+        self.assertEqual(rows[0]['name'], 'New')
+        self.assertEqual(rows[0]['event_type'], 'EVENT')
+        self.assertEqual(rows[0]['event_group_id'], group_id)
+        self.assertIsNone(rows[1]['event_group_id'])
+
+    def test_assign_and_clear_event_group(self):
+        group_id = self.make_group()
+        event_id = self.add_event().id
+        path = '{}/events/{}'.format(URL, event_id)
+
+        response = self.call('put', path, {'event_group_id': group_id})
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(self.data(response)['event_group_id'], group_id)
+        db.session.expire_all()
+        self.assertEqual(Event.query.get(event_id).event_group_id, group_id)
+
+        response = self.call('put', path, {'event_group_id': None})
+        self.assertEqual(response.status_code, 200)
+        self.assertIsNone(self.data(response)['event_group_id'])
+        db.session.expire_all()
+        self.assertIsNone(Event.query.get(event_id).event_group_id)
