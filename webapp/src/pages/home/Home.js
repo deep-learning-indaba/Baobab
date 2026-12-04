@@ -207,6 +207,37 @@ function EventLanguageBadge({ event, organisation, uiLanguage, t }) {
   );
 }
 
+// Takes one list per type, in display order. Within a type, items sort by
+// start_date_iso ascending; items without a date keep their order at the end.
+function groupUpcoming(listsByType) {
+  const items = [];
+  listsByType.forEach((list) => {
+    const dated = (list || []).filter((e) => e.start_date_iso);
+    const undated = (list || []).filter((e) => !e.start_date_iso);
+    dated.sort((a, b) => (a.start_date_iso < b.start_date_iso ? -1 : a.start_date_iso > b.start_date_iso ? 1 : 0));
+    items.push(...dated, ...undated);
+  });
+
+  if (!items.some((e) => e.event_group)) {
+    return { grouped: false, items };
+  }
+
+  const buckets = new Map();
+  const ungrouped = [];
+  items.forEach((e) => {
+    if (!e.event_group) {
+      ungrouped.push(e);
+      return;
+    }
+    if (!buckets.has(e.event_group.id)) {
+      buckets.set(e.event_group.id, { ...e.event_group, items: [] });
+    }
+    buckets.get(e.event_group.id).items.push(e);
+  });
+  const groups = [...buckets.values()].sort((a, b) => (a.sort_order - b.sort_order) || (a.id - b.id));
+  return { grouped: true, groups, ungrouped };
+}
+
 function UpcomingEventCard({ event, organisation, uiLanguage, t }) {
   const dateStr = event.start_date || null;
 
@@ -419,11 +450,35 @@ class Home extends Component {
                 <div className="flex items-center justify-between mb-4">
                   <h2 className="text-xl font-bold text-foreground">{t('Upcoming Opportunities')}</h2>
                 </div>
-                <div className="space-y-4">
-                  {[...(upcomingEvents || []), ...(awards || []), ...(calls || []), ...(programmes || []), ...(journals || [])].map((e) => (
-                    <UpcomingEventCard key={e.key} event={e} organisation={organisation} uiLanguage={i18n && i18n.language} t={t} />
-                  ))}
-                </div>
+                {(() => {
+                  const sections = groupUpcoming([upcomingEvents, awards, calls, programmes, journals]);
+                  const renderCards = (items) => (
+                    <div className="space-y-4">
+                      {items.map((e) => (
+                        <UpcomingEventCard key={e.key} event={e} organisation={organisation} uiLanguage={i18n && i18n.language} t={t} />
+                      ))}
+                    </div>
+                  );
+                  if (!sections.grouped) {
+                    return renderCards(sections.items);
+                  }
+                  return (
+                    <div className="space-y-8">
+                      {sections.groups.map((g) => (
+                        <div key={g.id}>
+                          <h3 className="text-lg font-semibold text-foreground mb-3">{g.name}</h3>
+                          {renderCards(g.items)}
+                        </div>
+                      ))}
+                      {sections.ungrouped.length > 0 && (
+                        <div>
+                          <h3 className="text-lg font-semibold text-foreground mb-3">{t('Other opportunities')}</h3>
+                          {renderCards(sections.ungrouped)}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })()}
               </section>
             )}
 
