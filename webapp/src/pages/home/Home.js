@@ -128,13 +128,18 @@ function StatusStepper({ event, t }) {
   );
 }
 
+function UserStatusBadge({ status, t, className }) {
+  if (!status) return null;
+  return (
+    <Badge variant={status.variant} className={className}>
+      {status.context ? t(status.label, { context: status.context }) : t(status.label)}
+    </Badge>
+  );
+}
+
 /* ── Featured active application card ───────────────────────── */
 function FeaturedEventCard({ event, t }) {
-  const statusPill = event.status?.offer_status || event.status?.outcome_status
-    ? t('Decision Made')
-    : event.is_application_open
-    ? t('Applied')
-    : t('Pending Review');
+  const userStatus = getUserStatus(event);
 
   const contactEmail = event.contact_email;
 
@@ -146,13 +151,10 @@ function FeaturedEventCard({ event, t }) {
             {event.description}
           </CardTitle>
           <p className="text-sm text-muted-foreground">
-            {t('Your application for this event is currently ')}{statusPill.toLowerCase()}.
+            {t('Your application has been submitted.')}
           </p>
         </div>
-        <div className="bg-primary/10 text-primary text-xs font-semibold px-3 py-1.5 rounded-md flex items-center gap-1.5 whitespace-nowrap">
-          <i className="fas fa-dollar-sign" style={{ fontSize: 12 }} />
-          {statusPill}
-        </div>
+        <UserStatusBadge status={userStatus} t={t} className="shrink-0 whitespace-nowrap" />
       </div>
 
       <div className="mt-8 mb-8">
@@ -312,11 +314,7 @@ function UpcomingEventCard({ event, organisation, uiLanguage, t }) {
             {typeLabel}
           </span>
           <EventLanguageBadge event={event} organisation={organisation} uiLanguage={uiLanguage} t={t} />
-          {userStatus && (
-            <Badge variant={userStatus.variant} className="ml-auto">
-              {userStatus.context ? t(userStatus.label, { context: userStatus.context }) : t(userStatus.label)}
-            </Badge>
-          )}
+          <UserStatusBadge status={userStatus} t={t} className="ml-auto" />
         </div>
         <h3 className="font-bold text-foreground leading-snug line-clamp-2 text-left" lang={event.content_language}>
           <NavLink to={`/${event.key}`} className="text-foreground hover:text-primary transition-colors">
