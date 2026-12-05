@@ -1896,5 +1896,20 @@
     "{{count}} event": "{{count}} événement",
     "{{count}} event_plural": "{{count}} événements",
     "The groups changed; please try again.": "Les groupes ont changé ; veuillez réessayer.",
-    "Events": "Événements"
+    "Events": "Événements",
+    "Applications opening {{date}}": "Ouverture des candidatures le {{date}}",
+    "Applications open": "Candidatures ouvertes",
+    "Closes {{date}}": "Clôture le {{date}}",
+    "Applications closed": "Candidatures closes",
+    "Offer accepted": "Offre acceptée",
+    "Offer received": "Offre reçue",
+    "Offer declined": "Offre refusée",
+    "Accepted_status": "Accepté(e)",
+    "Accepted with revisions": "Accepté(e) avec révisions",
+    "Waitlisted": "Sur liste d'attente",
+    "Under review": "En cours d'évaluation",
+    "Unsuccessful": "Non retenu(e)",
+    "Resubmission encouraged": "Nouvelle soumission encouragée",
+    "Application in progress": "Candidature en cours",
+    "Your application has been submitted.": "Votre candidature a été soumise."
 }
