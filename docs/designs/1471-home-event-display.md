@@ -159,11 +159,13 @@ Edge cases:
    - A: Pure ascending close date, as the issue literally says. Simple, but the top of each group is filled with events the user can no longer apply to.
    - B: Open first (soonest closing first), then opening (soonest closing first), then events with no application window, then closed (most recently closed first is also possible, but ascending keeps one comparator).
    - Recommendation: **B**. It keeps close-date order within each state and puts what users can act on first. The comparator in §3 implements B.
+   - **Answer (maintainer): B.**
 
 2. **Should the user's own status also appear on the featured "active application" card?** That card already describes the application in a sentence and a pill ("Applied", "Pending Review", "Decision Made"), and some of its wording is inaccurate (for example "currently applied"). It's outside the issue, but the home page would then use two vocabularies.
    - A: Leave the featured card alone (scope as written).
    - B: Make its pill use `getUserStatus` too, so both use the same labels.
    - Recommendation: **A** for this issue, with B as a small follow-up if wanted. It keeps this change to the opportunity cards.
+   - **Answer (maintainer): B.** See Task 3.
 
 ## 6. Implementation plan
 
@@ -198,6 +200,21 @@ Edge cases:
   - Organisations without groups still get a flat list (now in the new order) with no headings.
 - **Verification:** scenarios 1–5 below.
 
+### Task 3: Featured application card uses the same status labels
+
+- **Depends on:** Task 2
+- **Files:** `webapp/src/pages/home/Home.js`, `webapp/public/locales/en/translation.json`, `webapp/public/locales/fr/translation.json`
+- **Change:**
+  - In `FeaturedEventCard`, replace the `statusPill` ternary ("Decision Made" / "Applied" / "Pending Review") with `getUserStatus(event)` from Task 2, rendered as a `Badge` with the returned `variant` (drop the `fa-dollar-sign` pill). If it returns null, render no badge.
+  - Replace the sentence "Your application for this event is currently <pill lowercased>." with **"Your application has been submitted."** (`t('Your application has been submitted.')`). The featured card is only shown for a submitted application with no outcome or offer, so this is always accurate, and lowercasing labels such as "Invited Guest" would read badly.
+  - Don't change which event is featured, the stepper, or the buttons.
+  - Add the new key to both locale files (fr: `Votre candidature a été soumise.`). Leave the now-unused keys in the locale files.
+- **Acceptance criteria:**
+  - `pnpm run build` in `webapp/` succeeds.
+  - The applicant's featured card for `agent-test` shows an "Applied" badge with the same look as the "Applied" badge on its opportunity card, and the new sentence.
+  - In French the badge and sentence are in French.
+- **Verification:** scenario 8 below.
+
 ## 7. Verification scenarios
 
 Extra data (create through the event admin UI as `admin`, or with `psql` against the dev DB and revert afterwards):
@@ -216,6 +233,7 @@ Extra data (create through the event admin UI as `admin`, or with `psql` against
 | 5 | `admin` | `/eventGroups` then `/` | Put `agent-test`, `call-opening` and `award-closed` in one group; leave `call-open-soon` ungrouped. Go home. | Under the group heading: `agent-test`, `call-opening`, `award-closed` in that order. `call-open-soon` is under "Other opportunities". |
 | 6 | `user` | `/`, switch language to French | Look at the cards. | Window labels and dates are in French (for example "Clôture le 5 mars 2027"). |
 | 7 | `user` (negative) | `/` | Look at `agent-test`. | No status badge. `claude-user` has no application there, and another user's status never appears. |
+| 8 | `applicant` | `/` | Look at the featured application card at the top. | It shows an "Applied" badge (same style as the opportunity card's) and "Your application has been submitted."; no dollar icon, no "Decision Made"/"Pending Review". |
 
 None of these scenarios needs email, Google Docs or Stripe.
 
