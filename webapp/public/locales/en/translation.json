@@ -1897,5 +1897,19 @@
     "{{count}} event": "{{count}} event",
     "{{count}} event_plural": "{{count}} events",
     "The groups changed; please try again.": "The groups changed; please try again.",
-    "Events": "Events"
+    "Events": "Events",
+    "Applications opening {{date}}": "Applications opening {{date}}",
+    "Applications open": "Applications open",
+    "Closes {{date}}": "Closes {{date}}",
+    "Applications closed": "Applications closed",
+    "Offer accepted": "Offer accepted",
+    "Offer received": "Offer received",
+    "Offer declined": "Offer declined",
+    "Accepted_status": "Accepted",
+    "Accepted with revisions": "Accepted with revisions",
+    "Waitlisted": "Waitlisted",
+    "Under review": "Under review",
+    "Unsuccessful": "Unsuccessful",
+    "Resubmission encouraged": "Resubmission encouraged",
+    "Application in progress": "Application in progress"
 }
