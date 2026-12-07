@@ -6,7 +6,7 @@ import flask_restful as restful
 from flask_restful import reqparse, fields, marshal_with, marshal
 from sqlalchemy.exc import SQLAlchemyError
 
-from app.events.models import Event, EventRole, EventFee, EventResourceLink
+from app.events.models import Event, EventGroup, EventRole, EventFee, EventResourceLink
 from app.events.mixins import EventsMixin, EventsKeyMixin, EventMixin, EventFeeMixin, EventRoleMixin
 from app.users.models import AppUser
 from app.users.repository import UserRepository as user_repository
@@ -26,6 +26,7 @@ import pytz
 from app.utils.errors import (
     DB_NOT_AVAILABLE,
     EVENT_NOT_FOUND,
+    EVENT_GROUP_NOT_FOUND,
     EVENT_STATS_NOT_AVAILABLE,
     EVENT_FEE_NOT_FOUND,
     FORBIDDEN,
@@ -72,7 +73,48 @@ def status_info(status):
         'survey_status': status.survey_status
     }
 
+def _event_group_info(event, language):
+    group = event.event_group
+    if group is None:
+        return None
+    return {
+        'id': group.id,
+        'name': group.get_name(language),
+        'sort_order': group.sort_order
+    }
+
+
+def _resolve_event_group(organisation_id):
+    """Reads `event_group_id` from the request body. Returns (present, group_id,
+    error); `present` is False when the key is absent, and `error` is set when
+    the id is not a group of `organisation_id`."""
+    body = request.get_json(silent=True)
+    if not isinstance(body, dict) or 'event_group_id' not in body:
+        return False, None, None
+    group_id = body['event_group_id']
+    if group_id is None:
+        return True, None, None
+    if isinstance(group_id, bool) or not isinstance(group_id, int):
+        return True, None, EVENT_GROUP_NOT_FOUND
+    group = db.session.query(EventGroup).get(group_id)
+    if group is None or str(group.organisation_id) != str(organisation_id):
+        return True, None, EVENT_GROUP_NOT_FOUND
+    return True, group_id, None
+
+
+def _application_window(event):
+    """Where the event's application period stands, or None if it has no application dates."""
+    if event.application_open is None and event.application_close is None:
+        return None
+    if event.is_application_open:
+        return 'open'
+    if event.application_open is not None and event.is_application_opening:
+        return 'opening'
+    return 'closed'
+
+
 def event_info(user_id, event, status, language):
+    requested_language = language
     language = event.resolve_language(language)
     new_reg_form = form_system.get_registration_form(event)
     new_app_form = form_system.get_application_form(event)
@@ -84,6 +126,7 @@ def event_info(user_id, event, status, language):
         'description': event.get_description(language),
         'key': event.key,
         'start_date': event.start_date.strftime("%d %B %Y"),
+        'start_date_iso': event.start_date.isoformat(),
         'end_date': event.end_date.strftime("%d %B %Y") if event.end_date is not None else None,
         'application_open_date': event.application_open.strftime("%d %B %Y") if event.application_open is not None else None,
         'application_close_date': event.application_close.strftime("%d %B %Y") if event.application_close is not None else None,
@@ -119,7 +162,11 @@ def event_info(user_id, event, status, language):
         'survey_open': event.survey_open.strftime('%Y-%m-%dT%H:%M:%S') if event.survey_open is not None else None,
         'is_survey_time': event.is_survey_time,
         'languages': event.effective_languages,
-        'content_language': language
+        'content_language': language,
+        'event_group': _event_group_info(event, requested_language),
+        'application_open_iso': event.application_open.isoformat() if event.application_open else None,
+        'application_close_iso': event.application_close.isoformat() if event.application_close else None,
+        'application_window': _application_window(event)
     }
 
 
@@ -151,6 +198,7 @@ event_fields = {
     'image': fields.String,
     'timezone': fields.String,
     'checkin_mode': fields.String,
+    'event_group_id': fields.Integer(default=None),
     'languages': fields.Raw(attribute=lambda event: event.effective_languages if isinstance(event, Event) else [])
 }
 
@@ -359,6 +407,10 @@ class EventAPI(EventMixin, restful.Resource):
             args['registration_close'])) and (EventType[args['event_type'].upper()] != EventType.JOURNAL):
             return EVENT_MUST_HAVE_DATES
         
+        _, group_id, error = _resolve_event_group(args['organisation_id'])
+        if error:
+            return error
+
         if EventType[args['event_type'].upper()] == EventType.JOURNAL:
             event = make_journal_event(
                 args['name'],
@@ -408,6 +460,7 @@ class EventAPI(EventMixin, restful.Resource):
                 languages=languages
             )
 
+        event.event_group_id = group_id
         event.add_event_role('admin', user_id)
         event = event_repository.add(event)
 
@@ -461,6 +514,10 @@ class EventAPI(EventMixin, restful.Resource):
             args['registration_close'])) and (EventType[args['event_type'].upper()] != EventType.JOURNAL):
             return EVENT_MUST_HAVE_DATES
         
+        group_present, group_id, error = _resolve_event_group(args['organisation_id'])
+        if error:
+            return error
+
         if EventType[args['event_type'].upper()] == EventType.JOURNAL:
             update_journal_event(
                 event,
@@ -507,6 +564,8 @@ class EventAPI(EventMixin, restful.Resource):
                 timezone=timezone,
                 checkin_mode=checkin_mode
             )
+        if group_present:
+            event.event_group_id = group_id
         db.session.commit()
 
         event = event_repository.get_by_id(event.id)

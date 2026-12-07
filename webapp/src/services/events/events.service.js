@@ -69,7 +69,8 @@ export function create(event) {
         contact_email: event.contact_email,
         image: event.image,
         timezone: event.timezone,
-        checkin_mode: event.checkin_mode
+        checkin_mode: event.checkin_mode,
+        ...(event.event_group_id !== undefined && { event_group_id: event.event_group_id })
       },
       { headers: authHeader() }
     )
@@ -122,7 +123,8 @@ export function update(event) {
         contact_email: event.contact_email,
         image: event.image,
         timezone: event.timezone,
-        checkin_mode: event.checkin_mode
+        checkin_mode: event.checkin_mode,
+        ...(event.event_group_id !== undefined && { event_group_id: event.event_group_id })
       },
       { headers: authHeader() }
     )
