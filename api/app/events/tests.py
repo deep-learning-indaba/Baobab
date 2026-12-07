@@ -2614,3 +2614,44 @@ class EventGroupEndpointsTest(EventPayloadTestCase):
         response = self._post(self._group_payload('NEWBAD', event_group_id=self.other_group_id))
         self.assertEqual(response.status_code, 404)
         self.assertEqual(Event.query.count(), before)
+
+
+class ApplicationWindowTest(ApiTestCase):
+    """application_window and the application ISO dates on GET /api/v1/events."""
+
+    def seed_static_data(self):
+        self.user_email = self.add_user('user@org.com').email
+
+    def _add(self, key, application_open, application_close):
+        now = datetime.utcnow()
+        event = self.add_event(
+            key=key,
+            start_date=now + timedelta(days=30), end_date=now + timedelta(days=60),
+            application_open=application_open, application_close=application_close)
+        return event.id
+
+    def test_application_window_states(self):
+        self.seed_static_data()
+        now = datetime.utcnow()
+        day = timedelta(days=1)
+        cases = {
+            'OPEN': (now - day, now + day, 'open'),
+            'OPENING': (now + day, now + 5 * day, 'opening'),
+            'CLOSED': (now - 5 * day, now - day, 'closed'),
+            'NODATES': (None, None, None),
+            'NOOPENFUT': (None, now + day, 'open'),
+            'NOOPENPAST': (None, now - day, 'closed'),
+        }
+        ids = {key: self._add(key, o, c) for key, (o, c, _) in cases.items()}
+
+        response = self.app.get(
+            'api/v1/events', headers=self.get_auth_header_for(self.user_email),
+            query_string={'language': 'en'})
+        self.assertEqual(response.status_code, 200)
+        by_id = {e['id']: e for e in json.loads(response.data)}
+
+        for key, (opens, closes, window) in cases.items():
+            event = by_id[ids[key]]
+            self.assertEqual(event['application_window'], window, key)
+            self.assertEqual(event['application_open_iso'], opens.isoformat() if opens else None, key)
+            self.assertEqual(event['application_close_iso'], closes.isoformat() if closes else None, key)

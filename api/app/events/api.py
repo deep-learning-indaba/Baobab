@@ -102,6 +102,17 @@ def _resolve_event_group(organisation_id):
     return True, group_id, None
 
 
+def _application_window(event):
+    """Where the event's application period stands, or None if it has no application dates."""
+    if event.application_open is None and event.application_close is None:
+        return None
+    if event.is_application_open:
+        return 'open'
+    if event.application_open is not None and event.is_application_opening:
+        return 'opening'
+    return 'closed'
+
+
 def event_info(user_id, event, status, language):
     requested_language = language
     language = event.resolve_language(language)
@@ -152,7 +163,10 @@ def event_info(user_id, event, status, language):
         'is_survey_time': event.is_survey_time,
         'languages': event.effective_languages,
         'content_language': language,
-        'event_group': _event_group_info(event, requested_language)
+        'event_group': _event_group_info(event, requested_language),
+        'application_open_iso': event.application_open.isoformat() if event.application_open else None,
+        'application_close_iso': event.application_close.isoformat() if event.application_close else None,
+        'application_window': _application_window(event)
     }
 
 
