@@ -328,6 +328,14 @@ Messages from the travel page reuse `admin-message`. Replies go to `event.email_
 
 ## 5. Open questions
 
+All three were answered **A** by the maintainer on the design PR (#1466):
+
+1. No automatic email on status changes; the admin notifies via "Email the recipient" on document upload or by sending a message.
+2. Correspondence uses the existing email history plus one-off `admin-message` emails, sent to the address the attendee is registered with (`AppUser.email`). Replies arrive at the event's email address.
+3. Booking details are a reference, a free-text markdown itinerary, and cost with currency.
+
+The original questions are kept below for context.
+
 1. **Should status changes email the recipient automatically?** Marking a booking *Booked* (or *Waiting on information*) could email the recipient. As designed, only uploading a document with "Email the recipient" ticked, or sending a message, emails them.
    - A: No automatic email on status changes. The admin decides when to notify, through document upload or a message.
    - B: Automatically email the recipient on every status change, with a new `travel-status-changed` email type.
@@ -403,7 +411,7 @@ Messages from the travel page reuse `admin-message`. Replies go to `event.email_
 - **Depends on:** Task 3
 - **Files:** `api/app/travel/recipients.py`, `api/app/travel/api.py`, `api/app/travel/tests/test_registration_answers.py` (new)
 - **Change:**
-  - Implement `registration_answers_for(event, user_id, language)`, returning `[{section, question, answer}]` in form order:
+  - Implement `registration_answers_for(event, user_id, language)` (the language is the caller's, from `g.current_user`/request; section 3 omits it), returning `[{section, question, answer}]` in form order:
     - new forms (`form_system.get_registration_form`, `get_submitted_response`, active answers);
     - legacy offer registrations (`Registration` via the offer, `RegistrationAnswer`);
     - legacy guest registrations (`GuestRegistration` for the event's `RegistrationForm`, `GuestRegistrationAnswer`).
