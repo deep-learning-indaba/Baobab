@@ -1,258 +1,201 @@
 # Venue map — Design Doc
 
-2026-12-01 · Drafted by Claude for #1460
+2026-12-01 · Drafted by Claude for #1460 · Revised 2026-12-07 after review
 
 ## 1. Summary
 
-Organisers can upload one or more venue map images for an event, for example one per floor or building. Attendees see them in a **Venue map** section of the event home page (`/:eventKey`), with a tab per map. Tapping the image opens it full size so it can be zoomed on a phone. Programme editors and event admins manage the maps from a new **Venue maps** page.
+An event admin uploads one venue map, either an image or a PDF, on the **Edit Event Details** page. Confirmed guests get a **Venue map** button in the quick links on the event home page (`/:eventKey`), which opens the file in a new browser tab.
 
 **Goals**
 
-- An event admin or programme editor can upload, retitle, reorder, replace and delete venue map images without a deploy.
-- A confirmed guest sees the maps on the event home page and can zoom into them on a phone.
-- The map still loads at the venue after the attendee has opened it once, even on poor connectivity.
+- An event admin can upload, replace or remove the venue map for an event without a deploy.
+- A confirmed guest can open the map from the event home page in one tap, on a phone or a laptop.
 
 **Non-goals**
 
-- **Interactive maps** (clickable areas, pins, "you are here", links from a programme session's `venue` text to a spot on the map). These need a coordinate model and an editor. Once the plain map is in use, they could be added as a follow-up that builds on the `event_venue_map` table.
-- **Embedded Google or OpenStreetMap maps for getting *to* the venue.** Admins can already add a link to one as a resource link (`/resourceLinks`).
-- **A different image per language.** Maps are usually language-neutral. Only the title is translated. An admin who needs separate images can upload two maps.
-- **Garbage-collecting replaced or deleted image blobs.** No other upload in Baobab does this either (see `api/app/files/api.py`).
+- **More than one map per event.** The reviewer asked for a single map. An admin with several floor plans can combine them into one PDF.
+- **Showing the map inside the page** (inline image, embedded PDF, tabs, zoom viewer). The button opens the file in a new tab, and the browser or phone handles viewing and zooming.
+- **A sidebar entry or a separate admin page.** The map is set on Edit Event Details, and attendees reach it from the home page button only.
+- **Offline caching of the map.** The service worker is not changed. Images get the existing 1-day `Cache-Control` from the file endpoint, PDFs don't.
+- **Interactive maps** (pins, clickable areas, links from a session's `venue`), and **a map per language**.
+- **Deleting replaced blobs.** No other upload in Baobab does this either (see `api/app/files/api.py`).
 
 ## 2. Current state
 
 | Layer | Where | Relevant detail |
 | --- | --- | --- |
-| Uploads | `api/app/files/api.py` `FileUploadAPI` (`/api/v1/file`) | POST takes multipart `file`, stores a blob named by a uuid hex and returns `{file_id}`. It has no auth, no type validation and no DB row; the only check is `FILE_SIZE_LIMIT` (50 MB in docker-compose/prod, 10 MB in `app.example.yaml`). GET proxies the blob with no auth, so access depends on the uuid being unguessable. Inline images get `Cache-Control: public, max-age=86400`. |
+| Event model | `api/app/events/models.py` `Event` | Has an `image` column (`String(255)`, nullable) holding a URL for event cards. `Event.update(...)` takes every field positionally, and the journal path uses `update_journal_event(...)` in `api/app/events/api.py`. |
+| Event admin API | `api/app/events/api.py` `EventAPI` (`/api/v1/event`) | GET is `@auth_required` with **no role check**: any logged-in user can read `marshal(event, event_fields)`. POST needs a site admin, PUT needs `current_user.is_event_admin(event.id)`. Both parse `EventMixin.req_parser` (`api/app/events/mixins.py`, **CRLF line endings**), where optional fields like `image` default to `None`. |
+| Event for home page | `api/app/events/api.py` `EventsByKeyAPI` (`/api/v1/event-by-key`) | Returns `event_info(user_id, event, status, language)`, a dict also used by `EventsAPI` for the home page cards. Any logged-in user can call it. |
+| Confirmed guest check | `api/app/attendance/repository.py` `is_confirmed_guest(event_id, user_id)` | True for an invited guest, or an accepted offer that is paid or needs no payment. It's the gate for the whole event app. The webapp gets it from `attendanceService.isConfirmedGuest` in `EventHome.js`. |
+| Uploads | `api/app/files/api.py` `FileUploadAPI` (`/api/v1/file`) | POST takes multipart `file`, stores a blob named by a uuid hex with the browser's content type, and returns `{file_id}`. It validates nothing except `FILE_SIZE_LIMIT`. GET has no auth. With `disposition=inline` it serves the stored content type inline, so images and PDFs both open in the browser. |
 | Storage | `api/app/utils/storage.py` | `get_storage_bucket()`. Tests mock it with `mock.patch('app.files.api.storage.get_storage_bucket')` (`api/app/files/tests.py`). |
-| Closest model | `api/app/events/models.py` `EventResourceLink` | `event_id`, `title_en`/`title_fr`, `url`, `category`, `icon`, `sort_order`, plus `get_title(language)`. This is the shape to copy. |
-| Closest API | `api/app/events/api.py` `EventResourceLinkAPI` (`/api/v1/event-resource-links`) | GET/POST/PUT/DELETE with reqparse. Writes check `current_user.is_event_admin(event_id)`. `_resource_link_titles()` keeps only the titles in the event's languages. GET is `@auth_optional`. |
-| Permissions | `api/app/users/models.py` | `is_programme_editor(event_id)` is true for a programme-editor role or an event admin. `attendance_repository.is_confirmed_guest(event_id, user_id)` (`api/app/attendance/repository.py:257`) is true for an invited guest, or for an accepted offer that is paid or needs no payment. It is the single gate for the event app (ticket, sidebar "Event App" section, home page content). |
-| Venue sensitivity | `api/app/programme/api.py:488` `PublicProgrammeAPI` | The public programme leaves out session `venue`. The authenticated programme API includes it. |
-| Home page | `webapp/src/pages/eventHome/EventHome.js` `EventInfo` (L79–334) | Confirmed guests see the header card, survey prompt, `NotificationBanner`, a quick links grid (fixed tiles plus resource links), the top 3 announcements, and `InstallHint`. `loadAppContent()` fetches the links and announcements with `Promise.all`. Everyone else sees the `EventStatus` card. |
-| Admin UI pattern | `webapp/src/pages/resourceLinks/ResourceLinksAdmin.js` | A list plus an edit card with per-language title inputs (`getEventLanguages`), a `sort_order` number input, and `ConfirmModal` for deletes. |
-| Image upload UI | `webapp/src/pages/organisationSettings/components/ImageField.js` | A thumbnail with Upload/Remove. It checks for an `image/*` type on the client, calls `fileService.uploadFile`, then `onChange(fileId)`. Previews use `getImage(value)` (`webapp/src/utils/images.js`), which resolves a 32-hex id via `getFileURL(id, 'inline')`. |
-| Nav | `webapp/src/components/EventNav.js` ~L114 | The "Programme" section is shown when `isProgrammeEditor(user, event)` (`webapp/src/utils/user.js:60`, which includes site and event admins). It links to `/programmeEditor`. |
-| Offline | `webapp/public/sw.js` | Stale-while-revalidate only for `/api/v1/(programme|announcement|profile)`. Other requests use the plain HTTP cache. |
+| Edit page | `webapp/src/pages/eventConfig/components/EventConfigComponent.js` | Route `/:eventKey/eventConfig` (sidebar "Edit Event Details"), and `/eventConfig` for creating an event. Loads with `eventService.getEvent(id)`, keeps the whole event in `state.updatedEvent`, and sends all of it with `eventService.update` / `create`. The "Support Contact Email" and "Event Image URL" fields sit in a two-column grid just above "Event Key Dates". |
+| Upload helpers | `webapp/src/services/file/file.service.js`, `webapp/src/utils/files.js` | `fileService.uploadFile(file)` returns `{fileId, error}`. `getFileURL(fileId, 'inline')` builds the file URL. `webapp/src/pages/organisationSettings/components/ImageField.js` is an image-only Upload/Remove field to copy the look from. |
+| Home page | `webapp/src/pages/eventHome/EventHome.js` `EventInfo` | For confirmed guests, a quick links grid of `QuickTile`s (Ticket, Profile, Scan Badge, Programme, Discussion) followed by resource link tiles. `QuickTile` with `external` renders `<a target="_blank" rel="noopener noreferrer">`. |
 
 ## 3. Design
 
 ### Data model
 
-New table `event_venue_map`, in `api/app/events/models.py` next to `EventResourceLink`:
+One nullable column on `event`:
 
 ```python
-class EventVenueMap(db.Model):
-    __tablename__ = 'event_venue_map'
-    id = db.Column(db.Integer(), primary_key=True)
-    event_id = db.Column(db.Integer(), db.ForeignKey('event.id'), nullable=False, index=True)
-    title_en = db.Column(db.String(160), nullable=True)
-    title_fr = db.Column(db.String(160), nullable=True)
-    file_id = db.Column(db.String(64), nullable=False)   # blob name from POST /api/v1/file
-    sort_order = db.Column(db.Integer(), nullable=False, default=0)
-    created_at = db.Column(db.DateTime(), nullable=False, default=datetime.utcnow)
-
-    event = db.relationship('Event', foreign_keys=[event_id])
-
-    def get_title(self, language):
-        titles = {'en': self.title_en, 'fr': self.title_fr}
-        return titles.get(language) or self.title_en or self.title_fr  # may be None
+# api/app/events/models.py, Event
+venue_map_file_id = db.Column(db.String(64), nullable=True)  # blob name from POST /api/v1/file
 ```
 
-Titles are optional. When a map has no title, the webapp shows the translated "Venue map".
+No new table. The file's type is not stored; the browser gets it from the blob's content type when it opens the file.
 
 ### API
 
-The resource is `EventVenueMapAPI` in `api/app/events/api.py`, routed in `api/app/routes.py` as `/api/v1/event-venue-maps`. It follows `EventResourceLinkAPI`'s parameters and response shape.
+**`EventAPI` (`/api/v1/event`)**
 
-| Method | Args | Who | Result |
-| --- | --- | --- | --- |
-| GET | `event_id`, `language` (query) | `@auth_required`; confirmed guest **or** programme editor (includes event admin) | `200` list ordered by `sort_order, id` |
-| POST | `event_id`, `file_id`, `title_en`, `title_fr`, `sort_order` (JSON) | programme editor | `201` the map |
-| PUT | `id`, `event_id`, `file_id`, `title_en`, `title_fr`, `sort_order` | programme editor | `200` the map |
-| DELETE | `id`, `event_id` (query) | programme editor | `200 {}` |
+- `event_fields` gains `venue_map_file_id`.
+- **GET** returns the real value only when `current_user.is_event_admin(event.id)`, and `null` otherwise. `EventAPI.get` has no role check, so without this any logged-in user could find the map.
+- **POST and PUT** accept `venue_map_file_id` in the JSON body. It is read from `request.get_json()`, not added to `EventMixin.req_parser`, because the parser can't tell a missing key from `null`:
+  - key absent: keep the stored value;
+  - `null` or `""`: remove the map;
+  - a string: validate it, then store it.
 
-```json
-{
-  "id": 3, "event_id": 12,
-  "title": "Ground floor", "title_en": "Ground floor", "title_fr": "Rez-de-chaussée",
-  "file_id": "3f2a9c...", "sort_order": 0
-}
-```
+  The field is set on `event` directly after `event.update(...)` / `update_journal_event(...)` (or after the constructor on POST), so the positional `update` signature doesn't change.
+- **Validation:** the id must match `^[0-9a-f]{32}$`, and the blob must exist with a content type in `{image/png, image/jpeg, image/webp, image/gif, application/pdf}`. The check does `storage.get_storage_bucket().blob(file_id).reload()` and reads `content_type`, as `FileUploadAPI.get` does. Otherwise PUT/POST returns a new error `EVENT_VENUE_MAP_INVALID_FILE` (400): "The venue map must be a PDF, PNG, JPEG, WebP or GIF file." SVG is rejected because it would be served inline from the API origin, where scripts in it could run.
 
-Validation on POST and PUT:
+**`EventsByKeyAPI` (`/api/v1/event-by-key`)**
 
-- `file_id` must match `^[0-9a-f]{32}$`, and its blob must exist with a content type in `{image/png, image/jpeg, image/webp, image/gif}`. The check uses `storage.get_storage_bucket().blob(file_id).reload()` and reads `content_type`. A missing blob or any other type returns a new error, `EVENT_VENUE_MAP_INVALID_IMAGE` (400): "Venue maps must be PNG, JPEG, WebP or GIF images." This is needed because `POST /api/v1/file` validates nothing, and **SVG is rejected on purpose**: it would be served inline from the API origin, where scripts in it could run.
-- Titles go through the same rule as `_resource_link_titles`: keep only the event's languages, strip whitespace and store empty as `NULL`. The primary-language title is **not** required. Generalise the helper into `_event_language_titles(event, args, require_primary)` rather than copying it.
-- PUT and DELETE look the row up by `id` **and** `event_id`. A map from another event returns `EVENT_VENUE_MAP_NOT_FOUND` (404).
-- A missing event returns `EVENT_NOT_FOUND`. A user without the permission gets `FORBIDDEN`.
+The response gains `venue_map_file_id`. It holds the value when the user is a confirmed guest (`attendance_repository.is_confirmed_guest(event.id, user_id)`) or an event admin, and `null` otherwise. Add it in `EventsByKeyAPI.get` after calling `event_info(...)`, not inside `event_info`, so the events list (`EventsAPI`) doesn't make an extra guest query per event.
 
 ### Permissions
 
-| Role | View maps | Manage maps |
+| Role | Sees the button / gets the file id | Sets the map |
 | --- | --- | --- |
-| Confirmed guest (`is_confirmed_guest`) | ✅ | ❌ |
-| Programme editor / event admin / site admin | ✅ | ✅ |
-| Applicant, reviewer, any other logged-in user | ❌ 403 | ❌ |
-| Anonymous | ❌ 401 | ❌ |
+| Confirmed guest | ✅ | ❌ |
+| Event admin / site admin | ✅ id in the API; the button only if also a confirmed guest | ✅ |
+| Applicant, reviewer, other logged-in user | ❌ (`null`) | ❌ |
 
-The image blob is still fetched through the unauthenticated `GET /api/v1/file`, the same as discussion attachments and org logos. The list endpoint is what's gated, so a URL can be shared but not discovered. Open question 2 asks whether viewing should be wider.
+The file itself is fetched through the unauthenticated `GET /api/v1/file`, the same as org logos and discussion attachments. Only the id is gated, so a shared link works but the map can't be found from the event API.
 
 ### Frontend UX
 
-**Home page** (`EventInfo` in `EventHome.js`, confirmed-guest view only):
+**Edit Event Details** (`EventConfigComponent.js`)
 
-- `loadAppContent()` adds `eventService.getVenueMaps(event.id, language)` to its `Promise.all` and stores `venueMaps` in state.
-- A new `VenueMapSection` component (`webapp/src/pages/eventHome/VenueMapSection.js`) goes **after the announcements and before `InstallHint`**, so time-sensitive announcements stay above it. If there are no maps, it renders nothing.
-- Layout: a section label "Venue map", styled like the "Announcements" label (`text-xs font-bold uppercase tracking-widest`), above a white `rounded-xl border` card.
-  - With more than one map, the top of the card has a row of pill buttons, one per map title, with `role="tablist"`. The first map is selected.
-  - The image is `<img src={getFileURL(file_id, 'inline')} alt={title} loading="lazy" className="w-full max-h-[70vh] object-contain">`.
-  - The image is wrapped in `<a href=… target="_blank" rel="noopener noreferrer">`, with an "Open full size" link under the image, so phones get native pinch-zoom.
-- A "Venue map" `QuickTile` (`fas fa-map-marked-alt`) is added to the quick links grid when maps exist. It links to `#venue-map`, the section's id, because on a phone the section sits several screens below the grid.
+- A new **Venue map** field under the "Support Contact Email" / "Event Image URL" row, in a new component `webapp/src/pages/eventConfig/components/VenueMapField.js` (props `value`, `onChange`).
+- With no map: an "Upload venue map" button and the hint "PDF or image (PNG, JPEG, WebP, GIF)."
+- With a map: a "View current map" link (`getFileURL(value, 'inline')`, new tab), a "Replace" button and a "Remove" button.
+- The file input has `accept="application/pdf,image/png,image/jpeg,image/webp,image/gif"`. Other types are rejected on the client with "Only PDF or image files can be uploaded here." and not uploaded. While uploading, the button shows "Uploading…" and is disabled. An upload error is shown under the field.
+- `onChange(fileId)` sets `updatedEvent.venue_map_file_id`. Remove sets it to `null`. Nothing is saved until the admin clicks "Update Event" / "Create Event", as for every other field.
+- `venue_map_file_id: null` is added to the initial `updatedEvent` state and to `optionalFields`.
 
-**Admin page** `/:eventKey/venueMaps`:
+**Event home page** (`EventInfo` in `EventHome.js`)
 
-- Component: `VenueMapsAdmin` in `webapp/src/pages/venueMaps/` (`VenueMapsAdmin.js`, `index.js`).
-- The page is modelled on `ResourceLinksAdmin`. It has a list of maps (thumbnail, title, sort order, Edit/Delete) and an edit card with:
-  - an image picker, which reuses `ImageField` imported from `pages/organisationSettings/components/ImageField.js`;
-  - a title input per event language;
-  - a sort order input.
-- Save is disabled until an image has been uploaded. Delete asks for confirmation with `ConfirmModal`.
-- The route is registered in `EventHome.js` next to `/programmeEditor`. If `!isProgrammeEditor(user, event)`, the page renders the existing string "You don't have permission to view this page." instead.
-- `EventNav.js` gets a "Venue maps" link in the "Programme" section, under "Programme Editor".
+- When `isConfirmedGuest` and `event.venue_map_file_id` are set, add a tile after "Discussion" and before the resource link tiles:
 
-**Service:** `eventService.getVenueMaps / createVenueMap / updateVenueMap / deleteVenueMap` in `webapp/src/services/events/events.service.js`, following the resource link functions.
+  ```jsx
+  <QuickTile to={getFileURL(event.venue_map_file_id, 'inline')} icon="fas fa-map-marked-alt" label={t('Venue map')} external />
+  ```
 
-**Offline:** add `event-venue-map` to the `isCacheableApi` regex in `webapp/public/sw.js`, so the list loads from cache when offline. The image is covered by the existing 1-day `Cache-Control` on inline images.
+- Otherwise nothing changes.
 
 ### i18n, accessibility and edge cases
 
-- New strings go in `webapp/public/locales/{en,fr}/translation.json`: "Venue map", "Venue maps", "Open full size", "Add venue map", "Edit venue map", "Delete venue map", "Are you sure you want to delete this venue map?", "Map image", "Upload a PNG, JPEG, WebP or GIF image. Use a high resolution so attendees can zoom in.", "No venue maps yet.", "Title ({{language}})", "Sort order".
-- The `alt` text is the map title, or "Venue map". The tabs use `aria-selected`.
-- **Large images:** uploads are not resized on the client (unlike `Attachments.js`), because downscaling makes small labels unreadable. The admin hint suggests a high resolution, `FILE_SIZE_LIMIT` caps the size, and `loading="lazy"` keeps the image from delaying the rest of the home page.
-- **Uploading a PDF:** `ImageField` already rejects non-images on the client, and the API rejects them too (see open question 3).
-- **Admin who is not a guest:** they don't see the home section, because only confirmed guests get the event-app layout. They check the maps on the admin page.
+- New strings in `webapp/public/locales/{en,fr}/translation.json`: "Venue map", "Venue Map" (the field label, matching the title case of nearby labels), "Upload venue map", "View current map", "Replace", "Remove", "Uploading…", "PDF or image (PNG, JPEG, WebP, GIF).", "Only PDF or image files can be uploaded here.", and the error message `EVENT_VENUE_MAP_INVALID_FILE` returns. Reuse any of these that already exist.
+- The tile is an `<a>` with a visible label, so screen readers announce it as "Venue map, link".
+- **Large files:** capped by `FILE_SIZE_LIMIT`. Nothing is loaded until the guest taps the tile.
+- **PDF on a phone:** opens in the browser's viewer (iOS, Chrome on Android) or downloads, depending on the device. That is acceptable for a tap-to-open map.
+- **Admin removes the map:** the tile disappears on the guest's next page load. The old blob stays in storage but is no longer referenced.
 
 ## 4. Decisions
 
-- **New table rather than reusing `EventResourceLink` with an uploaded URL**: maps need an image file, a preview and inline display, while links are opaque URLs shown as tiles. Mixing them would add type branching to both pages.
-- **Programme editors manage maps, not only event admins**: the venue is programme data (`Session.venue`), and `is_programme_editor` already includes admins.
-- **Admin entry point is a separate "Venue maps" page in the Programme nav section**: this keeps `ProgrammeEditor` unchanged, and the page is easy to fold into another one later.
-- **Reuse `/api/v1/file` for storage**: the organisation-settings design (#1428) chose this, and the inline-image cache header it added is already in place.
-- **Validate the image type on the server and reject SVG**: the upload endpoint validates nothing, and an inline SVG is a script vector.
-- **Optional titles, with "Venue map" as the fallback**: a single-map event doesn't need to name it.
-- **Open full size in a new tab instead of a custom pan/zoom viewer**: native zoom works on every phone and needs no new dependency.
-- **Section placed below announcements, plus a quick tile that jumps to it**: announcements are more time-critical, and the tile keeps the map one tap away.
-- **No client-side resizing**: keeps the map legible.
+- **One `venue_map_file_id` column on `event`, set on Edit Event Details** (review answer to open question 1): a single map was asked for, and it needs no new table or admin page.
+- **Confirmed guests only** (review answer to open question 2): matches the rest of the event app.
+- **A home page button that opens the file in a new tab, no embedding and no sidebar entry** (review): simplest option, and the device's own viewer handles zooming.
+- **Accept PDF, PNG, JPEG, WebP and GIF; reject SVG** (review said "image or PDF"): these are the common map formats that are safe to serve inline. Easy to narrow if only PNG and PDF are wanted.
+- **The button is a `QuickTile` placed after "Discussion"**: it looks like the other links and stays near the top of a phone screen.
+- **Absent key keeps the value, `null` removes it**: any other PUT caller that doesn't know the field can't wipe it by accident, and the map can still be removed.
+- **GET `/api/v1/event` hides the id from non-admins, and `/api/v1/event-by-key` shows it only to guests and admins**: both endpoints are open to any logged-in user.
+- **Validate the file type on the server**: the upload endpoint checks nothing, and the client's `accept` is only a hint.
+- **Open with `disposition=inline`**: images and PDFs then open in the tab instead of downloading.
 
 ## 5. Open questions
 
-1. **One map per event, or several?**
-   - A: A single map, stored as a nullable column on `event` (e.g. `venue_map_file_id`) and edited on the Edit Event Details page. This is the smallest change, with no new table or admin page, but it can't handle multi-floor or multi-building venues.
-   - B: Several titled maps in the `event_venue_map` table with their own admin page (this doc).
-   - Recommendation: **B**. Indaba-style venues (university campuses, conference centres) usually have several floors or buildings, and moving from A to B later would need a data migration.
-
-2. **Who should see the maps?**
-   - A: Confirmed guests, programme editors and admins only (this doc). This matches the rest of the event app and the programme's choice to hide `venue` from the public.
-   - B: Any logged-in user who opens the event, including applicants. This is useful for pre-event info, but the non-guest home page (`EventStatus` card) would need a new section.
-   - C: Public, including the logged-out event page. This would need an unauthenticated GET, like `PublicProgrammeAPI`.
-   - Recommendation: **A**. The issue is about attendees navigating the venue on site, and A needs no changes to the non-guest page.
-
-3. **Should PDFs be accepted?** Venues often supply floor plans as PDFs.
-   - A: Images only (this doc). The admin exports or screenshots the PDF to a PNG. The map renders inline everywhere and is cached for offline use.
-   - B: Also accept `application/pdf`. A PDF map would show as a "Download map (PDF)" tile instead of an inline image. Mobile PDF viewing is inconsistent, and attendees would get an external viewer instead of the home page section.
-   - Recommendation: **A**. Inline display is the point of the feature, and converting a PDF is a one-off task for the organiser.
+None. The review answered the three questions in the first draft.
 
 ## 6. Implementation plan
 
-### Task 1: `EventVenueMap` model, migration and API
+### Task 1: `venue_map_file_id` on the event model and API
 
 - **Depends on:** none
 - **Files:**
   - `api/app/events/models.py`
   - `api/app/events/api.py`
-  - `api/app/routes.py`
   - `api/app/utils/errors.py`
-  - `api/migrations/versions/<rev>_add_event_venue_map.py`
-  - `api/app/events/tests.py` (the module's single test file; add an `EventVenueMapApiTest` class)
+  - `api/migrations/versions/<rev>_add_event_venue_map_file_id.py`
+  - `api/app/events/tests.py`
 - **Change:**
-  - Add the `EventVenueMap` model and the migration that creates `event_venue_map`, with an index on `event_id`. Set `down_revision` to the current `flask db heads`.
-  - Add `EventVenueMapAPI` with GET/POST/PUT/DELETE at `/api/v1/event-venue-maps`, following §3 API and Permissions.
-  - Generalise `_resource_link_titles` into `_event_language_titles(event, args, require_primary)`. Resource links pass `True` and venue maps pass `False`, and resource link behaviour must not change.
-  - Validate `file_id` with a hex regex and the blob content type through `storage.get_storage_bucket()`. Patch the storage path the module imports in tests.
-  - Add the errors `EVENT_VENUE_MAP_NOT_FOUND` (404) and `EVENT_VENUE_MAP_INVALID_IMAGE` (400).
+  - Add the nullable `venue_map_file_id` column (`String(64)`) and a migration that adds and drops it. Set `down_revision` to the current `flask db heads`.
+  - Add `venue_map_file_id` to `event_fields`. In `EventAPI.get`, return `null` for it unless the user is an event admin.
+  - In `EventAPI.post` and `EventAPI.put`, read `venue_map_file_id` from `request.get_json()` with the absent / `null`-or-`""` / string rules in §3 API. Validate a string with a hex regex and the blob content type through `storage.get_storage_bucket()`, and set it on the event before the commit. Don't change `EventMixin` (it has CRLF line endings) or the `Event.update` signature.
+  - Add `EVENT_VENUE_MAP_INVALID_FILE` (400) to `errors.py`.
+  - In `EventsByKeyAPI.get`, add `venue_map_file_id` to the response for a confirmed guest or event admin, and `null` otherwise.
 - **Acceptance criteria:**
-  - Writes from a programme editor or event admin succeed. Writes from a confirmed guest, applicant or other user return 403.
-  - GET returns 200 for a confirmed guest (invited guest, or accepted offer needing no payment) and for a programme editor. It returns 403 for an applicant without an accepted offer, and 401 when anonymous.
-  - GET resolves `title` for the requested language, falls back as in `get_title`, and orders by `sort_order, id`.
-  - POST/PUT with a non-hex `file_id`, a missing blob, or an `image/svg+xml` or `application/pdf` blob returns 400 `EVENT_VENUE_MAP_INVALID_IMAGE`.
-  - PUT/DELETE with an `id` that belongs to another event returns 404.
-  - A title for a language the event doesn't support is stored as `NULL`.
-  - `flask db upgrade` applies the migration on the dev DB.
-  - The existing resource link tests still pass.
-- **Tests:** a test for each acceptance criterion, plus a create→update→delete round trip. Capture ids in `setUp` before the first request (see CLAUDE.md on `DetachedInstanceError`).
+  - An event admin's PUT with a valid PDF or PNG blob id stores it. GET `/api/v1/event` then returns it to that admin and `null` to a non-admin.
+  - A PUT without the key keeps the stored value. A PUT with `null` or `""` clears it.
+  - A PUT with a non-hex id, a missing blob, or an `image/svg+xml` or `text/html` blob returns 400 `EVENT_VENUE_MAP_INVALID_FILE` and leaves the stored value unchanged.
+  - A non-admin's PUT still returns 403.
+  - POST (site admin) accepts the field with the same validation.
+  - `/api/v1/event-by-key` returns the id to a confirmed guest (invited guest) and to an event admin, and `null` to an applicant without an accepted offer.
+  - Existing event API tests still pass, and `flask db upgrade` applies the migration on the dev DB.
+- **Tests:** one per acceptance criterion in `api/app/events/tests.py`. Mock the bucket with `mock.patch('app.events.api.storage.get_storage_bucket')` (or wherever the module imports `storage` from), returning a blob whose `content_type` the test sets and whose `reload()` raises `google.cloud.exceptions.NotFound` for the missing-blob case. Capture ids in `setUp` before the first request (see CLAUDE.md on `DetachedInstanceError`).
 
-### Task 2: Venue maps admin page
+### Task 2: Venue map field on Edit Event Details
 
 - **Depends on:** Task 1
 - **Files:**
-  - `webapp/src/services/events/events.service.js`
-  - `webapp/src/pages/venueMaps/VenueMapsAdmin.js` and `index.js`
-  - `webapp/src/pages/eventHome/EventHome.js` (route only)
-  - `webapp/src/components/EventNav.js`
+  - `webapp/src/pages/eventConfig/components/VenueMapField.js` (new)
+  - `webapp/src/pages/eventConfig/components/EventConfigComponent.js`
   - `webapp/public/locales/{en,fr}/translation.json`
-- **Change:**
-  - Add the four service functions.
-  - Build `VenueMapsAdmin` as described in §3 Frontend UX (admin page), reusing `ImageField` and following `ResourceLinksAdmin`'s structure and styling.
-  - Register `/:eventKey/venueMaps`, guarded by `isProgrammeEditor`.
-  - Add a "Venue maps" link under "Programme Editor" in the nav.
-  - Add the i18n keys.
+- **Change:** build `VenueMapField` and place it in the form as in §3 Frontend UX (Edit Event Details). Use `fileService.uploadFile` and `getFileURL`, styled like `ImageField`.
 - **Acceptance criteria:**
-  - A programme editor or admin can add a map (upload image, titles, sort order), see its thumbnail in the list, edit its title or image, and delete it after confirming.
-  - Uploading a PDF shows "Only images can be uploaded here." and nothing is saved.
-  - A user without the role sees no nav link and sees "You don't have permission to view this page." at the URL.
+  - An event admin can upload a PDF or PNG, save, reload the page and see "View current map", which opens the file in a new tab.
+  - "Replace" uploads a new file, and the link changes to it after saving.
+  - "Remove" then "Update Event" clears the map, and the field shows "Upload venue map" after a reload.
+  - Picking a `.txt` or `.svg` file shows "Only PDF or image files can be uploaded here." and doesn't upload.
+  - Editing other fields without touching the map keeps the map.
   - `pnpm run build` passes.
-- **Verification:** scenarios 1, 4 and 5 below.
+- **Verification:** scenarios 1, 4 and 5.
 
-### Task 3: Venue map section on the event home page
+### Task 3: Venue map button on the event home page
 
-- **Depends on:** Task 2 (service functions)
+- **Depends on:** Task 1
 - **Files:**
-  - `webapp/src/pages/eventHome/VenueMapSection.js`
   - `webapp/src/pages/eventHome/EventHome.js`
-  - `webapp/public/sw.js`
   - `webapp/public/locales/{en,fr}/translation.json`
-- **Change:**
-  - Fetch the maps in `loadAppContent()`.
-  - Render `VenueMapSection` after the announcements, and the "Venue map" `QuickTile` to `#venue-map` when maps exist (§3 Frontend UX, home page).
-  - Add `event-venue-map` to the service worker's cacheable API regex.
+- **Change:** add the "Venue map" `QuickTile` as in §3 Frontend UX (Event home page).
 - **Acceptance criteria:**
-  - A confirmed guest with 0 maps sees no section and no tile.
-  - With 1 map, they see the image with no tabs.
-  - With 2 or more maps, they see tabs in `sort_order`, and switching tabs changes the image.
-  - The image and the "Open full size" link open the image in a new tab.
-  - The titles follow the UI language and fall back to "Venue map".
-  - The layout has no horizontal overflow at 375px width.
+  - A confirmed guest sees the tile after "Discussion" when the event has a map, and it opens the file in a new tab.
+  - There is no tile when the event has no map, and none for a user who is not a confirmed guest.
+  - The label follows the UI language.
+  - The grid has no horizontal overflow at 375px width.
   - `pnpm run build` passes.
-- **Verification:** scenarios 2, 3 and 6 below.
+- **Verification:** scenarios 2, 3, 6 and 7.
 
 ## 7. Verification scenarios
 
-Data: the seed has no venue maps. Scenario 1 creates them through the UI. Its two sample images are PNGs the verifier generates (for example with Pillow or a canvas), with large readable labels "Ground floor" and "First floor".
+Data: the seed has no venue map. Scenario 1 uploads one. The verifier generates a small PNG (for example with Pillow) and a one-page PDF with a visible "Venue map" label.
 
 | # | Role | Start at | Steps | Expected |
 | --- | --- | --- | --- | --- |
-| 1 | `event-admin` | `/agent-test` | Open the sidebar Programme → "Venue maps". Add the map "Ground floor" (PNG, sort order 0) and the map "First floor" (PNG, sort order 1). Edit "First floor" to change its French title. | Both maps are listed with thumbnails in order, and the edit is saved after a reload. |
-| 2 | `guest` | `/agent-test` | Scroll to the "Venue map" section. Click the "First floor" tab, then "Open full size". | The section is below the announcements, with two tabs. The image switches, and a new tab opens with the full image. |
-| 3 | `guest` | `/agent-test` (375px viewport) | Tap the "Venue map" quick tile. | The page scrolls to the section. The image fits the width with no horizontal scroll. |
-| 4 | `guest` | `/agent-test/venueMaps` | Open the URL directly. | "You don't have permission to view this page.", and no "Venue maps" link in the nav. |
-| 5 | `event-admin` | `/agent-test/venueMaps` | Try to upload a PDF as a map image. | "Only images can be uploaded here." and no map is created. |
-| 6 | `applicant` | `/agent-test` | Load the event home page. | No venue map section or tile; the `EventStatus` card is shown as before. |
-| 7 | `event-admin` | `/agent-test/venueMaps` | Delete both maps and confirm. Then check scenario 2 as `guest`. | The list is empty, and the guest's home page has no section or tile. |
+| 1 | `event-admin` | `/agent-test/eventConfig` | Upload the PNG as the venue map, click "Update Event", go back to Edit Event Details. | "View current map" is shown and opens the PNG in a new tab. |
+| 2 | `guest` | `/agent-test` | Look at the quick links, tap "Venue map". | The tile is after "Discussion". A new tab opens showing the PNG. |
+| 3 | `guest` | `/agent-test` (375px viewport) | Load the page. | The tile fits the two-column grid, with no horizontal scroll. |
+| 4 | `event-admin` | `/agent-test/eventConfig` | Click "Replace", upload the PDF, click "Update Event". As `guest`, tap "Venue map". | The new tab shows the PDF (or the browser's PDF viewer). |
+| 5 | `event-admin` | `/agent-test/eventConfig` | Try to upload a `.svg` file. | "Only PDF or image files can be uploaded here." and the stored map is unchanged. |
+| 6 | `applicant` | `/agent-test` | Load the event home page. | No "Venue map" tile; the `EventStatus` card shows as before. |
+| 7 | `event-admin` | `/agent-test/eventConfig` | Click "Remove", then "Update Event". As `guest`, reload `/agent-test`. | No "Venue map" tile. |
 
-None of these depend on email, Google Docs or Stripe. Server-side SVG/PDF rejection and the API permission matrix are covered by the Task 1 pytest tests, not the browser.
+None of these depend on email, Google Docs or Stripe. Server-side type rejection and the API permission rules are covered by the Task 1 pytest tests.
 
 ## 8. Migration and rollout
 
-- One additive migration creates `event_venue_map`. No backfill is needed, and existing events simply have no maps, so the home page doesn't change for them.
-- The `sw.js` change reaches clients through the existing service worker update path. Until a client updates, the list just isn't cached offline.
+- One additive migration adds the nullable `event.venue_map_file_id`. No backfill. Events without a map look the same as today.
+- Older webapp builds that don't send the field don't clear it, because an absent key keeps the stored value.
