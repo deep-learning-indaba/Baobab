@@ -65,7 +65,14 @@ class ConnectionReport(db.Model):
     #   'open' | 'dismissed' | 'actioned'
     resolved_by_user_id = db.Column(db.Integer(), db.ForeignKey('app_user.id'), nullable=True)
     resolved_at = db.Column(db.DateTime(), nullable=True)
-    __table_args__ = (db.Index('ix_connection_report_event_status', 'event_id', 'status'),)
+    __table_args__ = (
+        db.Index('ix_connection_report_event_status', 'event_id', 'status'),
+        # At most one open report per reporter, reported user, event and category.
+        db.Index('uq_connection_report_open', 'event_id', 'reporter_user_id',
+                 'reported_user_id', 'category', unique=True,
+                 postgresql_where=db.text("status = 'open'"),
+                 sqlite_where=db.text("status = 'open'")),
+    )
 ```
 
 `member_profile` needs no schema change. `photo_url` now holds an uploaded file id (32 lowercase hex characters), as the organisation logo fields do. The column stays named `photo_url` so the four existing serializers and their consumers don't change.
@@ -78,7 +85,7 @@ class ConnectionReport(db.Model):
 | --- | --- |
 | key absent / `null` | unchanged (as today) |
 | `""` | cleared: stored as `NULL` |
-| 32-hex file id | The blob is checked with `storage.get_storage_bucket().blob(id).reload()`. Its `content_type` must be `image/jpeg`, `image/png` or `image/webp`, and its `size` at most `PROFILE_PHOTO_MAX_BYTES = 2 * 1024 * 1024`. If not, the response is 400 `{"message": "Profile photo must be a JPEG, PNG or WebP image under 2 MB", "field": "photo_url"}`. A missing blob also gets a 400. |
+| 32-hex file id | The blob is checked with `storage.get_storage_bucket().blob(id).reload()`. Its `size` must be at most `PROFILE_PHOTO_MAX_BYTES = 2 * 1024 * 1024`, and its first bytes must carry a JPEG, PNG or WebP signature (read with `blob.download_as_bytes(start=0, end=15)`). The stored `content_type` must also be `image/jpeg`, `image/png` or `image/webp`, because `GET /api/v1/file` serves the file with it, but it isn't trusted on its own: `POST /api/v1/file` copies it from the client's upload. If not, the response is 400 `{"message": "Profile photo must be a JPEG, PNG or WebP image under 2 MB", "field": "photo_url"}`. A missing blob also gets a 400. |
 | anything else (URLs, paths) | 400 with the same shape |
 
 The server check exists because `POST /api/v1/file` takes any file: without it, someone could skip the client-side resize and put a 50 MB file or an SVG in everyone's attendee list. The check lives in a helper, `validate_profile_photo(file_id)` in `api/app/profiles/repository.py`, so tests can mock the storage call.
@@ -92,7 +99,7 @@ The server check exists because `POST /api/v1/file` takes any file: without it, 
 - `category` is optional and defaults to `'person'`, so `ScanConnect.js` keeps working unchanged. Any other value returns 400.
 - The reporter must be a confirmed guest (as today, `NOT_A_GUEST`).
 - **New checks:** `reported_user_id != me` (400 otherwise). The reported user must be a confirmed guest of `event_id` (404 `USER_NOT_FOUND` otherwise).
-- **Idempotent:** if the reporter already has an *open* report on this user, event and category, the response is 200 with `{"id", "status": "reported"}` and no new row is created. Otherwise a row is created and the response is 201 with the same body. `reported_photo_url` is snapshotted from the profile.
+- **Idempotent:** if the reporter already has an *open* report on this user, event and category, the response is 200 with `{"id", "status": "reported"}` and no new row is created. Otherwise a row is created and the response is 201 with the same body. `reported_photo_url` is snapshotted from the profile. The partial unique index `uq_connection_report_open` enforces this under concurrent requests: when the insert raises `IntegrityError`, the endpoint rolls back, re-reads the open report and returns 200 with its id.
 - Emits engagement event `'profile_reported'` with `{reported_user_id, category}` (best effort, like discussion's `_emit`).
 
 **`GET /api/v1/connection/report?event_id=`** (new, moderator). Returns open reports, oldest first:
@@ -108,7 +115,7 @@ The server check exists because `POST /api/v1/file` takes any file: without it, 
 }]
 ```
 
-`photo_changed` is true when the snapshot differs from the current `photo_url`. The UI then shows both pictures.
+`photo_changed` is true when the snapshot differs from the current `photo_url`. The UI then shows both pictures. The endpoint loads the reporters, the reported users and their `member_profile` rows with one `IN (...)` query per table over the ids in the open reports, so the number of queries doesn't grow with the queue.
 
 **`POST /api/v1/connection/report/<id>/dismiss`** `{event_id}` (new, moderator). Sets `status='dismissed'`, `resolved_by_user_id` and `resolved_at`. It returns 404 if the report belongs to a different event.
 
@@ -120,6 +127,7 @@ The server check exists because `POST /api/v1/file` takes any file: without it, 
 - Returns 200 `{"actioned_report_ids": [...]}`.
 - Returns 404 for a report from another event.
 - If the user has no photo any more, it still resolves the reports and returns 200, so it is idempotent.
+- **If the report itself is no longer `open`** (already dismissed or actioned), it changes nothing and returns 200 `{"actioned_report_ids": []}`. Without this, retrying a removal after the attendee uploaded a replacement would delete the replacement.
 
 All three moderator endpoints use the same check as discussion: `user_repository.get_by_id(me).is_comms_officer(event_id)`. Because `discussion/api.py` already has a private `_is_moderator`, add a public `is_event_moderator(user_id, event_id)` to `app/utils/auth.py` and have both modules use it.
 
@@ -162,7 +170,8 @@ It resolves the source through `getImage(photoUrl)` and falls back to initials w
 - On select, the flow is `resizeImage(…, { squareCrop: true, maxDimension: 512 })`, then `fileService.uploadFile`, then `profileService.updateMyProfile({ event_id, photo_url: fileId })`. The picture **saves immediately** without waiting for "Save profile" (see Decisions). A spinner shows over the avatar while this runs.
 - Remove asks `window.confirm(t('Remove your profile photo?'))`, then sends PUT `{ photo_url: '' }`.
 - Errors (bad type, resize failure, upload error, server 400) show inline under the photo controls, not in the page-level alert.
-- `handleSave` doesn't send `photo_url`. Because the PUT is partial, saving the text fields can never undo a photo change.
+- `handleSave` doesn't send `photo_url`. Because the PUT is partial, saving the text fields can never undo a photo change on the server.
+- When the Save profile response arrives, `handleSave` keeps `photo_url` and `photo_removed_at` from the current state rather than taking them from the response. The photo controls own those fields. If a save overlaps an upload or removal, taking them from the response would put the old picture back on screen.
 
 **Browse attendees** (`ProfileBrowser.js`). Use `Avatar size="md"`. The layout stays the same.
 
@@ -170,6 +179,7 @@ It resolves the source through `getImage(photoUrl)` and falls back to initials w
 
 - Use `Avatar`.
 - Below the cards on someone else's profile (`profile.user_id !== props.user.id`), add a muted **Report profile** text button. It is hidden on your own profile.
+- The hidden-profile view still shows the picture, so it gets the same button when a picture is set. It offers only *Photo*, because the stub has no profile content to report. A hidden profile without a picture has no button; Scan & Connect still covers reporting the person.
 - It opens an inline panel styled like `ScanConnect.js` ~L140:
   - a radio group "What's the problem?" with *Photo* (only when the profile has a photo) and *Profile content*;
   - an optional reason textarea (maxLength 1000);
@@ -197,7 +207,7 @@ The page shows "Access denied" on 403, like the discussion queue.
 - **Animated GIF / SVG.** They aren't offered in `accept`. If one is picked anyway, the client rejects it, and the server rejects the content type.
 - **Broken or removed blob.** `Avatar` falls back to initials on `onError`.
 - **Old picture blobs.** Replacing or removing a picture leaves the previous blob in GCS. Discussion attachments and logos behave the same way, and nothing references the old blob afterwards. Its id was only ever shown to confirmed guests.
-- **Hidden profiles.** `ProfileViewAPI` returns the picture on the hidden-profile stub today. This design leaves that alone; it is noted below.
+- **Hidden profiles.** `ProfileViewAPI` returns the picture on the hidden-profile stub today. This design leaves that alone (it is noted below), but the picture can be reported from that view.
 - **A reported user leaves the event** (invitation removed). Their reports stay in the queue, and the profile link may show "not a guest". The moderator can still dismiss or remove the photo.
 
 ## 4. Decisions
@@ -212,6 +222,12 @@ The page shows "Access denied" on 403, like the discussion queue.
 - **No moderator notifications**: discussion reports don't notify anyone either. The queue in the sidebar is the workflow. Notifications can be added for both queues together later.
 - **The report button is on the profile page, not the directory cards**: each card is a single `<Link>`, and a menu on it would compete with the navigation. Reports are rare, so one click deeper is fine.
 - **One removal resolves all open photo reports on that user**: otherwise moderators would have to dismiss duplicates by hand.
+- **Check the photo's leading bytes, not only the stored content type**: the content type comes from the client, so a PDF uploaded as `image/jpeg` would otherwise pass. A signature check needs no new dependency (Pillow isn't installed) and reads 16 bytes rather than the whole file.
+- **A partial unique index on open reports, plus an `IntegrityError` fallback**: the lookup-then-insert isn't safe under concurrent identical submissions. Scan & Connect wrote reports without any duplicate check, and the index can't be created over duplicates. So the migration first marks all but the oldest open report in each duplicate group as `dismissed` (no resolver).
+- **Remove-photo on a resolved report is a no-op**: a retry, or a second moderator acting on a stale card, must not delete a picture nobody reported.
+- **Bulk-load users and profiles for the queue**: two queries per report would grow with the queue.
+- **A text save doesn't overwrite the photo fields in state**: the photo saves through its own request, so the Save profile response isn't authoritative for it. Disabling Save while a photo uploads would also work, but it blocks the user for longer.
+- **Pictures on hidden profiles can be reported**: the picture is visible there, so it must be reportable. Only *Photo* is offered, because the stub has no profile text.
 - **`GET /api/v1/file` stays unauthenticated**: changing it affects every upload in the app. Picture ids are uuid4 and only shown to confirmed guests. That is the same exposure as discussion images.
 
 ## 5. Open questions
@@ -234,7 +250,9 @@ The page shows "Access denied" on 403, like the discussion queue.
 
 ## 6. Implementation plan
 
-The plan follows the recommendations: 1A, 2A and 3B. If 3A is chosen, drop the `photo_removed_at` parts of Tasks 1, 3 and 6.
+The plan follows the recommendations: 1A, 2A and 3B.
+
+Tasks 1–6 are implemented on this branch. Task 7 covers the review of that implementation (Copilot's comments on PR #1454, which the maintainer asked to have addressed) and still needs to be done.
 
 ### Task 1: Profile photo validation on `PUT /api/v1/profile`
 
@@ -367,6 +385,37 @@ The plan follows the recommendations: 1A, 2A and 3B. If 3A is chosen, drop the `
   - `pnpm run build` passes.
 - **Verification:** scenarios 4, 5, 6 and 7.
 
+### Task 7: Review fixes for reports, photo validation and My Profile
+
+- **Depends on:** Tasks 1–6
+- **Files:** `api/app/profiles/repository.py`, `api/app/profiles/tests.py`, `api/app/connections/models.py`, `api/app/connections/repository.py`, `api/app/connections/api.py`, `api/app/connections/tests.py`, `api/migrations/versions/<rev>_connection_report_open_unique.py` (new), `webapp/src/pages/eventApp/MyProfile.js`, `webapp/src/pages/eventApp/ViewMemberProfile.js`
+- **Change:**
+  1. **Byte check.** In `validate_profile_photo`, after the size check, read `blob.download_as_bytes(start=0, end=15)` and require a JPEG (`FF D8 FF`), PNG (`89 50 4E 47 0D 0A 1A 0A`) or WebP (`RIFF` at offset 0 and `WEBP` at offset 8) signature. Keep the `content_type` check. A storage error while reading returns the usual error message.
+  2. **Unique open report.** Add `uq_connection_report_open` to `ConnectionReport.__table_args__` as shown in section 3 "Data model". Add a new migration whose `down_revision` is the current `flask db heads` (today the merge revision `2d9a64c8f135`). It first sets `status = 'dismissed', resolved_at = now()` on every open row that isn't the lowest `id` in its `(event_id, reporter_user_id, reported_user_id, category)` group, then creates the partial unique index with `postgresql_where`. The downgrade drops only the index.
+  3. **Insert conflict.** In `ConnectionReportAPI.post`, wrap `create_report` so that an `IntegrityError` rolls back the session, re-reads `get_open_report(...)` and returns 200 `{"id", "status": "reported"}`.
+  4. **Queue loading.** In `ConnectionReportAPI.get`, collect the reporter and reported user ids, load the `AppUser` and `MemberProfile` rows with one `IN` query each into dicts, and pass those to `_serialize_report`. Remove `_report_user`.
+  5. **Resolved report.** In `ConnectionReportRemovePhotoAPI.post`, if `report.status != 'open'`, return 200 `{"actioned_report_ids": []}` before touching the profile, without emitting an engagement event.
+  6. **My Profile.** In `handleSave`, apply the response with `setProfile(prev => ({ ...result.data, photo_url: prev.photo_url, photo_removed_at: prev.photo_removed_at }))`.
+  7. **Hidden profiles.** In `ViewMemberProfile.js`, the hidden-profile view renders the Report profile button and panel when the profile isn't your own and `profile.photo_url` is set. Only the *Photo* option is offered, preselected. Factor the button and panel into a local component that both views use. No new strings.
+- **Acceptance criteria:**
+  - A blob with `content_type='image/jpeg'` whose first bytes are `%PDF-` is rejected with 400, and the stored photo is unchanged. JPEG, PNG and WebP signatures are accepted.
+  - Two open reports with the same reporter, reported user, event and category can't both exist; inserting the second raises `IntegrityError`. An open report alongside a dismissed one is allowed.
+  - When the insert hits that conflict, the endpoint returns 200 with the existing report's id.
+  - The queue returns the same JSON as before. With 5 open reports it issues no more queries than with 1 (count them with a SQLAlchemy `before_cursor_execute` listener in the test).
+  - Remove-photo on a dismissed or actioned report returns 200 with `[]` and leaves `photo_url` and `photo_removed_at` unchanged.
+  - Saving the text fields while a photo upload is in flight leaves the new photo on screen.
+  - A guest viewing a hidden profile that has a picture can report it as Photo. A hidden profile without a picture has no report button.
+  - `pnpm run build` passes. `flask db upgrade` succeeds against the dev DB, and `flask db heads` shows a single head.
+- **Tests:**
+  - `profiles/tests.py`: extend `_put_with_blob` to set `blob.download_as_bytes.return_value` (a JPEG signature by default). Add tests that PDF bytes under `image/jpeg` give 400, and that PNG and WebP signatures pass.
+  - `connections/tests.py`:
+    - the unique index rejects a second open report and allows an open one beside a dismissed one;
+    - the conflict fallback returns 200 with the existing id (patch `ConnectionRepository.get_open_report` to return `None` on its first call so that the insert collides);
+    - the queue's query count stays flat as reports are added;
+    - remove-photo on a dismissed report, and on an already-actioned report, leaves a newly set photo in place.
+  - Run `app/profiles`, `app/connections` and `app/discussion`.
+- **Verification:** scenarios 9 and 10.
+
 ## 7. Verification scenarios
 
 **Extra data needed.** The seed has one confirmed guest (`claude-guest`), but reporting needs two attendees. Before scenario 3, make `claude-event-admin` a confirmed guest of `agent-test` by inserting an `invited_guest` row for them (role `Speaker`) through psql, and delete it afterwards. They then have both the moderator role and a directory entry. Scenarios 4–6 use them as the reported user and `claude-guest` as the reporter.
@@ -384,6 +433,11 @@ Test images: a large JPEG (≥ 3000 px wide, ≥ 3 MB, which can be generated wi
 | 7 | `guest` (no comms role) | `/agent-test/profileReportsAdmin` | Open the URL directly. Check the sidebar. | "Access denied". The sidebar has no "Reported people" link. |
 | 8 | `guest` | `/agent-test/app/profile` | Upload `photo.jpg`, which is really a PDF. | The inline error "We couldn't process this image…" appears and the photo is unchanged. |
 
+| 9 | `guest` | `/agent-test/app/profile/<event-admin id>` | Set up `claude-event-admin` as for scenario 4, with a picture uploaded, and set their profile visibility to hidden on their My Profile. Then, as `guest`, open their profile, click Report profile and send. | The hidden-profile card shows the picture and a Report profile button offering only Photo. Sending shows the thanks message, and the report appears in the event admin's Reported people queue. |
+| 10 | `guest` | `/agent-test/app/profile` | Pick a new photo and click Save profile while the spinner is still showing. Reload. | The new picture stays on screen after both requests finish, and after the reload. |
+
+Scenarios 9 and 10 check Task 7. Scenario 10 depends on timing. If the upload finishes too quickly to overlap with the save, delay `POST /api/v1/file` in Playwright with `page.route`.
+
 None of the scenarios depend on email, Google Docs or Stripe.
 
 ## 8. Migration and rollout
@@ -392,6 +446,7 @@ None of the scenarios depend on email, Google Docs or Stripe.
   - `member_profile.photo_removed_at` (nullable);
   - `connection_report`: `category` (server default `'person'`), `reported_photo_url`, `status` (server default `'open'`), `resolved_by_user_id` and `resolved_at`, plus the `(event_id, status)` index.
   - There are no backfills beyond the server defaults.
+- **A third migration (Task 7)** creates the partial unique index `uq_connection_report_open`. It first marks duplicate open reports as `dismissed`, keeping the oldest in each group. Only Scan & Connect reports can be duplicates, and their rows and reasons stay in the table.
 - **Before deploying, check prod for non-file-id photo URLs:** `SELECT count(*) FROM member_profile WHERE photo_url IS NOT NULL AND photo_url !~ '^[0-9a-f]{32}$';`. Any such rows still render, because `getImage` passes URLs through. The new validation only blocks *setting* new URLs, so no data change is needed, but it is worth knowing.
 - **Under 1A, existing Scan & Connect reports will appear in each event's Reported people queue as open `person` reports** the first time moderators open it. Mention this in the release note.
 
