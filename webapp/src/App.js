@@ -31,6 +31,7 @@ import { userService } from "./services/user";
 import { changeSiteLanguage } from "./utils/siteLanguage";
 import { registerPushSubscription } from "./utils/push";
 import OrganisationSettings from "./pages/organisationSettings/OrganisationSettings";
+import EventGroups from "./pages/eventGroups";
 import { EmailTemplatesAdmin, EmailTemplateEditor, EmailLayoutEditor } from "./pages/emailTemplates";
 
 
@@ -126,6 +127,12 @@ class AppComponent extends Component {
   };
 
   componentDidMount() {
+    // Without a stored session there is nothing to refresh, and the resulting
+    // 401 would send anonymous visitors of public pages to the login page.
+    if (!localStorage.getItem("user")) {
+      return;
+    }
+
     userService.authRefresh().then(user => {
       if (!user.error) {
         localStorage.setItem("user", JSON.stringify(user));
@@ -136,6 +143,7 @@ class AppComponent extends Component {
       }
       else {
         localStorage.removeItem("user");
+        this.setState({ user: null });
       }
     });
   }
@@ -281,6 +289,7 @@ class AppComponent extends Component {
                   )}
                 />
                 <PrivateRoute exact path="/organisationSettings" component={OrganisationSettings} />
+                <PrivateRoute exact path="/eventGroups" component={EventGroups} />
                 {/* Organisation-wide email settings, for system admins; the API refuses
                     anyone else. Above /:eventKey so it isn't taken for an event key. */}
                 <PrivateRoute exact path="/emailSettings" component={EmailTemplatesAdmin} />

@@ -32,6 +32,7 @@ from .outbox import api as outbox_api
 from .outbox import history as outbox_history_api
 from .email_template import api as email_template_api
 from .documents import api as documents_api
+from .events import event_groups_api
 
 rest_api.add_resource(users_api.UserAPI, '/api/v1/user')
 rest_api.add_resource(users_api.UserCommentAPI, '/api/v1/user-comment')
@@ -333,3 +334,9 @@ rest_api.add_resource(documents_api.DerivedPlaceholderListAPI,
                       '/api/v1/events/<int:event_id>/documents/placeholders')
 rest_api.add_resource(documents_api.DerivedPlaceholderAPI,
                       '/api/v1/documents/placeholders/<int:derived_placeholder_id>')
+
+rest_api.add_resource(event_groups_api.EventGroupListAPI, '/api/v1/event-groups')
+rest_api.add_resource(event_groups_api.EventGroupAPI, '/api/v1/event-groups/<int:group_id>')
+rest_api.add_resource(event_groups_api.EventGroupOrderAPI, '/api/v1/event-groups/order')
+rest_api.add_resource(event_groups_api.EventGroupEventListAPI, '/api/v1/event-groups/events')
+rest_api.add_resource(event_groups_api.EventGroupEventAPI, '/api/v1/event-groups/events/<int:event_id>')

@@ -128,13 +128,18 @@ function StatusStepper({ event, t }) {
   );
 }
 
+function UserStatusBadge({ status, t, className }) {
+  if (!status) return null;
+  return (
+    <Badge variant={status.variant} className={className}>
+      {status.context ? t(status.label, { context: status.context }) : t(status.label)}
+    </Badge>
+  );
+}
+
 /* ── Featured active application card ───────────────────────── */
 function FeaturedEventCard({ event, t }) {
-  const statusPill = event.status?.offer_status || event.status?.outcome_status
-    ? t('Decision Made')
-    : event.is_application_open
-    ? t('Applied')
-    : t('Pending Review');
+  const userStatus = getUserStatus(event);
 
   const contactEmail = event.contact_email;
 
@@ -146,13 +151,10 @@ function FeaturedEventCard({ event, t }) {
             {event.description}
           </CardTitle>
           <p className="text-sm text-muted-foreground">
-            {t('Your application for this event is currently ')}{statusPill.toLowerCase()}.
+            {t('Your application has been submitted.')}
           </p>
         </div>
-        <div className="bg-primary/10 text-primary text-xs font-semibold px-3 py-1.5 rounded-md flex items-center gap-1.5 whitespace-nowrap">
-          <i className="fas fa-dollar-sign" style={{ fontSize: 12 }} />
-          {statusPill}
-        </div>
+        <UserStatusBadge status={userStatus} t={t} className="shrink-0 whitespace-nowrap" />
       </div>
 
       <div className="mt-8 mb-8">
@@ -207,8 +209,91 @@ function EventLanguageBadge({ event, organisation, uiLanguage, t }) {
   );
 }
 
+function formatDate(iso, language) {
+  if (!iso) return '';
+  const d = new Date(`${iso.slice(0, 10)}T00:00:00Z`);
+  if (isNaN(d.getTime())) return '';
+  return d.toLocaleDateString(language || undefined, {
+    day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC',
+  });
+}
+
+// Maps the user's relationship to an event to a short badge. The first match wins.
+function getUserStatus(event) {
+  const s = event && event.status;
+  if (!s) return null;
+  if (s.invited_guest) return { label: 'Invited Guest', variant: 'success', hidesWindow: true };
+  const offer = {
+    Accepted: { label: 'Offer accepted', variant: 'success' },
+    Pending: { label: 'Offer received', variant: 'success' },
+    Rejected: { label: 'Offer declined', variant: 'secondary' },
+    Expired: { label: 'Offer Expired', variant: 'secondary' },
+  }[s.offer_status];
+  if (offer) return { ...offer, hidesWindow: true };
+  const outcome = {
+    ACCEPTED: { label: 'Accepted', context: 'status', variant: 'success' },
+    ACCEPT_W_REVISION: { label: 'Accepted with revisions', variant: 'success' },
+    WAITLIST: { label: 'Waitlisted', variant: 'warning' },
+    REVIEW: { label: 'Under review', variant: 'action' },
+    REJECTED: { label: 'Unsuccessful', variant: 'destructive' },
+    REJECT_W_ENCOURAGEMENT: { label: 'Resubmission encouraged', variant: 'warning' },
+  }[s.outcome_status];
+  if (outcome) return { ...outcome, hidesWindow: true };
+  return {
+    'Submitted': { label: 'Applied', variant: 'action' },
+    'Not Submitted': { label: 'Application in progress', variant: 'warning' },
+    'Withdrawn': { label: 'Application Withdrawn', variant: 'secondary' },
+  }[s.application_status] || null;
+}
+
+function applicationWindowRank(event) {
+  return { open: 0, opening: 1, closed: 3 }[event.application_window] ?? 2;
+}
+
+// Missing values sort after present ones.
+function compareIsoAsc(a, b) {
+  if (a === b) return 0;
+  if (!a) return 1;
+  if (!b) return -1;
+  return a < b ? -1 : 1;
+}
+
+// Takes one list per type, in display order. The combined list is sorted once
+// across all types by application window (open, opening, none, closed), then
+// close date, then start date; ties keep their original order.
+function groupUpcoming(listsByType) {
+  const items = [].concat(...listsByType.map((list) => list || []));
+  items.sort((a, b) => (
+    (applicationWindowRank(a) - applicationWindowRank(b))
+    || compareIsoAsc(a.application_close_iso, b.application_close_iso)
+    || compareIsoAsc(a.start_date_iso, b.start_date_iso)
+  ));
+
+  if (!items.some((e) => e.event_group)) {
+    return { grouped: false, items };
+  }
+
+  const buckets = new Map();
+  const ungrouped = [];
+  items.forEach((e) => {
+    if (!e.event_group) {
+      ungrouped.push(e);
+      return;
+    }
+    if (!buckets.has(e.event_group.id)) {
+      buckets.set(e.event_group.id, { ...e.event_group, items: [] });
+    }
+    buckets.get(e.event_group.id).items.push(e);
+  });
+  const groups = [...buckets.values()].sort((a, b) => (a.sort_order - b.sort_order) || (a.id - b.id));
+  return { grouped: true, groups, ungrouped };
+}
+
 function UpcomingEventCard({ event, organisation, uiLanguage, t }) {
-  const dateStr = event.start_date || null;
+  const showStart = (event.event_type === 'EVENT' || event.event_type === 'PROGRAMME') && event.start_date_iso;
+  const userStatus = getUserStatus(event);
+  const windowKind = userStatus && userStatus.hidesWindow ? null : event.application_window;
+  const closeDate = event.application_close_iso ? formatDate(event.application_close_iso, uiLanguage) : '';
 
   const typeLabel = {
     EVENT: t('Event'), AWARD: t('Award'), PROGRAMME: t('Programme'),
@@ -229,16 +314,42 @@ function UpcomingEventCard({ event, organisation, uiLanguage, t }) {
             {typeLabel}
           </span>
           <EventLanguageBadge event={event} organisation={organisation} uiLanguage={uiLanguage} t={t} />
+          <UserStatusBadge status={userStatus} t={t} className="ml-auto" />
         </div>
         <h3 className="font-bold text-foreground leading-snug line-clamp-2 text-left" lang={event.content_language}>
           <NavLink to={`/${event.key}`} className="text-foreground hover:text-primary transition-colors">
             {event.description}
           </NavLink>
         </h3>
-        {dateStr && (
-          <div className="flex items-center gap-1.5 text-sm text-muted-foreground mt-auto pt-3">
-            <i className="fas fa-calendar-alt shrink-0" style={{ fontSize: 13 }} />
-            <span>{t('Starts')} {dateStr}</span>
+        {(windowKind || showStart) && (
+          <div className="mt-auto pt-3 space-y-1 text-sm">
+            {windowKind === 'opening' && (
+              <div className="flex items-center gap-1.5 text-muted-foreground">
+                <i className="fas fa-clock shrink-0" style={{ fontSize: 13 }} aria-hidden="true" />
+                <span>{t('Applications opening {{date}}', { date: formatDate(event.application_open_iso, uiLanguage) })}</span>
+              </div>
+            )}
+            {windowKind === 'open' && (
+              <div className="flex items-center gap-1.5 text-green-700">
+                <i className="fas fa-door-open shrink-0" style={{ fontSize: 13 }} aria-hidden="true" />
+                <span>
+                  {t('Applications open')}
+                  {closeDate && ` · ${t('Closes {{date}}', { date: closeDate })}`}
+                </span>
+              </div>
+            )}
+            {windowKind === 'closed' && (
+              <div className="flex items-center gap-1.5 text-muted-foreground">
+                <i className="fas fa-lock shrink-0" style={{ fontSize: 13 }} aria-hidden="true" />
+                <span>{t('Applications closed')}</span>
+              </div>
+            )}
+            {showStart && (
+              <div className="flex items-center gap-1.5 text-muted-foreground">
+                <i className="fas fa-calendar-alt shrink-0" style={{ fontSize: 13 }} aria-hidden="true" />
+                <span>{t('Starts')} {formatDate(event.start_date_iso, uiLanguage)}</span>
+              </div>
+            )}
           </div>
         )}
       </div>
@@ -419,11 +530,35 @@ class Home extends Component {
                 <div className="flex items-center justify-between mb-4">
                   <h2 className="text-xl font-bold text-foreground">{t('Upcoming Opportunities')}</h2>
                 </div>
-                <div className="space-y-4">
-                  {[...(upcomingEvents || []), ...(awards || []), ...(calls || []), ...(programmes || []), ...(journals || [])].map((e) => (
-                    <UpcomingEventCard key={e.key} event={e} organisation={organisation} uiLanguage={i18n && i18n.language} t={t} />
-                  ))}
-                </div>
+                {(() => {
+                  const sections = groupUpcoming([upcomingEvents, awards, calls, programmes, journals]);
+                  const renderCards = (items) => (
+                    <div className="space-y-4">
+                      {items.map((e) => (
+                        <UpcomingEventCard key={e.key} event={e} organisation={organisation} uiLanguage={i18n && i18n.language} t={t} />
+                      ))}
+                    </div>
+                  );
+                  if (!sections.grouped) {
+                    return renderCards(sections.items);
+                  }
+                  return (
+                    <div className="space-y-8">
+                      {sections.groups.map((g) => (
+                        <div key={g.id}>
+                          <h3 className="text-lg font-semibold text-foreground mb-3">{g.name}</h3>
+                          {renderCards(g.items)}
+                        </div>
+                      ))}
+                      {sections.ungrouped.length > 0 && (
+                        <div>
+                          <h3 className="text-lg font-semibold text-foreground mb-3">{t('Other opportunities')}</h3>
+                          {renderCards(sections.ungrouped)}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })()}
               </section>
             )}
 
@@ -440,6 +575,10 @@ class Home extends Component {
                 <a href="../organisationSettings" className="ml-2 inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-sm font-semibold transition-colors border border-action !text-action hover:bg-surface-low">
                   <i className="fas fa-cog" style={{ fontSize: 14 }} />
                   {t('Organisation settings')}
+                </a>
+                <a href="../eventGroups" className="ml-2 inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-sm font-semibold transition-colors border border-action !text-action hover:bg-surface-low">
+                  <i className="fas fa-layer-group" style={{ fontSize: 14 }} />
+                  {t('Event groups')}
                 </a>
               </div>
             )}
