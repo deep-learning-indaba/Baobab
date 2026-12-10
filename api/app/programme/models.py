@@ -18,6 +18,7 @@ class Session(db.Model):
     translations = db.relationship('SessionTranslation', cascade='all, delete-orphan', lazy='selectin')
     session_speakers = db.relationship('SessionSpeaker', cascade='all, delete-orphan', lazy='selectin')
     session_tags = db.relationship('SessionTag', cascade='all, delete-orphan', lazy='selectin')
+    favourites = db.relationship('SessionFavourite', cascade='all, delete-orphan', passive_deletes=True)
 
 
 class SessionTranslation(db.Model):
@@ -78,3 +79,39 @@ class SessionTag(db.Model):
     def __init__(self, session_id, tag_id):
         self.session_id = session_id
         self.tag_id = tag_id
+
+
+class SessionFavourite(db.Model):
+    __tablename__ = 'programme_session_favourite'
+    id = db.Column(db.Integer(), primary_key=True)
+    session_id = db.Column(db.Integer(), db.ForeignKey('programme_session.id', ondelete='CASCADE'), nullable=False)
+    user_id = db.Column(db.Integer(), db.ForeignKey('app_user.id'), nullable=False)
+    created_at = db.Column(db.DateTime(), nullable=False, default=datetime.utcnow)
+    __table_args__ = (
+        db.UniqueConstraint('session_id', 'user_id', name='uq_session_favourite'),
+        db.Index('ix_session_favourite_user', 'user_id'),
+    )
+
+    def __init__(self, session_id, user_id):
+        self.session_id = session_id
+        self.user_id = user_id
+
+
+class ProgrammeReminderPreference(db.Model):
+    """One row per attendee per event. No row means DEFAULT_REMINDER_MINUTES."""
+    __tablename__ = 'programme_reminder_preference'
+    id = db.Column(db.Integer(), primary_key=True)
+    event_id = db.Column(db.Integer(), db.ForeignKey('event.id'), nullable=False)
+    user_id = db.Column(db.Integer(), db.ForeignKey('app_user.id'), nullable=False)
+    reminder_minutes = db.Column(db.JSON(), nullable=False)  # subset of REMINDER_MINUTES, e.g. [15, 1]
+    updated_at = db.Column(db.DateTime(), nullable=False, default=datetime.utcnow, onupdate=datetime.utcnow)
+    __table_args__ = (db.UniqueConstraint('event_id', 'user_id', name='uq_reminder_pref_event_user'),)
+
+    def __init__(self, event_id, user_id, reminder_minutes):
+        self.event_id = event_id
+        self.user_id = user_id
+        self.reminder_minutes = reminder_minutes
+
+
+REMINDER_MINUTES = (60, 30, 15, 1)
+DEFAULT_REMINDER_MINUTES = [15]

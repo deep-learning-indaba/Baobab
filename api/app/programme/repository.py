@@ -1,5 +1,6 @@
 from app import db
-from app.programme.models import Session, SessionTranslation, Speaker, SessionSpeaker, SessionTag
+from app.programme.models import (Session, SessionTranslation, Speaker, SessionSpeaker, SessionTag,
+                                    SessionFavourite, ProgrammeReminderPreference, DEFAULT_REMINDER_MINUTES)
 from app.tags.models import Tag, TagType
 from app.users.models import AppUser
 from app.attendance.repository import AttendanceRepository
@@ -88,3 +89,40 @@ class ProgrammeRepository:
         return (db.session.query(Tag)
                 .filter_by(event_id=event_id, tag_type=TagType.TRACK, active=True)
                 .all())
+
+    @staticmethod
+    def list_favourite_session_ids(event_id, user_id):
+        rows = (db.session.query(SessionFavourite.session_id)
+                .join(Session, Session.id == SessionFavourite.session_id)
+                .filter(Session.event_id == event_id, SessionFavourite.user_id == user_id)
+                .order_by(SessionFavourite.session_id)
+                .all())
+        return [r[0] for r in rows]
+
+    @staticmethod
+    def add_favourite(session_id, user_id):
+        existing = db.session.query(SessionFavourite).filter_by(session_id=session_id, user_id=user_id).first()
+        if existing is None:
+            db.session.add(SessionFavourite(session_id, user_id))
+            db.session.commit()
+
+    @staticmethod
+    def remove_favourite(session_id, user_id):
+        db.session.query(SessionFavourite).filter_by(session_id=session_id, user_id=user_id).delete()
+        db.session.commit()
+
+    @staticmethod
+    def get_reminder_minutes(event_id, user_id):
+        pref = db.session.query(ProgrammeReminderPreference).filter_by(event_id=event_id, user_id=user_id).first()
+        if pref is None:
+            return list(DEFAULT_REMINDER_MINUTES)
+        return list(pref.reminder_minutes)
+
+    @staticmethod
+    def set_reminder_minutes(event_id, user_id, minutes):
+        pref = db.session.query(ProgrammeReminderPreference).filter_by(event_id=event_id, user_id=user_id).first()
+        if pref is None:
+            db.session.add(ProgrammeReminderPreference(event_id, user_id, list(minutes)))
+        else:
+            pref.reminder_minutes = list(minutes)
+        db.session.commit()
