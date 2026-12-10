@@ -15,7 +15,7 @@ from sqlalchemy.exc import ProgrammingError
 from app import LOGGER, app, db
 from app.applicationModel.models import (ApplicationForm, Question, QuestionTranslation, Section,
                                          SectionTranslation)
-from app.events.models import Event, EventType, EventRole, EventFee
+from app.events.models import Event, EventType, EventRole, EventFee, EventGroup
 from app.invitedGuest.models import InvitedGuest, InvitedGuestTag
 from app.invoice.models import Invoice, InvoiceLineItem
 from app.organisation.models import Organisation
@@ -225,6 +225,12 @@ class ApiTestCase(unittest.TestCase):
         db.session.add(event)
         db.session.commit()
         return event
+
+    def add_event_group(self, name, organisation_id=1, sort_order=0):
+        group = EventGroup(organisation_id, name, sort_order)
+        db.session.add(group)
+        db.session.commit()
+        return group
 
     def add_event_role(self, role, user_id, event_id):
         event_role = EventRole(role, user_id, event_id)
