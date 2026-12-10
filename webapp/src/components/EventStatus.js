@@ -2,6 +2,10 @@ import React, { Component } from "react";
 import { withRouter } from "react-router";
 import { withTranslation } from "react-i18next";
 
+// Calls and awards are applied to, not attended.
+const isAttendable = (event) =>
+  event.event_type !== "CALL" && event.event_type !== "AWARD";
+
 class EventStatus extends Component {
   unknownStatus = (status_name, status) => {
     return {
@@ -136,7 +140,9 @@ class EventStatus extends Component {
           title: this.props.t("Apply Now"),
           titleClass: "text-success",
           longText:
-            this.props.t("Start your application to attend") + ` ${event.name}`,
+            (isAttendable(event)
+              ? this.props.t("Start your application to attend")
+              : this.props.t("Start your application for")) + ` ${event.name}`,
           shortText: this.props.t("Apply Now"),
           linkClass: "btn-success",
           link: applyLink,
@@ -154,7 +160,9 @@ class EventStatus extends Component {
           title: this.props.t("Register Now"),
           titleClass: "text-success",
           longText:
-            this.props.t("You have accepted your offer to attend") +
+            (isAttendable(event)
+              ? this.props.t("You have accepted your offer to attend")
+              : this.props.t("You have accepted your offer for")) +
             ` ${event.name}. Please complete your event registration as soon as possible.`,
           shortText: this.props.t("Register Now"),
           linkClass: "btn-success",
@@ -173,7 +181,9 @@ class EventStatus extends Component {
         title: this.props.t("Offer Rejected"),
         titleClass: "text-danger",
         longText:
-          this.props.t("You have turned down your offer to attend") +
+          (isAttendable(event)
+            ? this.props.t("You have turned down your offer to attend")
+            : this.props.t("You have turned down your offer for")) +
           ` ${event.name}.` +
           this.props.t("We hope to see you at a future event!"),
         shortText: this.props.t("Offer Rejected"),
@@ -183,7 +193,9 @@ class EventStatus extends Component {
         title: this.props.t("Offer Expired"),
         titleClass: "text-danger",
         longText:
-          this.props.t("Unfortunately your offer attend") +
+          (isAttendable(event)
+            ? this.props.t("Unfortunately your offer attend")
+            : this.props.t("Unfortunately your offer for")) +
           ` ${event.name} ` +
           this.props.t("has expired."),
         shortText: this.props.t("Offer Expired"),
@@ -193,7 +205,9 @@ class EventStatus extends Component {
         title: this.props.t("Application Successful"),
         titleClass: "text-success",
         longText:
-          this.props.t("Congratulations! You have a pending offer to attend") +
+          (isAttendable(event)
+            ? this.props.t("Congratulations! You have a pending offer to attend")
+            : this.props.t("Congratulations! You have a pending offer for")) +
           ` ${event.name}. ` +
           this.props.t("Please accept or reject it before the expiry date."),
         shortText: this.props.t("View Offer"),
@@ -211,7 +225,9 @@ class EventStatus extends Component {
         title: this.props.t("Application Successful"),
         titleClass: "text-success",
         longText:
-          this.props.t("Congratulations! You have been accepted to attend") +
+          (isAttendable(event)
+            ? this.props.t("Congratulations! You have been accepted to attend")
+            : this.props.t("Congratulations! Your application was successful for")) +
           ` ${event.name}. ` +
           this.props.t("Further details will follow shortly!"),
         shortText: this.props.t("Application Successful"),
@@ -221,7 +237,9 @@ class EventStatus extends Component {
         title: this.props.t("Application Unsuccessful"),
         titleClass: "text-danger",
         longText:
-          this.props.t("Unfortunately your application to attend") +
+          (isAttendable(event)
+            ? this.props.t("Unfortunately your application to attend")
+            : this.props.t("Unfortunately your application for")) +
           ` ${event.name} ` +
           this.props.t("was not successful. Please try again next time!"),
         shortText: this.props.t("Application Unsuccessful"),
