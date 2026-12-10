@@ -10,7 +10,7 @@ Attendees can star sessions in the event-app programme (`/<event>/event-app/prog
 
 - A confirmed guest can star and unstar any session of the event, from the programme page, and the stars persist across devices and sessions.
 - The programme page has a "My favourites" filter.
-- An attendee with push enabled gets a reminder for each starred session at the lead times they've chosen, from 60, 30, 15 and 1 minutes (see open question 1).
+- An attendee with push enabled gets a reminder for each starred session at the lead times they've chosen, from 60, 30, 15 and 1 minutes (open question 1, resolved: B).
 - Reminders follow the programme as it is edited: a session that moves gets reminders at its new time, and a deleted or unstarred session gets none.
 - If push isn't enabled on the device, the page says so where the attendee stars a session, and offers to enable it.
 
@@ -156,7 +156,7 @@ Each outbox row has `channel='push'`, `organisation_id=event.organisation_id`, `
 
 | Action | Who |
 | --- | --- |
-| Star, unstar, read own stars and reminder settings | Confirmed guests of the event (`is_confirmed_guest`); see open question 2 |
+| Star, unstar, read own stars and reminder settings | Confirmed guests of the event (`is_confirmed_guest`); open question 2, resolved: A |
 | Read anyone else's stars | Nobody. Every endpoint works only on `g.current_user`. |
 | Trigger the sweep | App Engine cron only (existing `is_scheduler_request` check) |
 
@@ -203,6 +203,8 @@ All of this is in `webapp/src/pages/eventApp/EventAppProgramme.js`, plus new fun
 - **`ON DELETE CASCADE` plus an ORM cascade**: deleting a session in the editor removes its favourites on Postgres and in the SQLite tests alike.
 
 ## 5. Open questions
+
+Resolved by the maintainer on 2026-12-07 (issue #1461): **1: B** (attendee picks lead times, default 15 minutes), **2: A** (confirmed guests only), **3: A** (push only), **4: A** (no change or cancel notice). The design below already reflects these answers.
 
 1. **Does every reminder fire, or does the attendee choose?** The issue lists four lead times. It could mean "send all four" or "let me pick from these".
    - A: Send all four for every starred session. This matches the literal request, with no settings UI, but means four notifications per talk. With ten starred sessions a day that's 40 pushes, which attendees are likely to answer by turning notifications off altogether (and that also silences announcements).
