@@ -3,6 +3,19 @@ import { withTranslation } from 'react-i18next';
 import { programmeService } from '../../services/eventApp/programme.service';
 import { eventLocalDateKey, formatTimezoneLabel } from '../../utils/datetime';
 import ProgrammeSchedule from '../../components/ProgrammeSchedule';
+import { ReminderSettings, ReminderNudge } from './ReminderSettings';
+
+function nudgeKey(eventId) {
+  return 'programmeReminderNudgeDismissed:' + eventId;
+}
+
+function isNudgeDismissed(eventId) {
+  try {
+    return window.localStorage.getItem(nudgeKey(eventId)) === '1';
+  } catch (e) {
+    return false;
+  }
+}
 
 function formatDayLabel(dateStr) {
   if (!dateStr) return '';
@@ -51,9 +64,13 @@ class EventAppProgramme extends Component {
       favouritesEnabled: false,
       favouritesOnly: false,
       favouriteError: null,
+      reminderError: false,
+      showNudge: false,
     };
     this.handleSearch = this.handleSearch.bind(this);
     this.toggleFavourite = this.toggleFavourite.bind(this);
+    this.changeReminders = this.changeReminders.bind(this);
+    this.dismissNudge = this.dismissNudge.bind(this);
     this.rootRef = React.createRef();
   }
 
@@ -156,10 +173,37 @@ class EventAppProgramme extends Component {
     var call = wasStarred ? programmeService.removeFavourite(id) : programmeService.addFavourite(id);
     call.then(function(result) {
       if (result.error) throw new Error(result.error);
+      var event = self.props.event;
+      if (!wasStarred && event && self.state.reminderMinutes.length > 0 && !isNudgeDismissed(event.id)) {
+        self.setState({ showNudge: true });
+      }
     }).catch(function() {
       setStarred(wasStarred);
       self.setState({ favouriteError: true });
     });
+  }
+
+  changeReminders(minutes) {
+    var self = this;
+    var event = self.props.event;
+    var previous = self.state.reminderMinutes;
+    self.setState({ reminderMinutes: minutes, reminderError: false });
+    programmeService.setReminderMinutes(event.id, minutes).then(function(result) {
+      if (result.error) throw new Error(result.error);
+      self.setState({ reminderMinutes: (result.data && result.data.reminder_minutes) || [] });
+    }).catch(function() {
+      self.setState({ reminderMinutes: previous, reminderError: true });
+    });
+  }
+
+  dismissNudge() {
+    var event = this.props.event;
+    try {
+      window.localStorage.setItem(nudgeKey(event.id), '1');
+    } catch (e) {
+      // Storage unavailable: the nudge is hidden for this visit only.
+    }
+    this.setState({ showNudge: false });
   }
 
   renderStar(session) {
@@ -249,8 +293,17 @@ class EventAppProgramme extends Component {
         React.createElement('div', { className: 'flex items-center justify-between gap-4' },
           React.createElement('h1', { className: 'font-heading text-xl font-bold text-foreground' },
             t('Programme')
-          )
+          ),
+          state.favouritesEnabled && React.createElement(ReminderSettings, {
+            minutes: state.reminderMinutes,
+            onChange: self.changeReminders,
+            error: state.reminderError
+          })
         ),
+
+        state.favouritesEnabled && state.showNudge && React.createElement(ReminderNudge, {
+          onDismiss: self.dismissNudge
+        }),
 
         // Timezone notice
         React.createElement('p', { className: 'text-xs text-muted-foreground' },

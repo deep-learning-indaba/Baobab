@@ -1917,5 +1917,14 @@
     "Add to favourites": "Add to favourites",
     "Remove from favourites": "Remove from favourites",
     "Could not update your favourites. Please try again.": "Could not update your favourites. Please try again.",
-    "You have not starred any sessions for this day yet.": "You have not starred any sessions for this day yet."
+    "You have not starred any sessions for this day yet.": "You have not starred any sessions for this day yet.",
+    "Reminders": "Reminders",
+    "1 hour before": "1 hour before",
+    "30 minutes before": "30 minutes before",
+    "15 minutes before": "15 minutes before",
+    "1 minute before": "1 minute before",
+    "Get a notification before your favourite sessions start.": "Get a notification before your favourite sessions start.",
+    "This browser cannot receive notifications. On iPhone, add this site to your home screen first.": "This browser cannot receive notifications. On iPhone, add this site to your home screen first.",
+    "Turn on notifications": "Turn on notifications",
+    "Turn on notifications to get reminders for your favourites.": "Turn on notifications to get reminders for your favourites."
 }

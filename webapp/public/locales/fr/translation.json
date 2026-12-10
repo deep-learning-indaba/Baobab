@@ -1916,5 +1916,14 @@
     "Add to favourites": "Ajouter aux favoris",
     "Remove from favourites": "Retirer des favoris",
     "Could not update your favourites. Please try again.": "Impossible de mettre à jour vos favoris. Veuillez réessayer.",
-    "You have not starred any sessions for this day yet.": "Vous n'avez pas encore ajouté de session à vos favoris pour ce jour."
+    "You have not starred any sessions for this day yet.": "Vous n'avez pas encore ajouté de session à vos favoris pour ce jour.",
+    "Reminders": "Rappels",
+    "1 hour before": "1 heure avant",
+    "30 minutes before": "30 minutes avant",
+    "15 minutes before": "15 minutes avant",
+    "1 minute before": "1 minute avant",
+    "Get a notification before your favourite sessions start.": "Recevez une notification avant le début de vos sessions favorites.",
+    "This browser cannot receive notifications. On iPhone, add this site to your home screen first.": "Ce navigateur ne peut pas recevoir de notifications. Sur iPhone, ajoutez d'abord ce site à votre écran d'accueil.",
+    "Turn on notifications": "Activer les notifications",
+    "Turn on notifications to get reminders for your favourites.": "Activez les notifications pour recevoir des rappels pour vos favoris."
 }
