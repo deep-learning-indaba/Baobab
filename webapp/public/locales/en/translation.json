@@ -1912,5 +1912,14 @@
     "Unsuccessful": "Unsuccessful",
     "Resubmission encouraged": "Resubmission encouraged",
     "Application in progress": "Application in progress",
-    "Your application has been submitted.": "Your application has been submitted."
+    "Your application has been submitted.": "Your application has been submitted.",
+    "Venue Map": "Venue Map",
+    "Venue map": "Venue map",
+    "Upload venue map": "Upload venue map",
+    "View current map": "View current map",
+    "Replace": "Replace",
+    "Uploading…": "Uploading…",
+    "PDF or image (PNG, JPEG, WebP, GIF).": "PDF or image (PNG, JPEG, WebP, GIF).",
+    "Only PDF or image files can be uploaded here.": "Only PDF or image files can be uploaded here.",
+    "The venue map must be a PDF, PNG, JPEG, WebP or GIF file.": "The venue map must be a PDF, PNG, JPEG, WebP or GIF file."
 }
