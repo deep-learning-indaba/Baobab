@@ -46,8 +46,14 @@ class EventAppProgramme extends Component {
       selectedTypeId: null,
       selectedTrackIds: {},
       searchQuery: '',
+      favouriteIds: {},
+      reminderMinutes: [],
+      favouritesEnabled: false,
+      favouritesOnly: false,
+      favouriteError: null,
     };
     this.handleSearch = this.handleSearch.bind(this);
+    this.toggleFavourite = this.toggleFavourite.bind(this);
     this.rootRef = React.createRef();
   }
 
@@ -77,10 +83,18 @@ class EventAppProgramme extends Component {
       programmeService.listSessions(event.id),
       programmeService.listSessionTypes(event.id),
       programmeService.listTracks(event.id),
+      // Favourites are an optional layer: any failure (e.g. 403 for non-guests)
+      // just leaves the programme without favourite UI.
+      programmeService.listFavourites(event.id).catch(function() { return { data: null }; }),
     ]).then(function(results) {
       var sessions = results[0].data || [];
       var sessionTypes = results[1].data || [];
       var tracks = results[2].data || [];
+      var favourites = results[3] && !results[3].error ? results[3].data : null;
+      var favouriteIds = {};
+      if (favourites && Array.isArray(favourites.session_ids)) {
+        favourites.session_ids.forEach(function(id) { favouriteIds[id] = true; });
+      }
       var timezone = event.timezone || 'UTC';
       // Build sorted unique days
       var daySet = {};
@@ -93,13 +107,29 @@ class EventAppProgramme extends Component {
       var days = Object.keys(daySet).sort();
       var todayKey = eventLocalDateKey(new Date(), timezone);
       var defaultDay = days.indexOf(todayKey) !== -1 ? todayKey : (days.length > 0 ? days[0] : null);
+      // Deep link: ?session=<id> selects that session's day; unknown ids are ignored.
+      var linkedId = new URLSearchParams((self.props.location && self.props.location.search) || '').get('session');
+      var linked = null;
+      if (linkedId) {
+        sessions.forEach(function(s) {
+          if (String(s.id) === linkedId && s.start_time) linked = s;
+        });
+      }
+      if (linked) defaultDay = eventLocalDateKey(linked.start_time, timezone);
       self.setState({
+        favouriteIds: favouriteIds,
+        reminderMinutes: (favourites && favourites.reminder_minutes) || [],
+        favouritesEnabled: !!favourites,
         sessions: sessions,
         sessionTypes: sessionTypes,
         tracks: tracks,
         days: days,
         selectedDay: defaultDay,
         isLoading: false,
+      }, function() {
+        if (!linked || !self.rootRef.current) return;
+        var card = self.rootRef.current.querySelector('[data-session-id="' + linked.id + '"]');
+        if (card && card.scrollIntoView) card.scrollIntoView({ block: 'center', behavior: 'smooth' });
       });
     }).catch(function(err) {
       self.setState({ isLoading: false, error: String(err) });
@@ -108,6 +138,49 @@ class EventAppProgramme extends Component {
 
   handleSearch(e) {
     this.setState({ searchQuery: e.target.value });
+  }
+
+  toggleFavourite(session) {
+    var self = this;
+    var id = session.id;
+    var wasStarred = !!self.state.favouriteIds[id];
+    function setStarred(starred) {
+      self.setState(function(prev) {
+        var next = Object.assign({}, prev.favouriteIds);
+        if (starred) next[id] = true; else delete next[id];
+        return { favouriteIds: next };
+      });
+    }
+    setStarred(!wasStarred);
+    self.setState({ favouriteError: null });
+    var call = wasStarred ? programmeService.removeFavourite(id) : programmeService.addFavourite(id);
+    call.then(function(result) {
+      if (result.error) throw new Error(result.error);
+    }).catch(function() {
+      setStarred(wasStarred);
+      self.setState({ favouriteError: true });
+    });
+  }
+
+  renderStar(session) {
+    var t = this.props.t;
+    var starred = !!this.state.favouriteIds[session.id];
+    var self = this;
+    var label = starred ? t('Remove from favourites') : t('Add to favourites');
+    return React.createElement('button', {
+      type: 'button',
+      'aria-pressed': starred,
+      'aria-label': label,
+      title: label,
+      onClick: function(e) { e.stopPropagation(); self.toggleFavourite(session); },
+      onKeyDown: function(e) { e.stopPropagation(); },
+      className: 'flex items-center justify-center w-8 h-8 rounded-full hover:bg-muted/60 transition-colors'
+    },
+      React.createElement('i', {
+        className: starred ? 'fas fa-star text-amber-500' : 'far fa-star text-muted-foreground',
+        style: { fontSize: 16 }
+      })
+    );
   }
 
   getFilteredSessions() {
@@ -122,6 +195,7 @@ class EventAppProgramme extends Component {
         var dayKey = eventLocalDateKey(s.start_time, timezone);
         if (dayKey !== state.selectedDay) return false;
       }
+      if (state.favouritesOnly && !state.favouriteIds[s.id]) return false;
       if (state.selectedTypeId !== null) {
         if (!s.session_type || s.session_type.id !== state.selectedTypeId) return false;
       }
@@ -183,6 +257,10 @@ class EventAppProgramme extends Component {
           t('Times shown in') + ' ' + formatTimezoneLabel(timezone, event && event.start_date)
         ),
 
+        state.favouriteError && React.createElement('p', { role: 'alert', className: 'text-xs text-destructive' },
+          t('Could not update your favourites. Please try again.')
+        ),
+
         // Search
         React.createElement('div', { className: 'relative' },
           React.createElement('i', { className: 'fas fa-search absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground', style: { fontSize: 14 } }),
@@ -210,11 +288,19 @@ class EventAppProgramme extends Component {
           })
         ),
 
-        // Session type filter
-        state.sessionTypes.length > 0 && React.createElement('div', {
+        // Session type filter (the favourites chip leads this row, or has its own row)
+        (state.sessionTypes.length > 0 || state.favouritesEnabled) && React.createElement('div', {
           className: 'flex gap-2 overflow-x-auto pb-1 hide-scrollbar'
         },
-          React.createElement(FilterChip, {
+          state.favouritesEnabled && React.createElement(FilterChip, {
+            label: React.createElement(React.Fragment, null,
+              React.createElement('i', { className: 'fas fa-star mr-1', 'aria-hidden': true }),
+              t('My favourites')
+            ),
+            active: state.favouritesOnly,
+            onClick: function() { self.setState({ favouritesOnly: !state.favouritesOnly }); }
+          }),
+          state.sessionTypes.length > 0 &&           React.createElement(FilterChip, {
             label: t('All Types'),
             active: state.selectedTypeId === null,
             onClick: function() { self.setState({ selectedTypeId: null }); }
@@ -255,14 +341,17 @@ class EventAppProgramme extends Component {
       React.createElement('div', { className: 'pt-3' },
         filteredSessions.length === 0
           ? React.createElement('p', { className: 'text-center text-muted-foreground py-12' },
-              t('No sessions found.')
+              state.favouritesOnly
+                ? t('You have not starred any sessions for this day yet.')
+                : t('No sessions found.')
             )
           : React.createElement(ProgrammeSchedule, {
               sessions: filteredSessions,
               timezone: timezone,
               t: t,
               eventKey: event && event.key,
-              linkSpeakers: true
+              linkSpeakers: true,
+              renderActions: state.favouritesEnabled ? function(session) { return self.renderStar(session); } : undefined
             })
       )
     );

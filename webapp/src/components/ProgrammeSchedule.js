@@ -170,6 +170,7 @@ function SessionCard(props) {
 
   return React.createElement(React.Fragment, null,
   React.createElement('div', {
+    'data-session-id': session.id,
     // text-left guards against the app-wide `.container-fluid { text-align:center }`
     className: 'text-left bg-white rounded-xl border border-border shadow-sm overflow-hidden flex flex-col h-full'
   },

@@ -1912,5 +1912,10 @@
     "Unsuccessful": "Unsuccessful",
     "Resubmission encouraged": "Resubmission encouraged",
     "Application in progress": "Application in progress",
-    "Your application has been submitted.": "Your application has been submitted."
+    "Your application has been submitted.": "Your application has been submitted.",
+    "My favourites": "My favourites",
+    "Add to favourites": "Add to favourites",
+    "Remove from favourites": "Remove from favourites",
+    "Could not update your favourites. Please try again.": "Could not update your favourites. Please try again.",
+    "You have not starred any sessions for this day yet.": "You have not starred any sessions for this day yet."
 }
