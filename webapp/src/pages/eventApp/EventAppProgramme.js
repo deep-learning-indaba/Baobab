@@ -300,7 +300,7 @@ class EventAppProgramme extends Component {
             active: state.favouritesOnly,
             onClick: function() { self.setState({ favouritesOnly: !state.favouritesOnly }); }
           }),
-          state.sessionTypes.length > 0 &&           React.createElement(FilterChip, {
+          state.sessionTypes.length > 0 && React.createElement(FilterChip, {
             label: t('All Types'),
             active: state.selectedTypeId === null,
             onClick: function() { self.setState({ selectedTypeId: null }); }
