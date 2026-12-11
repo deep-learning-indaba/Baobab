@@ -21,6 +21,7 @@ import InvitedGuests from "../invitedGuests";
 import CreateInvitedGuests from "../createInvitedGuest";
 import Registration from "../registration";
 import InvitedLetter from "../invitationLetter";
+import OrganisersAdmin from "../organisers";
 import { DocumentsAdmin, DocumentTemplateEditor, UserDataAdmin, MyDocuments, DerivedPlaceholdersAdmin } from "../documents";
 import { EmailTemplatesAdmin, EmailTemplateEditor, EmailLayoutEditor } from "../emailTemplates";
 import RegistrationAdmin from "../registrationAdmin";
@@ -581,6 +582,11 @@ class EventHome extends Component {
           exact
           path={`${match.path}/documents`}
           render={(props) => <MyDocuments {...props} event={event} />}
+        />
+        <Route
+          exact
+          path={`${match.path}/organisers`}
+          render={(props) => <OrganisersAdmin {...props} event={event} organisation={this.props.organisation} user={this.props.user} />}
         />
         <Route
           exact
