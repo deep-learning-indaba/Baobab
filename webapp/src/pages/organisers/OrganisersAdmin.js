@@ -89,7 +89,7 @@ const CommitteeForm = ({ idPrefix, languages, initial, parentOptions, canHavePar
           value={name[l.code]}
           required={index === 0}
           showError={showRequired && index === 0 && !name[l.code].trim()}
-          errorText={index === 0 && !name[l.code].trim() ? t('This field is required.') : ''}
+          errorText={showRequired && index === 0 && !name[l.code].trim() ? t('This field is required.') : ''}
           onChange={(e) => setName({ ...name, [l.code]: e.target.value })}
         />
       ))}
@@ -160,7 +160,7 @@ const RoleForm = ({ idPrefix, languages, initial, onSave, onCancel, saving, erro
           value={name[l.code]}
           required={index === 0}
           showError={showRequired && index === 0 && !name[l.code].trim()}
-          errorText={index === 0 && !name[l.code].trim() ? t('This field is required.') : ''}
+          errorText={showRequired && index === 0 && !name[l.code].trim() ? t('This field is required.') : ''}
           onChange={(e) => setName({ ...name, [l.code]: e.target.value })}
         />
       ))}
@@ -184,6 +184,7 @@ const OrganisersAdmin = ({ event, organisation }) => {
   const [editingCommitteeId, setEditingCommitteeId] = useState(null);
   const [addingCommittee, setAddingCommittee] = useState(false);
   const [editingRoleId, setEditingRoleId] = useState(null);
+  const [addingRole, setAddingRole] = useState(false);
   const [saving, setSaving] = useState(false);
   const [formError, setFormError] = useState(null);
   const [committeeToDelete, setCommitteeToDelete] = useState(null);
@@ -244,6 +245,7 @@ const OrganisersAdmin = ({ event, organisation }) => {
     setEditingCommitteeId(null);
     setAddingCommittee(false);
     setEditingRoleId(null);
+    setAddingRole(false);
     setFormError(null);
   };
 
@@ -352,6 +354,20 @@ const OrganisersAdmin = ({ event, organisation }) => {
     roles: d.roles.some((r) => r.id === role.id) ? d.roles : [...d.roles, role],
   }));
 
+  const createRole = (name) => {
+    setSaving(true);
+    setFormError(null);
+    organisersService.createRole(eventId, name).then((result) => {
+      setSaving(false);
+      if (result.error) {
+        setFormError(errorMessage(result, 'createRole'));
+        return;
+      }
+      addRole({ in_use: false, ...result.data });
+      closeForms();
+    });
+  };
+
   const savePerson = (organiser) => setData((d) => ({
     ...d,
     organisers: d.organisers.map((o) => (o.id === organiser.id ? organiser : o)),
@@ -421,7 +437,7 @@ const OrganisersAdmin = ({ event, organisation }) => {
                 ) : (
                   <>
                   <div className="flex items-center gap-2 flex-wrap">
-                    <div className="flex-1 min-w-0 space-y-1">
+                    <div className="flex-1 basis-full sm:basis-0 min-w-0 space-y-1">
                       <div className="flex items-center gap-2 flex-wrap">
                         <span className="font-semibold text-foreground">{name}</span>
                         {heading && <Badge variant="secondary">{heading}</Badge>}
@@ -524,10 +540,8 @@ const OrganisersAdmin = ({ event, organisation }) => {
 
       <Card className="p-5 space-y-4">
         <h2 className="font-heading text-lg font-semibold text-foreground">{t('Roles')}</h2>
-        {roles.length === 0 && (
-          <p className="text-sm text-muted-foreground">
-            {t('No roles yet. A role is created when you give one to a person on a committee.')}
-          </p>
+        {roles.length === 0 && !addingRole && (
+          <p className="text-sm text-muted-foreground">{t('No roles yet.')}</p>
         )}
         <ul className="space-y-3">
           {roles.map((role) => {
@@ -571,6 +585,24 @@ const OrganisersAdmin = ({ event, organisation }) => {
             );
           })}
         </ul>
+        {addingRole ? (
+          <div className="rounded-lg border border-border p-3 space-y-3">
+            <h3 className="font-semibold text-foreground">{t('New role')}</h3>
+            <RoleForm
+              idPrefix="new-role"
+              languages={languages}
+              saving={saving}
+              error={formError}
+              onSave={createRole}
+              onCancel={closeForms}
+            />
+          </div>
+        ) : (
+          <Button onClick={() => { closeForms(); setAddingRole(true); }}>
+            <i className="fas fa-plus" aria-hidden="true" />
+            {t('New role')}
+          </Button>
+        )}
       </Card>
 
       <ConfirmModal
