@@ -1,0 +1,252 @@
+import React, { useState } from 'react';
+import { useTranslation } from 'react-i18next';
+import CreatableSelect from 'react-select/lib/Creatable';
+import { organisersService } from '../../services/organisers';
+import { Button } from '../../components/ui/button';
+import { ConfirmModal } from '../../components/Modal';
+import FormTextBox from '../../components/form/FormTextBox';
+
+const ErrorBox = ({ children }) => (
+  <div role="alert" className="rounded-lg border border-error/30 bg-error/5 px-4 py-3 text-sm text-error">
+    {children}
+  </div>
+);
+
+const sameText = (a, b) => (a || '').trim().toLowerCase() === (b || '').trim().toLowerCase();
+
+/** Select over the event's roles that can also create a role from typed text. */
+export const RolePicker = ({ id, label, roles, value, localised, onChange, onCreate, disabled }) => {
+  const { t } = useTranslation();
+  const options = roles.map((r) => ({ value: r.id, label: localised(r.name) }));
+  const selected = options.find((o) => o.value === value) || null;
+
+  // A name that matches an existing role in any language isn't offered as new, so
+  // typing "advisor" finds "Advisor" instead of creating a duplicate.
+  const isValidNewOption = (input) => {
+    if (!input || !input.trim()) return false;
+    return !roles.some((r) => Object.values(r.name || {}).some((n) => sameText(n, input)));
+  };
+
+  return (
+    <CreatableSelect
+      inputId={id}
+      aria-label={label}
+      classNamePrefix="react-select"
+      isDisabled={disabled}
+      options={options}
+      value={selected}
+      placeholder={t('Choose or type a role')}
+      onChange={(option) => option && onChange(option.value)}
+      onCreateOption={(text) => onCreate(text.trim())}
+      isValidNewOption={isValidNewOption}
+      formatCreateLabel={(text) => t('Create "{{name}}"', { name: text })}
+    />
+  );
+};
+
+/** A committee's member list, with role pickers, ordering, removal and an "Add person" form. */
+const CommitteeMembers = ({
+  eventId, committee, committeeName, organisers, roles, localised, primary, onReload, onRoleCreated,
+}) => {
+  const { t } = useTranslation();
+  const [expanded, setExpanded] = useState(false);
+  const [error, setError] = useState(null);
+  const [toRemove, setToRemove] = useState(null);
+  const [email, setEmail] = useState('');
+  const [roleId, setRoleId] = useState(null);
+  const [adding, setAdding] = useState(false);
+
+  const members = (committee.members || []).slice().sort((a, b) => a.sort_order - b.sort_order || a.id - b.id);
+  const organiserOf = (m) => organisers.find((o) => o.id === m.organiser_id) || {};
+  const listId = `committee-${committee.id}-members`;
+
+  // Creates the role (or gets the existing one when its name matches) and hands back its id.
+  const createRole = (text) => organisersService.createRole(eventId, { [primary]: text }).then((result) => {
+    if (result.error) {
+      setError(t('Something went wrong. Please try again.'));
+      return null;
+    }
+    onRoleCreated({ in_use: false, ...result.data });
+    return result.data.id;
+  });
+
+  const changeRole = (member, newRoleId) => {
+    setError(null);
+    organisersService.updateMember(eventId, member.id, newRoleId).then((result) => {
+      if (result.error) {
+        setError(t('Something went wrong. Please try again.'));
+        return;
+      }
+      onReload();
+    });
+  };
+
+  const move = (index, offset) => {
+    const ids = members.map((m) => m.id);
+    const [moved] = ids.splice(index, 1);
+    ids.splice(index + offset, 0, moved);
+    setError(null);
+    organisersService.reorderMembers(eventId, committee.id, ids).then((result) => {
+      if (result.statusCode === 400) {
+        setError(t('The list changed; please try again.'));
+      } else if (result.error) {
+        setError(t('Something went wrong. Please try again.'));
+        return;
+      }
+      onReload();
+    });
+  };
+
+  const confirmRemove = () => {
+    const member = toRemove;
+    setToRemove(null);
+    setError(null);
+    organisersService.removeMember(eventId, member.id).then((result) => {
+      if (result.error) {
+        setError(t('Something went wrong. Please try again.'));
+        return;
+      }
+      onReload();
+    });
+  };
+
+  const addPerson = (e) => {
+    e.preventDefault();
+    if (!email.trim() || roleId === null) return;
+    setAdding(true);
+    setError(null);
+    organisersService.addMember(eventId, committee.id, email.trim(), roleId).then((result) => {
+      setAdding(false);
+      if (result.statusCode === 404) {
+        setError(t('No verified Baobab account uses that email. Ask them to sign up first.'));
+        return;
+      }
+      if (result.statusCode === 409) {
+        setError(t('They are already on this committee.'));
+        return;
+      }
+      if (result.error) {
+        setError(t('Something went wrong. Please try again.'));
+        return;
+      }
+      setEmail('');
+      onReload();
+    });
+  };
+
+  const removing = toRemove ? organiserOf(toRemove) : {};
+  const lastSeat = !!toRemove && (removing.committee_ids || []).length <= 1;
+
+  return (
+    <div className="mt-3">
+      <button
+        type="button"
+        className="text-sm font-semibold text-action cursor-pointer"
+        aria-expanded={expanded}
+        aria-controls={listId}
+        aria-label={t('Members of {{name}}', { name: committeeName })}
+        onClick={() => setExpanded(!expanded)}
+      >
+        <i className={`fas fa-chevron-${expanded ? 'down' : 'right'} mr-2`} aria-hidden="true" />
+        {t('Members')}
+      </button>
+      {expanded && (
+        <div id={listId} className="mt-3 space-y-3">
+          {error && <ErrorBox>{error}</ErrorBox>}
+          {members.length === 0 && <p className="text-sm text-muted-foreground">{t('No members yet.')}</p>}
+          <ul className="space-y-2">
+            {members.map((member, index) => {
+              const person = organiserOf(member);
+              const name = person.name || '';
+              return (
+                <li key={member.id} className="flex items-center gap-2 flex-wrap rounded-lg bg-surface-low p-2">
+                  <div className="min-w-0 flex-1 basis-40">
+                    <div className="font-semibold text-foreground break-words">{name}</div>
+                    <div className="text-sm text-muted-foreground break-all">{person.account_email}</div>
+                  </div>
+                  <div className="w-full sm:w-48">
+                    <RolePicker
+                      id={`member-${member.id}-role`}
+                      label={t('Role of {{name}}', { name })}
+                      roles={roles}
+                      value={member.role_id}
+                      localised={localised}
+                      onChange={(id) => id !== member.role_id && changeRole(member, id)}
+                      onCreate={(text) => createRole(text).then((id) => id !== null && changeRole(member, id))}
+                    />
+                  </div>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    disabled={index === 0}
+                    aria-label={t('Move {{name}} up', { name })}
+                    onClick={() => move(index, -1)}
+                  >
+                    <i className="fas fa-arrow-up" aria-hidden="true" />
+                  </Button>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    disabled={index === members.length - 1}
+                    aria-label={t('Move {{name}} down', { name })}
+                    onClick={() => move(index, 1)}
+                  >
+                    <i className="fas fa-arrow-down" aria-hidden="true" />
+                  </Button>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    aria-label={t('Remove {{name}}', { name })}
+                    onClick={() => setToRemove(member)}
+                  >
+                    <i className="fas fa-times" aria-hidden="true" />
+                  </Button>
+                </li>
+              );
+            })}
+          </ul>
+          <form onSubmit={addPerson} className="space-y-2 rounded-lg border border-border p-3">
+            <h4 className="font-semibold text-foreground text-sm">{t('Add person')}</h4>
+            <FormTextBox
+              id={`committee-${committee.id}-add-email`}
+              name={`committee-${committee.id}-add-email`}
+              type="email"
+              label={t('Account email')}
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+            />
+            <RolePicker
+              id={`committee-${committee.id}-add-role`}
+              label={t('Role')}
+              roles={roles}
+              value={roleId}
+              localised={localised}
+              onChange={setRoleId}
+              onCreate={(text) => createRole(text).then((id) => id !== null && setRoleId(id))}
+            />
+            <Button type="submit" disabled={adding || !email.trim() || roleId === null}>
+              {t('Add')}
+            </Button>
+          </form>
+        </div>
+      )}
+      <ConfirmModal
+        visible={!!toRemove}
+        okText={t('Remove')}
+        cancelText={t('Cancel')}
+        danger
+        onOK={confirmRemove}
+        onCancel={() => setToRemove(null)}
+      >
+        <p className="font-semibold text-foreground mb-1">
+          {t('Remove {{name}} from {{committee}}?', { name: removing.name || '', committee: committeeName })}
+        </p>
+        {lastSeat && (
+          <p>{t('This is their only committee, so their Indaba email and gender will be removed too.')}</p>
+        )}
+      </ConfirmModal>
+    </div>
+  );
+};
+
+export default CommitteeMembers;

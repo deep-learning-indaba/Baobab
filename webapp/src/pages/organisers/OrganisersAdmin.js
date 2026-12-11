@@ -9,6 +9,8 @@ import { ConfirmModal } from '../../components/Modal';
 import Loading from '../../components/Loading';
 import FormTextBox from '../../components/form/FormTextBox';
 import FormSelect from '../../components/form/FormSelect';
+import CommitteeMembers from './CommitteeMembers';
+import OrganiserPeople from './OrganiserPeople';
 
 const ErrorBox = ({ children }) => (
   <div role="alert" className="rounded-lg border border-error/30 bg-error/5 px-4 py-3 text-sm text-error">
@@ -344,6 +346,17 @@ const OrganisersAdmin = ({ event, organisation }) => {
     });
   };
 
+  // An existing role comes back when the name matches, so don't add it twice.
+  const addRole = (role) => setData((d) => ({
+    ...d,
+    roles: d.roles.some((r) => r.id === role.id) ? d.roles : [...d.roles, role],
+  }));
+
+  const savePerson = (organiser) => setData((d) => ({
+    ...d,
+    organisers: d.organisers.map((o) => (o.id === organiser.id ? organiser : o)),
+  }));
+
   const parentOptionsFor = (committee) => [
     { value: null, label: t('None') },
     ...topLevel
@@ -406,6 +419,7 @@ const OrganisersAdmin = ({ event, organisation }) => {
                     onCancel={closeForms}
                   />
                 ) : (
+                  <>
                   <div className="flex items-center gap-2 flex-wrap">
                     <div className="flex-1 min-w-0 space-y-1">
                       <div className="flex items-center gap-2 flex-wrap">
@@ -459,6 +473,18 @@ const OrganisersAdmin = ({ event, organisation }) => {
                       <i className="fas fa-trash" aria-hidden="true" />
                     </Button>
                   </div>
+                  <CommitteeMembers
+                    eventId={eventId}
+                    committee={committee}
+                    committeeName={name}
+                    organisers={data.organisers}
+                    roles={data.roles}
+                    localised={localised}
+                    primary={primary}
+                    onReload={load}
+                    onRoleCreated={addRole}
+                  />
+                  </>
                 )}
               </li>
             );
@@ -484,6 +510,16 @@ const OrganisersAdmin = ({ event, organisation }) => {
             {t('New committee')}
           </Button>
         )}
+      </Card>
+
+      <Card className="p-5 space-y-4">
+        <OrganiserPeople
+          eventId={eventId}
+          organisers={data.organisers}
+          committees={committees}
+          localised={localised}
+          onSaved={savePerson}
+        />
       </Card>
 
       <Card className="p-5 space-y-4">
