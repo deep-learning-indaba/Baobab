@@ -214,7 +214,7 @@ class OrganiserAdminApiTest(OrganiserApiTestBase):
             {'id': used, 'name': {'en': 'Zed'}, 'in_use': True}])
         self.assertEqual(data['organisers'], [{
             'id': organiser_id, 'user_id': data['organisers'][0]['user_id'], 'name': 'User Lastname',
-            'account_email': 'm@x.com', 'indaba_email': None, 'show_email': False, 'gender': None,
+            'account_email': 'm@x.com', 'email': None, 'show_email': False, 'gender': None,
             'profile_public': False, 'committee_ids': [parent_a]}])
 
     # Roles
@@ -518,25 +518,25 @@ class OrganiserPeopleApiTest(OrganiserApiTestBase):
         committee_id = self.committee()
         organiser_id, _ = self.seat(self.person(), committee_id, self.role())
         path = '/organisers/{}'.format(organiser_id)
-        response = self.call('put', path, {'indaba_email': 'a@indaba.com', 'show_email': True, 'gender': 'female'})
+        response = self.call('put', path, {'email': 'a@indaba.com', 'show_email': True, 'gender': 'female'})
         self.assertEqual(response.status_code, 200)
         data = self.data(response)
-        self.assertEqual((data['indaba_email'], data['show_email'], data['gender']),
+        self.assertEqual((data['email'], data['show_email'], data['gender']),
                          ('a@indaba.com', True, 'female'))
         data = self.data(self.call('put', path, {'show_email': False}))
-        self.assertEqual((data['indaba_email'], data['show_email'], data['gender']),
+        self.assertEqual((data['email'], data['show_email'], data['gender']),
                          ('a@indaba.com', False, 'female'))
-        data = self.data(self.call('put', path, {'indaba_email': None, 'gender': None}))
-        self.assertEqual((data['indaba_email'], data['gender']), (None, None))
+        data = self.data(self.call('put', path, {'email': None, 'gender': None}))
+        self.assertEqual((data['email'], data['gender']), (None, None))
 
     def test_update_organiser_rejects_invalid_values(self):
         committee_id = self.committee()
         organiser_id, _ = self.seat(self.person(), committee_id, self.role())
         path = '/organisers/{}'.format(organiser_id)
-        for body in ({'gender': 'robot'}, {'gender': 3}, {'indaba_email': 'nope'}, {'show_email': 'yes'}):
+        for body in ({'gender': 'robot'}, {'gender': 3}, {'email': 'nope'}, {'show_email': 'yes'}):
             self.assertEqual(self.call('put', path, body).status_code, 400, body)
         organisers = self.data(self.call('get', '/organisers'))['organisers']
-        self.assertEqual((organisers[0]['gender'], organisers[0]['indaba_email']), (None, None))
+        self.assertEqual((organisers[0]['gender'], organisers[0]['email']), (None, None))
 
     def test_organiser_from_other_event_is_404(self):
         committee_id = self.committee(event_id=self.other_event_id)

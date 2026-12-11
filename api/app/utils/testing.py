@@ -246,8 +246,11 @@ class ApiTestCase(unittest.TestCase):
         db.session.commit()
         return role
 
-    def add_organiser(self, event_id, user_id, indaba_email=None, show_email=False, gender=None):
-        organiser = Organiser(event_id=event_id, user_id=user_id, indaba_email=indaba_email,
+    def add_organiser(self, event_id, user_id=None, name=None, email=None, show_email=False, gender=None):
+        if name is None:
+            user = AppUser.query.get(user_id) if user_id is not None else None
+            name = user.full_name if user else 'Organiser'
+        organiser = Organiser(event_id=event_id, user_id=user_id, name=name, email=email,
                               show_email=show_email, gender=gender)
         db.session.add(organiser)
         db.session.commit()

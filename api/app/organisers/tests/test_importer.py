@@ -48,7 +48,7 @@ class ImportOrganisersTest(ApiTestCase):
                          ['Chair', 'Co-chair', 'member'])
 
         ada = Organiser.query.filter_by(user_id=self.ada_id).one()
-        self.assertEqual(ada.indaba_email, 'ada@indaba.example.org')
+        self.assertEqual(ada.email, 'ada@indaba.example.org')
         self.assertEqual(ada.gender, 'female')
         self.assertEqual(len(ada.memberships), 2)
         self.assertIsNone(Organiser.query.filter_by(user_id=self.dayo_id).one().gender)
@@ -78,12 +78,12 @@ class ImportOrganisersTest(ApiTestCase):
         role.name = {'en': 'President'}
         ada = Organiser.query.filter_by(user_id=self.ada_id).one()
         ada_id = ada.id
-        ada.indaba_email = 'edited@example.org'
+        ada.email = 'edited@example.org'
         db.session.commit()
 
         self.run_import()
         self.assertEqual(OrganiserRole.query.get(role_id).name, {'en': 'President'})
-        self.assertEqual(Organiser.query.get(ada_id).indaba_email, 'edited@example.org')
+        self.assertEqual(Organiser.query.get(ada_id).email, 'edited@example.org')
         self.assertEqual(OrganiserRole.query.count(), 3)
         self.assertEqual(Organiser.query.count(), 3)
         self.assertEqual(OrganiserMembership.query.count(), 5)

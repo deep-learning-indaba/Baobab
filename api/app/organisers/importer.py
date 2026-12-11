@@ -113,8 +113,8 @@ class _Import:
         if gender is not None and gender not in OrganiserGender.ALL:
             self.notes.append('{}: unknown gender "{}" stored as empty'.format(member.get('name'), gender))
             gender = None
-        organiser = Organiser(event_id=self.event.id, user_id=user.id,
-                              indaba_email=(member.get('indaba_email') or '').strip() or None,
+        organiser = Organiser(event_id=self.event.id, user_id=user.id, name=user.full_name,
+                              email=(member.get('indaba_email') or '').strip() or None,
                               gender=gender)
         db.session.add(organiser)
         db.session.flush()

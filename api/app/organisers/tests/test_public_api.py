@@ -15,9 +15,9 @@ class PublicOrganisersApiTest(OrganiserApiTestBase):
     def get(self, url=URL, headers=None):
         return self.app.get(url, headers=headers or {})
 
-    def person(self, email, committee_id=None, role_id=None, sort_order=0, user_kwargs=None, **organiser):
+    def person(self, account_email, committee_id=None, role_id=None, sort_order=0, user_kwargs=None, **organiser):
         """Creates an account and, with a committee, a seat for it. Returns the organiser id."""
-        user_id = self.add_user(email=email, **(user_kwargs or {})).id
+        user_id = self.add_user(email=account_email, **(user_kwargs or {})).id
         organiser_id = self.add_organiser(self.event_id, user_id, **organiser).id
         if committee_id:
             self.add_organiser_membership(organiser_id, committee_id, role_id or self.role(), sort_order)
@@ -73,8 +73,8 @@ class PublicOrganisersApiTest(OrganiserApiTestBase):
         hidden = self.add_organiser_committee(self.event_id, {'en': 'B'}, email='b@x.org', show_email=False,
                                               sort_order=1).id
         role_id = self.role()
-        self.person('on@x.com', shown, role_id, 0, indaba_email='on@indaba.com', show_email=True)
-        self.person('off@x.com', shown, role_id, 1, indaba_email='off@indaba.com', show_email=False)
+        self.person('on@x.com', shown, role_id, 0, email='on@indaba.com', show_email=True)
+        self.person('off@x.com', shown, role_id, 1, email='off@indaba.com', show_email=False)
         self.person('none@x.com', shown, role_id, 2, show_email=True)
         committees = self.data(self.get())['committees']
         self.assertEqual([c['id'] for c in committees], [shown, hidden])
@@ -85,7 +85,7 @@ class PublicOrganisersApiTest(OrganiserApiTestBase):
     def test_private_fields_never_returned(self):
         committee_id = self.committee()
         user_id, _ = self.person('secret@account.org', committee_id, gender='female',
-                                 indaba_email='pub@indaba.com', show_email=False)
+                                 email='pub@indaba.com', show_email=False)
         self.profile(user_id)
         text = self.get().get_data(as_text=True)
         for hidden in ('secret@account.org', 'female', 'user_id', 'gender', 'show_email', 'account_email'):

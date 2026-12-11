@@ -36,10 +36,15 @@ class OrganiserModelsTest(ApiTestCase):
         self.organiser_id = self.add_organiser(self.event_id, self.user_id, gender=OrganiserGender.FEMALE).id
 
     def test_organiser_unique_per_event_and_user(self):
-        db.session.add(Organiser(event_id=self.event_id, user_id=self.user_id))
+        db.session.add(Organiser(event_id=self.event_id, user_id=self.user_id, name='Duplicate'))
         with self.assertRaises(IntegrityError):
             db.session.commit()
         db.session.rollback()
+
+    def test_unlinked_people_on_one_event_are_allowed(self):
+        self.add_organiser(self.event_id, name='First')
+        self.add_organiser(self.event_id, name='Second')
+        self.assertEqual(Organiser.query.filter_by(event_id=self.event_id, user_id=None).count(), 2)
 
     def test_membership_unique_per_organiser_and_committee(self):
         self.add_organiser_membership(self.organiser_id, self.committee_id, self.role_id)

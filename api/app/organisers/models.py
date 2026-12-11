@@ -39,14 +39,20 @@ class OrganiserRole(db.Model):
 
 
 class Organiser(db.Model):
-    """A person on at least one of the event's committees. The row is removed with its last membership."""
+    """A person on at least one of the event's committees, with or without a linked account.
+
+    The row is removed with its last membership.
+    """
     __tablename__ = 'organiser'
     __table_args__ = (db.UniqueConstraint('event_id', 'user_id', name='uq_organiser_event_user'),)
 
     id = db.Column(db.Integer(), primary_key=True)
     event_id = db.Column(db.Integer(), db.ForeignKey('event.id'), nullable=False, index=True)
-    user_id = db.Column(db.Integer(), db.ForeignKey('app_user.id'), nullable=False, index=True)
-    indaba_email = db.Column(db.String(255), nullable=True)
+    # The name the admin typed. Shown while no usable account is linked.
+    name = db.Column(db.String(200), nullable=False)
+    # Shown on the website when show_email is on: usually the Indaba address, but any address works.
+    email = db.Column(db.String(255), nullable=True)
+    user_id = db.Column(db.Integer(), db.ForeignKey('app_user.id'), nullable=True, index=True)
     show_email = db.Column(db.Boolean(), nullable=False, default=False)
     gender = db.Column(db.String(20), nullable=True)  # OrganiserGender
 

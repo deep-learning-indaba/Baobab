@@ -228,7 +228,7 @@ def _organiser_json(organiser, public_user_ids):
         'user_id': organiser.user_id,
         'name': organiser.user.full_name,
         'account_email': organiser.user.email,
-        'indaba_email': organiser.indaba_email,
+        'email': organiser.email,
         'show_email': organiser.show_email,
         'gender': organiser.gender,
         'profile_public': organiser.user_id in public_user_ids,
@@ -454,7 +454,7 @@ class OrganiserCommitteeMemberListAPI(restful.Resource):
 
         organiser = Organiser.query.filter_by(event_id=event_id, user_id=user.id).first()
         if organiser is None:
-            organiser = Organiser(event_id=event_id, user_id=user.id)
+            organiser = Organiser(event_id=event_id, user_id=user.id, name=user.full_name)
             db.session.add(organiser)
             db.session.flush()
         elif any(m.committee_id == committee.id for m in organiser.memberships):
@@ -541,11 +541,11 @@ class OrganiserAPI(restful.Resource):
             return errors.ORGANISERS_INVALID('A JSON body is required.')
 
         changes = {}
-        if 'indaba_email' in body:
-            email, error = _clean_email(body['indaba_email'])
+        if 'email' in body:
+            email, error = _clean_email(body['email'])
             if error:
                 return error
-            changes['indaba_email'] = email
+            changes['email'] = email
         if 'show_email' in body:
             if not isinstance(body['show_email'], bool):
                 return errors.ORGANISERS_INVALID('show_email must be true or false.')
@@ -614,7 +614,7 @@ class PublicOrganisersAPI(restful.Resource):
                     'organiser_id': organiser.id,
                     'name': organiser.user.full_name,
                     'role': localised(role.name, language, primary) if role else '',
-                    'email': organiser.indaba_email if organiser.show_email else None,
+                    'email': organiser.email if organiser.show_email else None,
                     'profile': _public_profile_json(profile) if profile else None,
                 })
             result.append({
