@@ -20,6 +20,7 @@ from . import routes
 migrate = Migrate(app, db)
 
 from .utils import seed_agent  # registers `flask seed-agent`
+from .organisers import importer  # registers `flask import-organisers`
 
 manager = Manager(app)
 manager.add_command('db', MigrateCommand)
