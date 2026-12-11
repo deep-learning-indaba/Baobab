@@ -17,6 +17,7 @@ from app.applicationModel.models import (ApplicationForm, Question, QuestionTran
                                          SectionTranslation)
 from app.events.models import Event, EventType, EventRole, EventFee, EventGroup
 from app.invitedGuest.models import InvitedGuest, InvitedGuestTag
+from app.organisers.models import Organiser, OrganiserCommittee, OrganiserMembership, OrganiserRole
 from app.invoice.models import Invoice, InvoiceLineItem
 from app.organisation.models import Organisation
 from app.organisation.resolver import OrganisationResolver
@@ -231,6 +232,33 @@ class ApiTestCase(unittest.TestCase):
         db.session.add(group)
         db.session.commit()
         return group
+
+    def add_organiser_committee(self, event_id, name, parent_id=None, email=None, show_email=True, sort_order=0):
+        committee = OrganiserCommittee(event_id=event_id, name=name, parent_id=parent_id, email=email,
+                                       show_email=show_email, sort_order=sort_order)
+        db.session.add(committee)
+        db.session.commit()
+        return committee
+
+    def add_organiser_role(self, event_id, name):
+        role = OrganiserRole(event_id=event_id, name=name)
+        db.session.add(role)
+        db.session.commit()
+        return role
+
+    def add_organiser(self, event_id, user_id, indaba_email=None, show_email=False, gender=None):
+        organiser = Organiser(event_id=event_id, user_id=user_id, indaba_email=indaba_email,
+                              show_email=show_email, gender=gender)
+        db.session.add(organiser)
+        db.session.commit()
+        return organiser
+
+    def add_organiser_membership(self, organiser_id, committee_id, role_id, sort_order=0):
+        membership = OrganiserMembership(organiser_id=organiser_id, committee_id=committee_id,
+                                         role_id=role_id, sort_order=sort_order)
+        db.session.add(membership)
+        db.session.commit()
+        return membership
 
     def add_event_role(self, role, user_id, event_id):
         event_role = EventRole(role, user_id, event_id)
