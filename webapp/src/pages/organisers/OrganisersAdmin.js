@@ -437,7 +437,7 @@ const OrganisersAdmin = ({ event, organisation }) => {
                 ) : (
                   <>
                   <div className="flex items-center gap-2 flex-wrap">
-                    <div className="flex-1 basis-full sm:basis-0 min-w-0 space-y-1">
+                    <div className="flex-1 basis-64 min-w-0 space-y-1">
                       <div className="flex items-center gap-2 flex-wrap">
                         <span className="font-semibold text-foreground">{name}</span>
                         {heading && <Badge variant="secondary">{heading}</Badge>}

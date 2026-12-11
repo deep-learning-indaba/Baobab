@@ -1950,6 +1950,8 @@
     "This is their only committee, so their Indaba email and gender will be removed too.": "C'est leur seul comité : leur adresse e-mail Indaba et leur genre seront donc également supprimés.",
     "No verified Baobab account uses that email. Ask them to sign up first.": "Aucun compte Baobab vérifié n'utilise cette adresse e-mail. Demandez à la personne de s'inscrire d'abord.",
     "They are already on this committee.": "Cette personne fait déjà partie de ce comité.",
+    "Enter an account email and choose a role.": "Saisissez l'adresse e-mail du compte et choisissez un rôle.",
+    "Type a role name to create it.": "Saisissez un nom de rôle pour le créer.",
     "Female": "Femme",
     "Male": "Homme",
     "Prefer not to say": "Préfère ne pas répondre",

@@ -40,6 +40,7 @@ export const RolePicker = ({ id, label, roles, value, localised, onChange, onCre
       onCreateOption={(text) => onCreate(text.trim())}
       isValidNewOption={isValidNewOption}
       formatCreateLabel={(text) => t('Create "{{name}}"', { name: text })}
+      noOptionsMessage={() => t('Type a role name to create it.')}
     />
   );
 };
@@ -112,7 +113,10 @@ const CommitteeMembers = ({
 
   const addPerson = (e) => {
     e.preventDefault();
-    if (!email.trim() || roleId === null) return;
+    if (!email.trim() || roleId === null) {
+      setError(t('Enter an account email and choose a role.'));
+      return;
+    }
     setAdding(true);
     setError(null);
     organisersService.addMember(eventId, committee.id, email.trim(), roleId).then((result) => {
@@ -215,16 +219,21 @@ const CommitteeMembers = ({
               value={email}
               onChange={(e) => setEmail(e.target.value)}
             />
-            <RolePicker
-              id={`committee-${committee.id}-add-role`}
-              label={t('Role')}
-              roles={roles}
-              value={roleId}
-              localised={localised}
-              onChange={setRoleId}
-              onCreate={(text) => createRole(text).then((id) => id !== null && setRoleId(id))}
-            />
-            <Button type="submit" disabled={adding || !email.trim() || roleId === null}>
+            <div>
+              <label htmlFor={`committee-${committee.id}-add-role`} className="block text-foreground mb-1">
+                {t('Role')}
+              </label>
+              <RolePicker
+                id={`committee-${committee.id}-add-role`}
+                label={t('Role')}
+                roles={roles}
+                value={roleId}
+                localised={localised}
+                onChange={setRoleId}
+                onCreate={(text) => createRole(text).then((id) => id !== null && setRoleId(id))}
+              />
+            </div>
+            <Button type="submit" disabled={adding}>
               {t('Add')}
             </Button>
           </form>
