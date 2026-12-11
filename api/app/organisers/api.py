@@ -1,15 +1,16 @@
+import re
 from functools import wraps
 
 from flask import g, request
 import flask_restful as restful
 
-from sqlalchemy.orm import joinedload
+from sqlalchemy.orm import joinedload, selectinload
 
 from app import db
 from app.events.models import Event
 from app.forms.user_lookup import resolve_lookup_user
 from app.organisers.models import (Organiser, OrganiserCommittee, OrganiserGender, OrganiserMembership,
-                                   OrganiserRole)
+                                   OrganiserRole, localised)
 from app.profiles.models import MemberProfile
 from app.users.repository import UserRepository as user_repository
 from app.utils import errors
@@ -18,6 +19,8 @@ from app.utils.auth import get_user_from_request
 NAME_MAX_LENGTH = 100
 ROLE_NAME_MAX_LENGTH = 60
 EMAIL_MAX_LENGTH = 255
+FILE_ID_PATTERN = re.compile(r'^[0-9a-f]{32}$')
+LINKEDIN_URL_PATTERN = re.compile(r'^https://([a-z]+\.)?linkedin\.com/')
 
 
 def organiser_editor_required(func):
@@ -557,3 +560,69 @@ class OrganiserAPI(restful.Resource):
             setattr(organiser, key, value)
         db.session.commit()
         return _organiser_json(organiser, _public_user_ids([organiser.user_id])), 200
+
+
+def _public_profile_json(profile):
+    photo_url = None
+    if profile.photo_url and FILE_ID_PATTERN.match(profile.photo_url):
+        photo_url = '{}/api/v1/file?filename={}&disposition=inline'.format(
+            request.url_root.rstrip('/'), profile.photo_url)
+    linkedin = next((link.url for link in profile.links if link.link_type == 'linkedin'), None)
+    if linkedin is not None and not LINKEDIN_URL_PATTERN.match(linkedin):
+        linkedin = None
+    return {
+        'photo_url': photo_url,
+        'affiliation': profile.affiliation,
+        'country': profile.country,
+        'pronouns': profile.pronouns,
+        'linkedin': linkedin,
+    }
+
+
+class PublicOrganisersAPI(restful.Resource):
+    # Intentionally unauthenticated: only fields meant for the public website are returned, and
+    # never the account email, user id, gender or the raw show_email flags.
+
+    def get(self, event_key):
+        event = Event.query.filter_by(key=event_key, organisation_id=g.organisation.id).first()
+        if event is None:
+            return errors.EVENT_WITH_KEY_NOT_FOUND
+
+        language = event.resolve_language(request.args.get('language'))
+        primary = event.primary_language
+
+        committees = _ordered_committees(event.id)
+        roles = {r.id: r for r in OrganiserRole.query.filter_by(event_id=event.id).all()}
+        organisers = {o.id: o for o in (Organiser.query.filter_by(event_id=event.id)
+                                        .options(joinedload(Organiser.user)).all())}
+        profiles = {p.user_id: p for p in (
+            MemberProfile.query
+            .filter(MemberProfile.user_id.in_([o.user_id for o in organisers.values()]),
+                    MemberProfile.visibility == 'public')
+            .options(selectinload(MemberProfile.links)).all())} if organisers else {}
+
+        result = []
+        for committee in committees:
+            members = []
+            for membership in committee.memberships:
+                organiser = organisers.get(membership.organiser_id)
+                if organiser is None or organiser.user.is_deleted or not organiser.user.active:
+                    continue
+                role = roles.get(membership.role_id)
+                profile = profiles.get(organiser.user_id)
+                members.append({
+                    'organiser_id': organiser.id,
+                    'name': organiser.user.full_name,
+                    'role': localised(role.name, language, primary) if role else '',
+                    'email': organiser.indaba_email if organiser.show_email else None,
+                    'profile': _public_profile_json(profile) if profile else None,
+                })
+            result.append({
+                'id': committee.id,
+                'name': localised(committee.name, language, primary),
+                'heading': localised(committee.heading, language, primary) or None,
+                'parent_id': committee.parent_id,
+                'email': committee.email if committee.show_email else None,
+                'members': members,
+            })
+        return {'event_key': event.key, 'committees': result}, 200
