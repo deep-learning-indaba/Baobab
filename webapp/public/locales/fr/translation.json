@@ -1965,6 +1965,7 @@
     "Email shown on the website": "Adresse e-mail affichée sur le site web",
     "Usually their Indaba email. Leave empty if they don't have one yet.": "Généralement leur adresse e-mail Indaba. Laissez vide s'ils n'en ont pas encore.",
     "That email belongs to {{name}}, who is already an organiser. Pick them from the list.": "Cette adresse e-mail appartient à {{name}}, qui est déjà organisateur. Choisissez cette personne dans la liste.",
+    "That email belongs to {{name}}, who is already on this committee.": "Cette adresse e-mail appartient à {{name}}, qui fait déjà partie de ce comité.",
     "Not linked": "Non lié",
     "This is their only committee, so their email, gender and account link will be removed too.": "C'est leur seul comité : leur adresse e-mail, leur genre et le lien avec leur compte seront donc également supprimés.",
     "Type at least 3 characters.": "Saisissez au moins 3 caractères.",

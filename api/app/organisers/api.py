@@ -499,8 +499,9 @@ class OrganiserCommitteeMemberListAPI(restful.Resource):
 
         if 'organiser_id' in body:
             organiser_id = body['organiser_id']
-            organiser = (Organiser.query.filter_by(id=organiser_id, event_id=event_id).first()
-                         if _is_int(organiser_id) else None)
+            if not _is_int(organiser_id):
+                return errors.ORGANISERS_INVALID('organiser_id must be a person id.')
+            organiser = Organiser.query.filter_by(id=organiser_id, event_id=event_id).first()
             if organiser is None:
                 return errors.ORGANISER_NOT_FOUND
             if any(m.committee_id == committee.id for m in organiser.memberships):
@@ -672,7 +673,8 @@ class OrganiserAccountSearchAPI(restful.Resource):
     @organiser_editor_required
     def get(self, event_id):
         query_text = ' '.join((request.args.get('q') or '').split())
-        if len(query_text) < SEARCH_MIN_LENGTH:
+        # Spaces don't count, so "a b" can't become a search on two single letters.
+        if len(query_text.replace(' ', '')) < SEARCH_MIN_LENGTH:
             return errors.ORGANISERS_INVALID(
                 'Type at least {} characters.'.format(SEARCH_MIN_LENGTH))
 

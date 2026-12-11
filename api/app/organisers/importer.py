@@ -11,6 +11,7 @@ import click
 from app import app, db
 from app.events.models import Event
 from app.forms.user_lookup import resolve_lookup_user
+from app.organisers.api import EMAIL_MAX_LENGTH, PERSON_NAME_MAX_LENGTH
 from app.organisers.models import (Organiser, OrganiserCommittee, OrganiserGender,
                                    OrganiserMembership, OrganiserRole)
 
@@ -27,7 +28,7 @@ def _norm(text):
 
 
 def _collapse(text):
-    return ' '.join((text or '').split())
+    return ' '.join(text.split()) if isinstance(text, str) else ''
 
 
 class _Import:
@@ -133,9 +134,13 @@ class _Import:
         if gender is not None and gender not in OrganiserGender.ALL:
             self.notes.append('{}: unknown gender "{}" stored as empty'.format(name, gender))
             gender = None
+        email = member.get('indaba_email')
+        email = email.strip() if isinstance(email, str) else None
+        if email and (len(email) > EMAIL_MAX_LENGTH or email.count('@') != 1):
+            self.notes.append('{}: invalid email "{}" stored as empty'.format(name, email[:60]))
+            email = None
         organiser = Organiser(event_id=self.event.id, user_id=user.id if user else None, name=name,
-                              email=(member.get('indaba_email') or '').strip() or None,
-                              gender=gender)
+                              email=email or None, gender=gender)
         db.session.add(organiser)
         db.session.flush()
         if user is not None:
@@ -147,12 +152,14 @@ class _Import:
     def add_member(self, committee, member):
         label = committee.name.get(self.primary)
         name = _collapse(member.get('name'))
-        role_text = (member.get('role') or '').strip()
+        role_text = _collapse(member.get('role'))
         if not role_text:
             self.errors.append('{} ({}): no role; skipped'.format(name or '(no name)', label))
             return
         user = None
         for email in member.get('emails') or []:
+            if not isinstance(email, str):
+                continue
             user = resolve_lookup_user(email, self.event.organisation_id)
             if user is not None:
                 break
@@ -160,6 +167,10 @@ class _Import:
             name = _collapse(user.full_name)
         if not name:
             self.errors.append('Member without a name or a matching account in "{}"; skipped'.format(label))
+            return
+        if len(name) > PERSON_NAME_MAX_LENGTH:
+            self.errors.append('{}... ({}): name longer than {} characters; skipped'.format(
+                name[:40], label, PERSON_NAME_MAX_LENGTH))
             return
 
         organiser = self.organiser_for(user, name, member, label)

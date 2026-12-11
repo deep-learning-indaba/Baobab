@@ -16,9 +16,9 @@ const ErrorBox = ({ children }) => (
 );
 
 /** Search of the organisation's accounts, to link one to a person who has none. */
-const FindAccount = ({ eventId, organiser, typedName, organisers, onLinked }) => {
+const FindAccount = ({ eventId, organiser, initialQuery, organisers, onLinked }) => {
   const { t } = useTranslation();
-  const [query, setQuery] = useState(typedName);
+  const [query, setQuery] = useState(initialQuery);
   const [results, setResults] = useState(null);
   const [hasMore, setHasMore] = useState(false);
   const [message, setMessage] = useState(null);
@@ -32,7 +32,7 @@ const FindAccount = ({ eventId, organiser, typedName, organisers, onLinked }) =>
     setResults(null);
     setHasMore(false);
     setMessage(null);
-    if (q.length < 3) {
+    if (q.replace(/ /g, '').length < 3) {
       setMessage(t('Type at least 3 characters.'));
       return;
     }
@@ -70,8 +70,9 @@ const FindAccount = ({ eventId, organiser, typedName, organisers, onLinked }) =>
     });
   };
 
+  // Compared with the saved name, which is what the website shows until the link is made.
   const choose = (account) => {
-    if (normalise(account.name) !== normalise(typedName)) {
+    if (normalise(account.name) !== normalise(organiser.name)) {
       setToLink(account);
     } else {
       link(account);
@@ -144,7 +145,7 @@ const FindAccount = ({ eventId, organiser, typedName, organisers, onLinked }) =>
         <p>
           {t('The website will show "{{account}}" instead of "{{typed}}".', {
             account: toLink ? toLink.name : '',
-            typed: typedName,
+            typed: organiser.name,
           })}
         </p>
       </ConfirmModal>
@@ -260,9 +261,9 @@ const PersonRow = ({ eventId, organiser, organisers, committeeNames, onSaved, on
             <FindAccount
               eventId={eventId}
               organiser={organiser}
-              typedName={name}
+              initialQuery={name}
               organisers={organisers}
-              onLinked={onReload}
+              onLinked={() => { setFinding(false); onReload(); }}
             />
           )}
         </div>
@@ -307,8 +308,7 @@ const OrganiserPeople = ({ eventId, organisers, committees, localised, onSaved, 
       <ul className="space-y-3">
         {organisers.map((organiser) => (
           <PersonRow
-            // A change of account status remounts the row so its fields start from the new data.
-            key={`${organiser.id}-${organiser.account_status}`}
+            key={organiser.id}
             eventId={eventId}
             organiser={organiser}
             organisers={organisers}

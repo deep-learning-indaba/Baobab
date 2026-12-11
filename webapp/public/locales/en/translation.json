@@ -1966,6 +1966,7 @@
     "Email shown on the website": "Email shown on the website",
     "Usually their Indaba email. Leave empty if they don't have one yet.": "Usually their Indaba email. Leave empty if they don't have one yet.",
     "That email belongs to {{name}}, who is already an organiser. Pick them from the list.": "That email belongs to {{name}}, who is already an organiser. Pick them from the list.",
+    "That email belongs to {{name}}, who is already on this committee.": "That email belongs to {{name}}, who is already on this committee.",
     "Not linked": "Not linked",
     "This is their only committee, so their email, gender and account link will be removed too.": "This is their only committee, so their email, gender and account link will be removed too.",
     "Type at least 3 characters.": "Type at least 3 characters.",

@@ -81,11 +81,14 @@ const CommitteeMembers = ({
         .map((c) => localised(c.name))
         .join(', '),
     }));
+  // A pick of someone who has since left the event, or joined this committee, no longer counts.
+  const currentChoice = choice && (choice.existingId === undefined
+    || personOptions.some((o) => o.value === choice.existingId)) ? choice : null;
   const nameTaken = (text) => organisers.some((o) => sameText(o.name, text) || sameText(o.entered_name, text));
-  const selectedName = !choice ? null
-    : choice.existingId !== undefined
-      ? personOptions.find((o) => o.value === choice.existingId) || null
-      : { value: `new:${choice.newName}`, label: choice.newName };
+  const selectedName = !currentChoice ? null
+    : currentChoice.existingId !== undefined
+      ? personOptions.find((o) => o.value === currentChoice.existingId)
+      : { value: `new:${currentChoice.newName}`, label: currentChoice.newName };
 
   const members = (committee.members || []).slice().sort((a, b) => a.sort_order - b.sort_order || a.id - b.id);
   const organiserOf = (m) => organisers.find((o) => o.id === m.organiser_id) || {};
@@ -143,21 +146,25 @@ const CommitteeMembers = ({
 
   const addPerson = (e) => {
     e.preventDefault();
-    if (!choice || roleId === null) {
+    if (!currentChoice || roleId === null) {
       setAddError(t('Choose a person and a role.'));
       return;
     }
     let body;
-    if (choice.existingId !== undefined) {
-      body = { organiser_id: choice.existingId, role_id: roleId };
+    if (currentChoice.existingId !== undefined) {
+      body = { organiser_id: currentChoice.existingId, role_id: roleId };
     } else {
-      body = { name: choice.newName, role_id: roleId };
+      body = { name: currentChoice.newName, role_id: roleId };
       if (email.trim()) body.email = email.trim();
     }
     setAdding(true);
     setAddError(null);
     organisersService.addMember(eventId, committee.id, body).then((result) => {
       setAdding(false);
+      if (result.statusCode === 409 && result.body && onCommittee.has(result.body.organiser_id)) {
+        setAddError(t('That email belongs to {{name}}, who is already on this committee.', { name: result.body.name }));
+        return;
+      }
       if (result.statusCode === 409 && result.body && result.body.organiser_id) {
         setAddError(t('That email belongs to {{name}}, who is already an organiser. Pick them from the list.', { name: result.body.name }));
         return;
@@ -276,7 +283,7 @@ const CommitteeMembers = ({
                 )}
               />
             </div>
-            {choice && choice.newName !== undefined && (
+            {currentChoice && currentChoice.newName !== undefined && (
               <div>
                 <FormTextBox
                   id={`committee-${committee.id}-add-email`}

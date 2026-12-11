@@ -484,9 +484,12 @@ class OrganiserPeopleApiTest(OrganiserApiTestBase):
         other_committee = self.committee(event_id=self.other_event_id)
         other_role = self.role(event_id=self.other_event_id)
         other_person, _ = self.seat(self.person(), other_committee, other_role, event_id=self.other_event_id)
-        for organiser_id in (other_person, 99999, 'x'):
+        for organiser_id in (other_person, 99999):
             response = self.add_member(committee_id, self.role(), organiser_id=organiser_id)
             self.assertEqual(response.status_code, 404, organiser_id)
+        for organiser_id in ('x', None, True):
+            response = self.add_member(committee_id, self.role(), organiser_id=organiser_id)
+            self.assertEqual(response.status_code, 400, organiser_id)
 
     def test_add_member_needs_exactly_one_of_organiser_id_and_name(self):
         committee_id = self.committee()
@@ -827,9 +830,10 @@ class OrganiserLinkingApiTest(OrganiserApiTestBase):
     # Account search
 
     def test_search_requires_three_characters(self):
-        for q in ('', 'ab', '%20ab%20', 'ab%20%20'):
+        for q in ('', 'ab', '%20ab%20', 'ab%20%20', 'a%20b', 'z%20%20z'):
             self.assertEqual(self.search(q).status_code, 400, q)
         self.assertEqual(self.search('abc').status_code, 200)
+        self.assertEqual(self.search('a%20b%20c').status_code, 200)
 
     def test_search_matches_word_starts_in_first_or_last_name(self):
         ada = self.account('ada@gmail.com', 'Ada', 'Lovelace')
@@ -864,13 +868,15 @@ class OrganiserLinkingApiTest(OrganiserApiTestBase):
         self.assertEqual(self.data(self.search('___'))['results'], [])
 
     def test_search_ranks_exact_full_name_first(self):
-        self.account('a@x.com', 'Ada', 'Zulu')
-        self.account('b@x.com', 'Ada', 'Alpha')
-        exact = self.account('c@x.com', 'Ada', 'Ada')
-        results = self.data(self.search('ada%20ada'))['results']
-        self.assertEqual(results[0]['user_id'], exact)
+        # Both match "ada zulu" word by word; by last name alone "Zulu Ada" would come first.
+        self.account('a@x.com', 'Zulu', 'Ada')
+        exact = self.account('b@x.com', 'Ada', 'Zulu')
+        results = self.data(self.search('ada%20zulu'))['results']
+        self.assertEqual([r['user_id'] for r in results][0], exact)
+        self.assertEqual(len(results), 2)
+        self.account('c@x.com', 'Ada', 'Alpha')
         results = self.data(self.search('ada'))['results']
-        self.assertEqual([r['name'] for r in results], ['Ada Ada', 'Ada Alpha', 'Ada Zulu'])
+        self.assertEqual([r['name'] for r in results], ['Zulu Ada', 'Ada Alpha', 'Ada Zulu'])
 
     def test_search_caps_results_and_reports_more(self):
         for index in range(9):

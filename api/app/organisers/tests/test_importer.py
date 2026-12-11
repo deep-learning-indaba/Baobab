@@ -135,6 +135,33 @@ class ImportOrganisersTest(ApiTestCase):
         self.assertEqual(sorted(o.user_id for o in Organiser.query.all()), sorted([self.bola_id, self.dayo_id]))
         self.assertIn('Matched by name (0):', result.output)
 
+    def test_committees_and_roles_made_in_the_editor_are_reused(self):
+        committee_id = self.add_organiser_committee(self.event_id, {'en': 'Applications'}).id
+        role_id = self.add_organiser_role(self.event_id, {'en': 'chair', 'fr': 'Président'}).id
+        result = self.run_import()
+        self.assertEqual(result.exit_code, 0, result.output)
+        self.assertEqual(self.counts(), (3, 3, 4, 7))
+        self.assertIn('committees: 2', result.output)
+        self.assertIn('roles: 2', result.output)
+        chair_seats = OrganiserMembership.query.filter_by(role_id=role_id).all()
+        self.assertIn(committee_id, {m.committee_id for m in chair_seats})
+        self.assertEqual(OrganiserRole.query.get(role_id).name, {'en': 'chair', 'fr': 'Président'})
+
+    def test_bad_names_and_emails_are_reported_not_fatal(self):
+        result = self.run_json({'committees': [{'name': {'en': 'C'}, 'members': [
+            {'name': 'x' * 201, 'role': 'Chair'},
+            {'name': 42, 'emails': [7], 'role': 'Chair'},
+            {'name': 'Long Email', 'indaba_email': 'a' * 250 + '@example.org', 'role': 'Chair'},
+            {'name': 'No At', 'indaba_email': 'not-an-email', 'role': 'Chair'},
+            {'name': 'Fine', 'indaba_email': ' fine@example.org ', 'role': 'Chair'}]}]})
+        self.assertEqual(result.exit_code, 0, result.output)
+        self.assertIn('name longer than 200 characters; skipped', result.output)
+        self.assertIn('Member without a name or a matching account', result.output)
+        self.assertIn('Long Email: invalid email', result.output)
+        self.assertIn('No At: invalid email', result.output)
+        emails = {o.name: o.email for o in Organiser.query.all()}
+        self.assertEqual(emails, {'Long Email': None, 'No At': None, 'Fine': 'fine@example.org'})
+
     def test_dry_run_writes_nothing(self):
         result = self.run_import('--dry-run')
         self.assertEqual(result.exit_code, 0, result.output)

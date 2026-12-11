@@ -711,7 +711,7 @@ class Organiser(db.Model):
 
 ### API changes
 
-**`POST /organiser-committees/<id>/members`** takes exactly one of two bodies. Both, or neither, gives 400.
+**`POST /organiser-committees/<id>/members`** takes exactly one of two bodies. Both, or neither, gives 400, as does an `organiser_id` that isn't an integer.
 - **`{organiser_id, role_id}`** adds an existing person of this event:
   - 404 `ORGANISER_NOT_FOUND` if the person isn't on this event;
   - 409 `ORGANISER_ALREADY_MEMBER` as before.
@@ -742,7 +742,7 @@ class Organiser(db.Model):
 - The People card's Save sends `name`, `email`, `show_email` and `gender`, never `user_id`. Link and Unlink are their own calls to the same endpoint.
 
 **`GET /api/v1/events/<id>/organiser-account-search?q=`** (new) searches accounts for linking. It is for organiser editors only.
-- **Query:** whitespace is collapsed and the result must be at least 3 characters, else 400.
+- **Query:** whitespace is collapsed and the result must have at least 3 characters other than spaces, else 400. Otherwise "a b" would search on two single letters.
   - If it contains `@`: an exact, case-insensitive match on the account email.
   - Otherwise it is split into words, and every word must match the start of a word in the first or last name. Words in a name are separated by spaces or hyphens.
     - In SQL, each word becomes `ILIKE 'w%' OR ILIKE '% w%' OR ILIKE '%-w%'` on both name columns.
@@ -795,11 +795,13 @@ Re-runs are dropped. With unlinked people, a re-run is no longer needed to pick 
 - **Within one run**, members are matched to people in this order:
   1. by account, when an address in `emails` resolves;
   2. otherwise by name (stripped, case-insensitive) against every person created so far in this run, linked or not.
+     A name match is also tried when an address resolves to an account nobody in the run has yet: an unlinked namesake takes that account, while a namesake linked to a different account stays a separate person.
   - Every match made by name is printed, so namesakes who got merged can be spotted.
 - **New people:**
   - `name` is the member's `name`, or the account's `full_name` if that is blank.
   - `email` is the member's `indaba_email`, if there is one.
   - They are linked when an address resolved, and unlinked otherwise.
+  - A name over 200 characters is an error line and the member is skipped. An `indaba_email` that is too long or not an address is noted and stored as empty. Non-text values are ignored, so a bad row can't abort the run.
 - **Output:**
   - The "Unmatched members" list becomes "Added without an account (link them in the editor)".
   - Matches made by name are listed as well.
@@ -828,7 +830,7 @@ Re-runs are dropped. With unlinked people, a re-run is no longer needed to pick 
 - **`none`** (not linked):
   - an editable **Name** field and a "Not linked" badge;
   - **Find account**, which opens a search box filled in with the name. Search runs on Enter or the Search button.
-  - **Result cards** show name, email, affiliation and country, each with **Link**.
+  - **Result cards** show name, email, affiliation and country, each with **Link account**.
     - A card linked to someone else on the event says who, and its Link is disabled.
     - If `has_more` is set: "More accounts match. Add more of the name."
   - **Confirmation** when linking an account whose name differs from the typed one (case and spacing ignored): "The website will show "{{account}}" instead of "{{typed}}"."
