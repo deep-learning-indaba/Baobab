@@ -6,7 +6,7 @@ from app.organisation.resolver import OrganisationResolver
 from app.utils.testing import ApiTestCase
 
 
-class OrganiserAdminApiTest(ApiTestCase):
+class OrganiserApiTestBase(ApiTestCase):
     def setUp(self):
         super().setUp()
         self.other_org_id = self.add_organisation(domain='otherorg', name='Other Org').id
@@ -49,6 +49,8 @@ class OrganiserAdminApiTest(ApiTestCase):
                 .order_by(OrganiserCommittee.sort_order, OrganiserCommittee.id).all())
         return [(c.id, c.sort_order) for c in rows]
 
+
+class OrganiserAdminApiTest(OrganiserApiTestBase):
     # Committees
 
     def test_create_committee_last_among_siblings(self):
@@ -354,7 +356,7 @@ class OrganiserAdminApiTest(ApiTestCase):
             self.assertEqual(response.status_code, 400, email)
 
 
-class OrganiserPeopleApiTest(OrganiserAdminApiTest):
+class OrganiserPeopleApiTest(OrganiserApiTestBase):
     """Members, memberships and organisers."""
 
     def person(self, email='m@x.com', **kwargs):
