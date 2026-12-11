@@ -137,15 +137,27 @@ class PublicOrganisersApiTest(OrganiserApiTestBase):
         self.assertEqual([m['profile']['linkedin'] for m in members], [expected for _, expected in cases])
         self.assertNotIn('twitter', self.get().get_data(as_text=True))
 
-    def test_deleted_and_inactive_accounts_are_skipped(self):
+    def test_unlinked_and_inactive_people_are_listed_with_their_typed_name(self):
         committee_id = self.committee()
         role_id = self.role()
-        _, kept = self.person('k@x.com', committee_id, role_id, 0)
-        self.person('d@x.com', committee_id, role_id, 1,
-                    user_kwargs={'post_create_fn': lambda u: setattr(u, 'is_deleted', True)})
-        self.person('i@x.com', committee_id, role_id, 2,
-                    user_kwargs={'post_create_fn': lambda u: setattr(u, 'active', False)})
-        self.assertEqual([m['organiser_id'] for m in self.members()], [kept])
+        _, linked = self.person('k@x.com', committee_id, role_id, 0, name='Typed linked')
+        inactive_user, inactive = self.person(
+            'i@x.com', committee_id, role_id, 1, name='Typed inactive',
+            user_kwargs={'post_create_fn': lambda u: setattr(u, 'active', False)})
+        deleted_user, deleted = self.person(
+            'd@x.com', committee_id, role_id, 2, name='Typed deleted',
+            user_kwargs={'post_create_fn': lambda u: setattr(u, 'is_deleted', True)})
+        unlinked = self.add_organiser(self.event_id, name='Kofi Nolink', email='kofi@indaba.com',
+                                      show_email=True).id
+        self.add_organiser_membership(unlinked, committee_id, role_id, 3)
+        for user_id in (inactive_user, deleted_user):
+            self.profile(user_id)
+        members = self.members()
+        self.assertEqual([m['organiser_id'] for m in members], [linked, inactive, deleted, unlinked])
+        self.assertEqual([m['name'] for m in members],
+                         ['User Lastname', 'Typed inactive', 'Typed deleted', 'Kofi Nolink'])
+        self.assertEqual([m['profile'] for m in members], [None] * 4)
+        self.assertEqual(members[3]['email'], 'kofi@indaba.com')
 
     def test_unknown_key_is_404(self):
         self.assertEqual(self.get('/api/v1/public/organisers/NOPE').status_code, 404)
@@ -166,6 +178,8 @@ class PublicOrganisersApiTest(OrganiserApiTestBase):
                 user_id, organiser_id = self.person('u{}@x.com'.format(index), committee_id, role_id, index)
                 self.add_organiser_membership(organiser_id, other_committee, role_id, index)
                 self.profile(user_id, links={'linkedin': 'https://www.linkedin.com/in/u{}'.format(index)})
+                unlinked_id = self.add_organiser(self.event_id, name='Unlinked {}'.format(index)).id
+                self.add_organiser_membership(unlinked_id, committee_id, role_id, 100 + index)
 
         def count_queries():
             statements = []
@@ -184,5 +198,5 @@ class PublicOrganisersApiTest(OrganiserApiTestBase):
         few = count_queries()
         add_people(2, 4)
         many = count_queries()
-        self.assertEqual(len(self.members()), 6)
+        self.assertEqual(len(self.members()), 12)
         self.assertEqual(few, many)

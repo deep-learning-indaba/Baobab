@@ -360,3 +360,5 @@ rest_api.add_resource(organisers_api.OrganiserMembershipAPI,
 rest_api.add_resource(organisers_api.OrganiserAPI,
                       '/api/v1/events/<int:event_id>/organisers/<int:organiser_id>')
 rest_api.add_resource(organisers_api.PublicOrganisersAPI, '/api/v1/public/organisers/<string:event_key>')
+rest_api.add_resource(organisers_api.OrganiserAccountSearchAPI,
+                      '/api/v1/events/<int:event_id>/organiser-account-search')

@@ -4,14 +4,17 @@ from functools import wraps
 from flask import g, request
 import flask_restful as restful
 
+from sqlalchemy import case, func, or_
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import joinedload, selectinload
 
 from app import db
 from app.events.models import Event
-from app.forms.user_lookup import resolve_lookup_user
+from app.forms.user_lookup import is_linkable_user, linkable_users_query, resolve_lookup_user
 from app.organisers.models import (Organiser, OrganiserCommittee, OrganiserGender, OrganiserMembership,
                                    OrganiserRole, localised)
 from app.profiles.models import MemberProfile
+from app.users.models import AppUser
 from app.users.repository import UserRepository as user_repository
 from app.utils import errors
 from app.utils.auth import get_user_from_request
@@ -19,6 +22,9 @@ from app.utils.auth import get_user_from_request
 NAME_MAX_LENGTH = 100
 ROLE_NAME_MAX_LENGTH = 60
 EMAIL_MAX_LENGTH = 255
+PERSON_NAME_MAX_LENGTH = 200
+SEARCH_MIN_LENGTH = 3
+SEARCH_LIMIT = 8
 FILE_ID_PATTERN = re.compile(r'^[0-9a-f]{32}$')
 LINKEDIN_URL_PATTERN = re.compile(r'^https://([a-z]+\.)?linkedin\.com/')
 
@@ -222,21 +228,38 @@ def _ordered_committees(event_id):
     return ordered
 
 
+def _account_status(organiser):
+    """'none' without a linked account, 'inactive' for a deactivated or deleted one, else 'active'."""
+    user = organiser.user
+    if user is None:
+        return 'none'
+    return 'active' if user.active and not user.is_deleted else 'inactive'
+
+
+def _display_name(organiser):
+    """The account's name while it is usable, otherwise the name the admin typed."""
+    return organiser.user.full_name if _account_status(organiser) == 'active' else organiser.name
+
+
 def _organiser_json(organiser, public_user_ids):
+    status = _account_status(organiser)
     return {
         'id': organiser.id,
+        'name': _display_name(organiser),
+        'entered_name': organiser.name,
         'user_id': organiser.user_id,
-        'name': organiser.user.full_name,
-        'account_email': organiser.user.email,
+        'account_email': organiser.user.email if organiser.user else None,
+        'account_status': status,
         'email': organiser.email,
         'show_email': organiser.show_email,
         'gender': organiser.gender,
-        'profile_public': organiser.user_id in public_user_ids,
+        'profile_public': status == 'active' and organiser.user_id in public_user_ids,
         'committee_ids': sorted(m.committee_id for m in organiser.memberships),
     }
 
 
 def _public_user_ids(user_ids):
+    user_ids = [u for u in user_ids if u is not None]
     if not user_ids:
         return set()
     return {user_id for (user_id,) in db.session.query(MemberProfile.user_id).filter(
@@ -247,8 +270,35 @@ def _event_organisers_json(event_id):
     organisers = (Organiser.query.filter_by(event_id=event_id)
                   .options(joinedload(Organiser.user)).order_by(Organiser.id).all())
     public_user_ids = _public_user_ids([o.user_id for o in organisers])
-    organisers.sort(key=lambda o: (o.user.full_name.lower(), o.id))
+    organisers.sort(key=lambda o: (_display_name(o).lower(), o.id))
     return [_organiser_json(o, public_user_ids) for o in organisers]
+
+
+def _single_organiser_json(organiser):
+    return _organiser_json(organiser, _public_user_ids([organiser.user_id]))
+
+
+def _clean_person_name(value):
+    """Returns (name with whitespace collapsed, None) or (None, error response)."""
+    if not isinstance(value, str) or not value.strip():
+        return None, errors.ORGANISERS_INVALID('A name is required.')
+    value = ' '.join(value.split())
+    if len(value) > PERSON_NAME_MAX_LENGTH:
+        return None, errors.ORGANISERS_INVALID(
+            'The name can be at most {} characters.'.format(PERSON_NAME_MAX_LENGTH))
+    return value, None
+
+
+def _already_linked(event_id, user_id, exclude_id=None):
+    """The organiser of this event linked to the account, if any."""
+    query = Organiser.query.filter_by(event_id=event_id, user_id=user_id)
+    if exclude_id is not None:
+        query = query.filter(Organiser.id != exclude_id)
+    return query.options(joinedload(Organiser.user)).first()
+
+
+def _already_linked_response(organiser):
+    return errors.ORGANISER_ACCOUNT_ALREADY_LINKED(organiser.id, _display_name(organiser))
 
 
 def _find_membership(event_id, membership_id):
@@ -444,21 +494,41 @@ class OrganiserCommitteeMemberListAPI(restful.Resource):
         role_id, error = _parse_role_id(event_id, body)
         if error:
             return error
-        email = body.get('email')
-        if not isinstance(email, str):
-            return errors.ORGANISERS_INVALID('An email is required.')
+        if ('organiser_id' in body) == ('name' in body):
+            return errors.ORGANISERS_INVALID('Send either organiser_id or name.')
 
-        user = resolve_lookup_user(email, g.organiser_event.organisation_id)
-        if user is None:
-            return errors.ORGANISER_ACCOUNT_NOT_FOUND
-
-        organiser = Organiser.query.filter_by(event_id=event_id, user_id=user.id).first()
-        if organiser is None:
-            organiser = Organiser(event_id=event_id, user_id=user.id, name=user.full_name)
+        if 'organiser_id' in body:
+            organiser_id = body['organiser_id']
+            organiser = (Organiser.query.filter_by(id=organiser_id, event_id=event_id).first()
+                         if _is_int(organiser_id) else None)
+            if organiser is None:
+                return errors.ORGANISER_NOT_FOUND
+            if any(m.committee_id == committee.id for m in organiser.memberships):
+                return errors.ORGANISER_ALREADY_MEMBER
+        else:
+            name, error = _clean_person_name(body['name'])
+            if error:
+                return error
+            email, error = _clean_email(body.get('email'))
+            if error:
+                return error
+            user = resolve_lookup_user(email, g.organiser_event.organisation_id) if email else None
+            if user is not None:
+                linked = _already_linked(event_id, user.id)
+                if linked is not None:
+                    return _already_linked_response(linked)
+            organiser = Organiser(event_id=event_id, name=name, email=email,
+                                  user_id=user.id if user else None)
             db.session.add(organiser)
-            db.session.flush()
-        elif any(m.committee_id == committee.id for m in organiser.memberships):
-            return errors.ORGANISER_ALREADY_MEMBER
+            try:
+                db.session.flush()
+            except IntegrityError:
+                # Another request linked the same account to someone on this event first.
+                db.session.rollback()
+                linked = _already_linked(event_id, user.id) if user is not None else None
+                if linked is None:
+                    raise
+                return _already_linked_response(linked)
 
         members = committee.memberships
         membership = OrganiserMembership(
@@ -466,7 +536,8 @@ class OrganiserCommitteeMemberListAPI(restful.Resource):
             sort_order=members[-1].sort_order + 1 if members else 0)
         db.session.add(membership)
         db.session.commit()
-        return _membership_json(membership), 201
+        return {'membership': _membership_json(membership),
+                'organiser': _single_organiser_json(organiser)}, 201
 
 
 class OrganiserCommitteeMemberOrderAPI(restful.Resource):
@@ -541,6 +612,11 @@ class OrganiserAPI(restful.Resource):
             return errors.ORGANISERS_INVALID('A JSON body is required.')
 
         changes = {}
+        if 'name' in body:
+            name, error = _clean_person_name(body['name'])
+            if error:
+                return error
+            changes['name'] = name
         if 'email' in body:
             email, error = _clean_email(body['email'])
             if error:
@@ -555,11 +631,85 @@ class OrganiserAPI(restful.Resource):
                 return errors.ORGANISERS_INVALID('gender must be one of: {}.'.format(
                     ', '.join(OrganiserGender.ALL)))
             changes['gender'] = body['gender']
+        if 'user_id' in body:
+            user_id = body['user_id']
+            if user_id is not None and not _is_int(user_id):
+                return errors.ORGANISERS_INVALID('user_id must be an account id or null.')
+            if user_id is not None and user_id != organiser.user_id:
+                if not is_linkable_user(AppUser.query.get(user_id), g.organiser_event.organisation_id):
+                    return errors.ORGANISER_ACCOUNT_NOT_ELIGIBLE
+                linked = _already_linked(event_id, user_id, organiser.id)
+                if linked is not None:
+                    return _already_linked_response(linked)
+            changes['user_id'] = user_id
 
         for key, value in changes.items():
             setattr(organiser, key, value)
-        db.session.commit()
-        return _organiser_json(organiser, _public_user_ids([organiser.user_id])), 200
+        try:
+            db.session.commit()
+        except IntegrityError:
+            # Another request linked the same account to someone else first.
+            db.session.rollback()
+            user_id = changes.get('user_id')
+            linked = _already_linked(event_id, user_id, organiser_id) if user_id is not None else None
+            if linked is None:
+                raise
+            return _already_linked_response(linked)
+        return _single_organiser_json(organiser), 200
+
+
+def _mask_email(email):
+    local, _, domain = email.partition('@')
+    visible = local[:2] if len(local) > 2 else local[:1]
+    return '{}•••@{}'.format(visible, domain)
+
+
+def _escape_like(word):
+    return word.replace('\\', '\\\\').replace('%', '\\%').replace('_', '\\_')
+
+
+class OrganiserAccountSearchAPI(restful.Resource):
+    @organiser_editor_required
+    def get(self, event_id):
+        query_text = ' '.join((request.args.get('q') or '').split())
+        if len(query_text) < SEARCH_MIN_LENGTH:
+            return errors.ORGANISERS_INVALID(
+                'Type at least {} characters.'.format(SEARCH_MIN_LENGTH))
+
+        query = (linkable_users_query(g.organiser_event.organisation_id)
+                 .options(joinedload(AppUser.residence_country)))
+        by_email = '@' in query_text
+        if by_email:
+            query = query.filter(func.lower(AppUser.email) == query_text.lower())
+        else:
+            for word in query_text.split(' '):
+                escaped = _escape_like(word)
+                patterns = [escaped + '%', '% ' + escaped + '%', '%-' + escaped + '%']
+                query = query.filter(or_(*[column.ilike(pattern, escape='\\')
+                                           for column in (AppUser.firstname, AppUser.lastname)
+                                           for pattern in patterns]))
+        exact_name = case(
+            [(func.lower(AppUser.firstname + ' ' + AppUser.lastname) == query_text.lower(), 0)], else_=1)
+        users = (query.order_by(exact_name, AppUser.lastname, AppUser.firstname, AppUser.id)
+                 .limit(SEARCH_LIMIT + 1).all())
+
+        shown = users[:SEARCH_LIMIT]
+        linked = {}
+        if shown:
+            for organiser in Organiser.query.filter(Organiser.event_id == event_id,
+                                                    Organiser.user_id.in_([u.id for u in shown])):
+                linked[organiser.user_id] = organiser.id
+        return {
+            'results': [{
+                'user_id': u.id,
+                'name': u.full_name,
+                'email': u.email if by_email else _mask_email(u.email),
+                'affiliation': u.affiliation,
+                'country': u.residence_country.name if u.residence_country else None,
+                'linked_organiser_id': linked.get(u.id),
+            } for u in shown],
+            'has_more': len(users) > SEARCH_LIMIT,
+        }, 200
 
 
 def _public_profile_json(profile):
@@ -597,7 +747,7 @@ class PublicOrganisersAPI(restful.Resource):
                                         .options(joinedload(Organiser.user)).all())}
         profiles = {p.user_id: p for p in (
             MemberProfile.query
-            .filter(MemberProfile.user_id.in_([o.user_id for o in organisers.values()]),
+            .filter(MemberProfile.user_id.in_([o.user_id for o in organisers.values() if o.user_id]),
                     MemberProfile.visibility == 'public')
             .options(selectinload(MemberProfile.links)).all())} if organisers else {}
 
@@ -606,13 +756,13 @@ class PublicOrganisersAPI(restful.Resource):
             members = []
             for membership in committee.memberships:
                 organiser = organisers.get(membership.organiser_id)
-                if organiser is None or organiser.user.is_deleted or not organiser.user.active:
+                if organiser is None:
                     continue
                 role = roles.get(membership.role_id)
-                profile = profiles.get(organiser.user_id)
+                profile = profiles.get(organiser.user_id) if _account_status(organiser) == 'active' else None
                 members.append({
                     'organiser_id': organiser.id,
-                    'name': organiser.user.full_name,
+                    'name': _display_name(organiser),
                     'role': localised(role.name, language, primary) if role else '',
                     'email': organiser.email if organiser.show_email else None,
                     'profile': _public_profile_json(profile) if profile else None,

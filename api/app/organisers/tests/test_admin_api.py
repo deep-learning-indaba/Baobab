@@ -213,8 +213,9 @@ class OrganiserAdminApiTest(OrganiserApiTestBase):
             {'id': unused, 'name': {'en': 'alpha'}, 'in_use': False},
             {'id': used, 'name': {'en': 'Zed'}, 'in_use': True}])
         self.assertEqual(data['organisers'], [{
-            'id': organiser_id, 'user_id': data['organisers'][0]['user_id'], 'name': 'User Lastname',
-            'account_email': 'm@x.com', 'email': None, 'show_email': False, 'gender': None,
+            'id': organiser_id, 'name': 'User Lastname', 'entered_name': 'User Lastname',
+            'user_id': data['organisers'][0]['user_id'], 'account_email': 'm@x.com',
+            'account_status': 'active', 'email': None, 'show_email': False, 'gender': None,
             'profile_public': False, 'committee_ids': [parent_a]}])
 
     # Roles
@@ -370,75 +371,143 @@ class OrganiserPeopleApiTest(OrganiserApiTestBase):
         organiser_id = organiser.id if organiser else self.add_organiser(event_id, user_id).id
         return organiser_id, self.add_organiser_membership(organiser_id, committee_id, role_id, sort_order).id
 
-    def add_member(self, committee_id, email, role_id):
-        return self.call('post', '/organiser-committees/{}/members'.format(committee_id),
-                         {'email': email, 'role_id': role_id})
+    def add_member(self, committee_id, role_id, **body):
+        body['role_id'] = role_id
+        return self.call('post', '/organiser-committees/{}/members'.format(committee_id), body)
+
+    def organisers(self):
+        return self.data(self.call('get', '/organisers'))['organisers']
 
     # Adding people
 
-    def test_add_member_by_email(self):
+    def test_add_new_person_without_account(self):
         committee_id = self.committee()
         role_id = self.role()
-        user_id = self.person('ada@x.com')
-        response = self.add_member(committee_id, ' ADA@x.com ', role_id)
+        response = self.add_member(committee_id, role_id, name='  Ama   Example ')
         self.assertEqual(response.status_code, 201)
         data = self.data(response)
-        self.assertEqual((data['committee_id'], data['role_id'], data['sort_order']),
-                         (committee_id, role_id, 0))
-        organisers = self.data(self.call('get', '/organisers'))['organisers']
-        self.assertEqual(len(organisers), 1)
-        self.assertEqual(organisers[0]['user_id'], user_id)
-        self.assertEqual(organisers[0]['account_email'], 'ada@x.com')
-        self.assertEqual(organisers[0]['committee_ids'], [committee_id])
-        self.assertFalse(organisers[0]['profile_public'])
-        self.assertEqual(organisers[0]['name'], 'User Lastname')
+        self.assertEqual((data['membership']['committee_id'], data['membership']['role_id'],
+                          data['membership']['sort_order']), (committee_id, role_id, 0))
+        person = data['organiser']
+        self.assertEqual((person['name'], person['entered_name'], person['account_status'], person['user_id'],
+                          person['account_email'], person['email'], person['show_email']),
+                         ('Ama Example', 'Ama Example', 'none', None, None, None, False))
+        self.assertEqual(person['committee_ids'], [committee_id])
+        self.assertEqual(self.organisers(), [person])
 
-    def test_one_organiser_across_committees_and_members_go_last(self):
-        first = self.committee('A')
-        second = self.committee('B')
-        role_id = self.role()
-        self.person('a@x.com')
-        self.person('b@x.com')
-        self.assertEqual(self.add_member(first, 'a@x.com', role_id).status_code, 201)
-        self.assertEqual(self.add_member(second, 'a@x.com', role_id).status_code, 201)
-        response = self.add_member(first, 'b@x.com', role_id)
-        self.assertEqual(self.data(response)['sort_order'], 1)
-        organisers = self.data(self.call('get', '/organisers'))['organisers']
-        self.assertEqual(len(organisers), 2)
-        by_email = {o['account_email']: o for o in organisers}
-        self.assertEqual(by_email['a@x.com']['committee_ids'], sorted([first, second]))
+    def test_add_new_person_with_unmatched_email_stays_unlinked(self):
+        committee_id = self.committee()
+        response = self.add_member(committee_id, self.role(), name='Kofi', email=' kofi@indaba.org ')
+        person = self.data(response)['organiser']
+        self.assertEqual((person['email'], person['account_status'], person['show_email']),
+                         ('kofi@indaba.org', 'none', False))
 
-    def test_unusable_accounts_are_404(self):
+    def test_add_new_person_auto_links_on_exact_email_match(self):
+        committee_id = self.committee()
+        user_id = self.person('ada@x.com')
+        response = self.add_member(committee_id, self.role(), name='Ada typed', email=' ADA@x.com ')
+        self.assertEqual(response.status_code, 201)
+        person = self.data(response)['organiser']
+        self.assertEqual((person['user_id'], person['account_status'], person['account_email']),
+                         (user_id, 'active', 'ada@x.com'))
+        self.assertEqual((person['name'], person['entered_name'], person['email'], person['show_email']),
+                         ('User Lastname', 'Ada typed', 'ADA@x.com', False))
+
+    def test_unusable_email_matches_do_not_link(self):
         committee_id = self.committee()
         role_id = self.role()
         self.add_user(email='unverified@x.com', post_create_fn=lambda u: setattr(u, 'verified_email', False))
         self.add_user(email='inactive@x.com', post_create_fn=lambda u: setattr(u, 'active', False))
         self.add_user(email='deleted@x.com', post_create_fn=lambda u: setattr(u, 'is_deleted', True))
         self.add_user(email='foreign@x.com', organisation_id=self.other_org_id)
-        for email in ('unverified@x.com', 'inactive@x.com', 'deleted@x.com', 'foreign@x.com', 'none@x.com'):
-            self.assertEqual(self.add_member(committee_id, email, role_id).status_code, 404, email)
-        self.assertEqual(self.data(self.call('get', '/organisers'))['organisers'], [])
+        for index, email in enumerate(('unverified@x.com', 'inactive@x.com', 'deleted@x.com', 'foreign@x.com')):
+            response = self.add_member(committee_id, role_id, name='P{}'.format(index), email=email)
+            self.assertEqual(response.status_code, 201, email)
+            self.assertEqual(self.data(response)['organiser']['account_status'], 'none', email)
 
-    def test_duplicate_member_is_409(self):
+    def test_add_new_person_whose_account_is_already_linked_is_409(self):
         committee_id = self.committee()
         role_id = self.role()
-        self.person('a@x.com')
-        self.add_member(committee_id, 'a@x.com', role_id)
-        self.assertEqual(self.add_member(committee_id, 'a@x.com', role_id).status_code, 409)
-        committees = self.data(self.call('get', '/organisers'))['committees']
-        self.assertEqual(len(committees[0]['members']), 1)
+        self.person('ada@x.com')
+        first = self.data(self.add_member(committee_id, role_id, name='Ada', email='ada@x.com'))['organiser']
+        other_committee = self.committee('B')
+        response = self.add_member(other_committee, role_id, name='Someone', email='ada@x.com')
+        self.assertEqual(response.status_code, 409)
+        self.assertEqual(self.data(response)['organiser_id'], first['id'])
+        self.assertEqual(self.data(response)['name'], 'User Lastname')
+        self.assertEqual(len(self.organisers()), 1)
 
-    def test_add_member_rejects_bad_role_and_unknown_committee(self):
+    def test_add_new_person_link_race_is_409(self):
+        from unittest import mock
+        from app.organisers import api as organisers_api
         committee_id = self.committee()
-        other_role = self.role(event_id=self.other_event_id)
-        self.person('a@x.com')
-        for role_id in (other_role, 99999, None, 'x'):
-            self.assertEqual(self.add_member(committee_id, 'a@x.com', role_id).status_code, 400, role_id)
         role_id = self.role()
-        self.assertEqual(self.add_member(99999, 'a@x.com', role_id).status_code, 404)
+        self.person('ada@x.com')
+        first = self.data(self.add_member(committee_id, role_id, name='Ada', email='ada@x.com'))['organiser']
+        original = organisers_api._already_linked
+        calls = []
+
+        def racing(event_id, linked_user_id, exclude_id=None):
+            calls.append(1)
+            return None if len(calls) == 1 else original(event_id, linked_user_id, exclude_id)
+
+        with mock.patch.object(organisers_api, '_already_linked', racing):
+            response = self.add_member(self.committee('B'), role_id, name='Someone', email='ada@x.com')
+        self.assertEqual(response.status_code, 409)
+        self.assertEqual(self.data(response)['organiser_id'], first['id'])
+        self.assertEqual(len(self.organisers()), 1)
+
+    def test_add_existing_person_to_second_committee(self):
+        first = self.committee('A')
+        second = self.committee('B')
+        role_id = self.role()
+        person = self.data(self.add_member(first, role_id, name='Ama'))['organiser']
+        self.add_member(first, role_id, name='Kofi')
+        response = self.add_member(second, role_id, organiser_id=person['id'])
+        self.assertEqual(response.status_code, 201)
+        data = self.data(response)
+        self.assertEqual(data['organiser']['committee_ids'], sorted([first, second]))
+        self.assertEqual(data['membership']['organiser_id'], person['id'])
+        self.assertEqual(len(self.organisers()), 2)
+        self.assertEqual(self.data(self.add_member(first, role_id, name='Last'))['membership']['sort_order'], 2)
+
+    def test_add_existing_person_twice_is_409_without_organiser_id(self):
+        committee_id = self.committee()
+        role_id = self.role()
+        person = self.data(self.add_member(committee_id, role_id, name='Ama'))['organiser']
+        response = self.add_member(committee_id, role_id, organiser_id=person['id'])
+        self.assertEqual(response.status_code, 409)
+        self.assertNotIn('organiser_id', self.data(response))
+
+    def test_add_existing_person_from_other_event_is_404(self):
+        committee_id = self.committee()
         other_committee = self.committee(event_id=self.other_event_id)
-        self.assertEqual(self.add_member(other_committee, 'a@x.com', role_id).status_code, 404)
-        self.assertEqual(self.data(self.call('get', '/organisers'))['organisers'], [])
+        other_role = self.role(event_id=self.other_event_id)
+        other_person, _ = self.seat(self.person(), other_committee, other_role, event_id=self.other_event_id)
+        for organiser_id in (other_person, 99999, 'x'):
+            response = self.add_member(committee_id, self.role(), organiser_id=organiser_id)
+            self.assertEqual(response.status_code, 404, organiser_id)
+
+    def test_add_member_needs_exactly_one_of_organiser_id_and_name(self):
+        committee_id = self.committee()
+        role_id = self.role()
+        person = self.data(self.add_member(self.committee('B'), role_id, name='Ama'))['organiser']
+        for body in ({}, {'organiser_id': person['id'], 'name': 'Ama'}, {'email': 'a@x.org'}):
+            self.assertEqual(self.add_member(committee_id, role_id, **body).status_code, 400, body)
+
+    def test_add_member_validates_name_email_and_role(self):
+        committee_id = self.committee()
+        role_id = self.role()
+        other_role = self.role(event_id=self.other_event_id)
+        for body in ({'name': '   '}, {'name': None}, {'name': 3}, {'name': 'x' * 201},
+                     {'name': 'A', 'email': 'nope'}):
+            self.assertEqual(self.add_member(committee_id, role_id, **body).status_code, 400, body)
+        for bad_role in (other_role, 99999, None, 'x'):
+            self.assertEqual(self.add_member(committee_id, bad_role, name='A').status_code, 400, bad_role)
+        self.assertEqual(self.add_member(99999, role_id, name='A').status_code, 404)
+        other_committee = self.committee(event_id=self.other_event_id)
+        self.assertEqual(self.add_member(other_committee, role_id, name='A').status_code, 404)
+        self.assertEqual(self.organisers(), [])
 
     # Memberships
 
@@ -518,11 +587,14 @@ class OrganiserPeopleApiTest(OrganiserApiTestBase):
         committee_id = self.committee()
         organiser_id, _ = self.seat(self.person(), committee_id, self.role())
         path = '/organisers/{}'.format(organiser_id)
-        response = self.call('put', path, {'email': 'a@indaba.com', 'show_email': True, 'gender': 'female'})
+        response = self.call('put', path, {'email': 'a@indaba.com', 'show_email': True, 'gender': 'female',
+                                           'name': '  Typed   Name '})
         self.assertEqual(response.status_code, 200)
         data = self.data(response)
-        self.assertEqual((data['email'], data['show_email'], data['gender']),
-                         ('a@indaba.com', True, 'female'))
+        self.assertEqual((data['email'], data['show_email'], data['gender'], data['entered_name']),
+                         ('a@indaba.com', True, 'female', 'Typed Name'))
+        self.assertEqual(set(data), {'id', 'name', 'entered_name', 'user_id', 'account_email', 'account_status',
+                                     'email', 'show_email', 'gender', 'profile_public', 'committee_ids'})
         data = self.data(self.call('put', path, {'show_email': False}))
         self.assertEqual((data['email'], data['show_email'], data['gender']),
                          ('a@indaba.com', False, 'female'))
@@ -533,10 +605,13 @@ class OrganiserPeopleApiTest(OrganiserApiTestBase):
         committee_id = self.committee()
         organiser_id, _ = self.seat(self.person(), committee_id, self.role())
         path = '/organisers/{}'.format(organiser_id)
-        for body in ({'gender': 'robot'}, {'gender': 3}, {'email': 'nope'}, {'show_email': 'yes'}):
+        for body in ({'gender': 'robot'}, {'gender': 3}, {'email': 'nope'}, {'show_email': 'yes'},
+                     {'name': None}, {'name': '  '}, {'user_id': 'x'},
+                     {'show_email': True, 'gender': 'robot'}):
             self.assertEqual(self.call('put', path, body).status_code, 400, body)
         organisers = self.data(self.call('get', '/organisers'))['organisers']
-        self.assertEqual((organisers[0]['gender'], organisers[0]['email']), (None, None))
+        self.assertEqual((organisers[0]['gender'], organisers[0]['email'], organisers[0]['show_email']),
+                         (None, None, False))
 
     def test_organiser_from_other_event_is_404(self):
         committee_id = self.committee(event_id=self.other_event_id)
@@ -559,10 +634,10 @@ class OrganiserPeopleApiTest(OrganiserApiTestBase):
         committee_id = self.committee()
         role_id = self.role()
         organiser_id, membership_id = self.seat(self.person(), committee_id, role_id)
-        self.person('new@x.com')
         return [
             ('post', '/organiser-committees/{}/members'.format(committee_id),
-             {'email': 'new@x.com', 'role_id': role_id}),
+             {'name': 'New Person', 'role_id': role_id}),
+            ('get', '/organiser-account-search?q=new', None),
             ('put', '/organiser-committees/{}/members/order'.format(committee_id), {'ordered_ids': [membership_id]}),
             ('put', '/organiser-memberships/{}'.format(membership_id), {'role_id': role_id}),
             ('delete', '/organiser-memberships/{}'.format(membership_id), None),
@@ -594,3 +669,258 @@ class OrganiserPeopleApiTest(OrganiserApiTestBase):
         self.base = '/api/v1/events/{}'.format(self.other_org_event_id)
         for method, path, body in calls:
             self.assertEqual(self.call(method, path, body).status_code, 404, (method, path))
+
+
+class OrganiserLinkingApiTest(OrganiserApiTestBase):
+    """Account status, linking and the account search."""
+
+    def account(self, email, first='Ada', last='Lovelace', **kwargs):
+        return self.add_user(email=email, firstname=first, lastname=last, **kwargs).id
+
+    def unlinked(self, name='Typed Name', **kwargs):
+        return self.add_organiser(self.event_id, name=name, **kwargs).id
+
+    def put(self, organiser_id, body):
+        return self.call('put', '/organisers/{}'.format(organiser_id), body)
+
+    def search(self, q, **kwargs):
+        return self.call('get', '/organiser-account-search?q={}'.format(q), **kwargs)
+
+    # Account status and display name
+
+    def test_account_status_and_display_name(self):
+        committee_id = self.committee()
+        role_id = self.role()
+        rows = {}
+        rows['none'] = self.add_organiser(self.event_id, name='Typed none')
+        rows['active'] = self.add_organiser(
+            self.event_id, self.account('a@x.com', 'Act', 'Ive'), name='Typed active')
+        rows['inactive'] = self.add_organiser(
+            self.event_id, self.add_user(email='i@x.com', post_create_fn=lambda u: setattr(u, 'active', False)).id,
+            name='Typed inactive')
+        rows['deleted'] = self.add_organiser(
+            self.event_id, self.add_user(email='d@x.com', post_create_fn=lambda u: setattr(u, 'is_deleted', True)).id,
+            name='Typed deleted')
+        ids = {key: row.id for key, row in rows.items()}
+        for organiser_id in ids.values():
+            self.add_organiser_membership(organiser_id, committee_id, role_id)
+        by_id = {o['id']: o for o in self.data(self.call('get', '/organisers'))['organisers']}
+        self.assertEqual(
+            {k: (by_id[i]['account_status'], by_id[i]['name'], by_id[i]['entered_name'])
+             for k, i in ids.items()},
+            {'none': ('none', 'Typed none', 'Typed none'),
+             'active': ('active', 'Act Ive', 'Typed active'),
+             'inactive': ('inactive', 'Typed inactive', 'Typed inactive'),
+             'deleted': ('inactive', 'Typed deleted', 'Typed deleted')})
+
+    def test_editor_payload_sorted_by_display_name(self):
+        self.add_organiser(self.event_id, name='Zed')
+        self.add_organiser(self.event_id, self.account('a@x.com', 'Bea', 'B'), name='Aaron typed')
+        self.add_organiser(self.event_id, name='alma')
+        names = [o['name'] for o in self.data(self.call('get', '/organisers'))['organisers']]
+        self.assertEqual(names, ['alma', 'Bea B', 'Zed'])
+
+    def test_profile_public_only_for_active_accounts(self):
+        from app.profiles.models import MemberProfile
+        active_user = self.account('a@x.com')
+        inactive_user = self.add_user(email='i@x.com', post_create_fn=lambda u: setattr(u, 'active', False)).id
+        for user_id in (active_user, inactive_user):
+            db.session.add(MemberProfile(user_id=user_id, visibility='public'))
+        db.session.commit()
+        active = self.add_organiser(self.event_id, active_user).id
+        inactive = self.add_organiser(self.event_id, inactive_user).id
+        by_id = {o['id']: o for o in self.data(self.call('get', '/organisers'))['organisers']}
+        self.assertTrue(by_id[active]['profile_public'])
+        self.assertFalse(by_id[inactive]['profile_public'])
+
+    # PUT /organisers: name, link, unlink
+
+    def test_put_name_and_blank_name(self):
+        organiser_id = self.unlinked()
+        self.assertEqual(self.data(self.put(organiser_id, {'name': 'New  Name'}))['name'], 'New Name')
+        self.assertEqual(self.put(organiser_id, {'name': None}).status_code, 400)
+        self.assertEqual(self.put(organiser_id, {'name': '  '}).status_code, 400)
+        self.assertEqual(self.put(organiser_id, {'name': 'x' * 201}).status_code, 400)
+
+    def test_link_unlink_and_relink(self):
+        first = self.account('a@x.com', 'Ada', 'Lovelace')
+        second = self.account('b@x.com', 'Bea', 'Byron')
+        organiser_id = self.unlinked('Typed')
+        data = self.data(self.put(organiser_id, {'user_id': first}))
+        self.assertEqual((data['user_id'], data['account_status'], data['name'], data['entered_name'],
+                          data['account_email']), (first, 'active', 'Ada Lovelace', 'Typed', 'a@x.com'))
+        data = self.data(self.put(organiser_id, {'user_id': second}))
+        self.assertEqual((data['user_id'], data['name']), (second, 'Bea Byron'))
+        data = self.data(self.put(organiser_id, {'user_id': None}))
+        self.assertEqual((data['user_id'], data['account_status'], data['name'], data['account_email']),
+                         (None, 'none', 'Typed', None))
+        self.assertEqual(self.put(organiser_id, {'user_id': first}).status_code, 200)
+
+    def test_link_requires_eligible_account(self):
+        organiser_id = self.unlinked()
+        ids = [
+            self.add_user(email='u@x.com', post_create_fn=lambda u: setattr(u, 'verified_email', False)).id,
+            self.add_user(email='i@x.com', post_create_fn=lambda u: setattr(u, 'active', False)).id,
+            self.add_user(email='d@x.com', post_create_fn=lambda u: setattr(u, 'is_deleted', True)).id,
+            self.add_user(email='f@x.com', organisation_id=self.other_org_id).id,
+            99999,
+        ]
+        for user_id in ids:
+            self.assertEqual(self.put(organiser_id, {'user_id': user_id}).status_code, 400, user_id)
+        self.assertEqual(self.organisers_payload()[0]['user_id'], None)
+
+    def organisers_payload(self):
+        return self.data(self.call('get', '/organisers'))['organisers']
+
+    def test_eligibility_is_checked_only_when_the_link_changes(self):
+        user_id = self.account('a@x.com')
+        organiser_id = self.add_organiser(self.event_id, user_id).id
+        from app.users.models import AppUser
+        AppUser.query.get(user_id).verified_email = False
+        db.session.commit()
+        data = self.put(organiser_id, {'user_id': user_id, 'name': 'Renamed'})
+        self.assertEqual(data.status_code, 200)
+        self.assertEqual(self.data(data)['entered_name'], 'Renamed')
+        self.assertEqual(self.put(organiser_id, {'show_email': True}).status_code, 200)
+
+    def test_link_to_account_linked_elsewhere_is_409(self):
+        user_id = self.account('a@x.com', 'Ada', 'Lovelace')
+        holder = self.add_organiser(self.event_id, user_id).id
+        organiser_id = self.unlinked()
+        response = self.put(organiser_id, {'user_id': user_id, 'name': 'Changed'})
+        self.assertEqual(response.status_code, 409)
+        self.assertEqual(self.data(response)['organiser_id'], holder)
+        self.assertEqual(self.data(response)['name'], 'Ada Lovelace')
+        mine = [o for o in self.organisers_payload() if o['id'] == organiser_id][0]
+        self.assertEqual((mine['user_id'], mine['entered_name']), (None, 'Typed Name'))
+
+    def test_same_account_may_be_linked_in_another_event(self):
+        user_id = self.account('a@x.com')
+        self.add_organiser(self.other_event_id, user_id)
+        self.assertEqual(self.put(self.unlinked(), {'user_id': user_id}).status_code, 200)
+
+    def test_link_race_is_reported_as_409(self):
+        from unittest import mock
+        user_id = self.account('a@x.com')
+        holder = self.add_organiser(self.event_id, user_id).id
+        organiser_id = self.unlinked()
+        from app.organisers import api as organisers_api
+        original = organisers_api._already_linked
+        calls = []
+
+        def racing(event_id, linked_user_id, exclude_id=None):
+            calls.append(1)
+            return None if len(calls) == 1 else original(event_id, linked_user_id, exclude_id)
+
+        with mock.patch.object(organisers_api, '_already_linked', racing):
+            response = self.put(organiser_id, {'user_id': user_id})
+        self.assertEqual(response.status_code, 409)
+        self.assertEqual(self.data(response)['organiser_id'], holder)
+
+    def test_put_validates_every_key_before_applying(self):
+        organiser_id = self.unlinked()
+        response = self.put(organiser_id, {'name': 'Changed', 'email': 'a@b.org', 'gender': 'robot'})
+        self.assertEqual(response.status_code, 400)
+        person = self.organisers_payload()[0]
+        self.assertEqual((person['name'], person['email']), ('Typed Name', None))
+
+    # Account search
+
+    def test_search_requires_three_characters(self):
+        for q in ('', 'ab', '%20ab%20', 'ab%20%20'):
+            self.assertEqual(self.search(q).status_code, 400, q)
+        self.assertEqual(self.search('abc').status_code, 200)
+
+    def test_search_matches_word_starts_in_first_or_last_name(self):
+        ada = self.account('ada@gmail.com', 'Ada', 'Lovelace')
+        self.account('bea@gmail.com', 'Bea', 'Adams-Smith')
+        self.account('cy@gmail.com', 'Cy', 'Quadrant')
+        data = self.data(self.search('ada'))
+        self.assertEqual([r['name'] for r in data['results']], ['Bea Adams-Smith', 'Ada Lovelace'])
+        self.assertEqual([r['name'] for r in self.data(self.search('smith'))['results']], ['Bea Adams-Smith'])
+        self.assertEqual([r['name'] for r in self.data(self.search('love%20ada'))['results']], ['Ada Lovelace'])
+        self.assertEqual(self.data(self.search('LOVELACE'))['results'][0]['user_id'], ada)
+        self.assertEqual(self.data(self.search('quad'))['results'][0]['name'], 'Cy Quadrant')
+        self.assertEqual(self.data(self.search('rant'))['results'], [])
+
+    def test_search_excludes_ineligible_accounts(self):
+        self.account('ok@x.com', 'Zed', 'Eligible')
+        self.add_user(email='u@x.com', firstname='Zed', lastname='Unverified',
+                      post_create_fn=lambda u: setattr(u, 'verified_email', False))
+        self.add_user(email='i@x.com', firstname='Zed', lastname='Inactive',
+                      post_create_fn=lambda u: setattr(u, 'active', False))
+        self.add_user(email='d@x.com', firstname='Zed', lastname='Deleted',
+                      post_create_fn=lambda u: setattr(u, 'is_deleted', True))
+        self.add_user(email='f@x.com', firstname='Zed', lastname='Foreign', organisation_id=self.other_org_id)
+        self.assertEqual([r['name'] for r in self.data(self.search('zed'))['results']], ['Zed Eligible'])
+
+    def test_search_treats_like_wildcards_literally(self):
+        self.account('a@x.com', 'Mary_Jane', 'Watson')
+        self.account('b@x.com', 'Maryxjane', 'Watson')
+        self.account('c@x.com', 'Percent', 'Fifty')
+        self.assertEqual([r['name'] for r in self.data(self.search('mary_jane'))['results']],
+                         ['Mary_Jane Watson'])
+        self.assertEqual(self.data(self.search('%25%25%25'))['results'], [])
+        self.assertEqual(self.data(self.search('___'))['results'], [])
+
+    def test_search_ranks_exact_full_name_first(self):
+        self.account('a@x.com', 'Ada', 'Zulu')
+        self.account('b@x.com', 'Ada', 'Alpha')
+        exact = self.account('c@x.com', 'Ada', 'Ada')
+        results = self.data(self.search('ada%20ada'))['results']
+        self.assertEqual(results[0]['user_id'], exact)
+        results = self.data(self.search('ada'))['results']
+        self.assertEqual([r['name'] for r in results], ['Ada Ada', 'Ada Alpha', 'Ada Zulu'])
+
+    def test_search_caps_results_and_reports_more(self):
+        for index in range(9):
+            self.account('p{}@x.com'.format(index), 'Pat', 'Person{}'.format(index))
+        data = self.data(self.search('pat'))
+        self.assertEqual((len(data['results']), data['has_more']), (8, True))
+        self.account('q@x.com', 'Quin', 'Only')
+        data = self.data(self.search('quin'))
+        self.assertEqual((len(data['results']), data['has_more']), (1, False))
+
+    def test_search_by_email_is_exact_case_insensitive_and_unmasked(self):
+        user_id = self.account('Ada.Lovelace@gmail.com')
+        self.account('ada.lovelace@gmail.com.au', 'Other', 'Person')
+        data = self.data(self.search('ADA.lovelace@gmail.com'))
+        self.assertEqual([(r['user_id'], r['email']) for r in data['results']],
+                         [(user_id, 'Ada.Lovelace@gmail.com')])
+        self.assertEqual(self.data(self.search('ada@gmail.com'))['results'], [])
+
+    def test_search_masks_email_unless_query_is_the_email(self):
+        self.account('christopher@gmail.com', 'Chris', 'Long')
+        self.account('ab@x.org', 'Abe', 'Two')
+        self.account('a@y.org', 'Abi', 'One')
+        self.assertEqual(self.data(self.search('abe'))['results'][0]['email'], 'a•••@x.org')
+        self.assertEqual(self.data(self.search('abi'))['results'][0]['email'], 'a•••@y.org')
+        self.assertEqual(self.data(self.search('chris'))['results'][0]['email'], 'ch•••@gmail.com')
+
+    def test_search_result_details_and_linked_organiser(self):
+        from app.users.models import AppUser, Country
+        country = Country('Ghana')
+        db.session.add(country)
+        db.session.commit()
+        user_id = self.account('a@x.com', 'Ada', 'Lovelace')
+        user = AppUser.query.get(user_id)
+        user.affiliation = 'Uni'
+        user.residence_country_id = country.id
+        db.session.commit()
+        free_id = self.account('b@x.com', 'Ada', 'Free')
+        linked = self.add_organiser(self.event_id, user_id).id
+        self.add_organiser(self.other_event_id, free_id)
+        results = {r['user_id']: r for r in self.data(self.search('ada'))['results']}
+        self.assertEqual(set(results[user_id]), {'user_id', 'name', 'email', 'affiliation', 'country',
+                                                 'linked_organiser_id'})
+        self.assertEqual((results[user_id]['affiliation'], results[user_id]['country'],
+                          results[user_id]['linked_organiser_id']), ('Uni', 'Ghana', linked))
+        self.assertEqual((results[free_id]['country'], results[free_id]['linked_organiser_id']), (None, None))
+
+    def test_search_permissions(self):
+        self.account('a@x.com', 'Ada', 'Lovelace')
+        self.assertEqual(self.search('ada', header={}).status_code, 401)
+        self.assertEqual(self.search('ada', header=self.user).status_code, 403)
+        self.assertEqual(self.search('ada', header=self.other_admin).status_code, 403)
+        self.base = '/api/v1/events/{}'.format(self.other_org_event_id)
+        self.assertEqual(self.search('ada').status_code, 404)
