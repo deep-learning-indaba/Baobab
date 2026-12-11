@@ -351,3 +351,11 @@ rest_api.add_resource(organisers_api.OrganiserRoleListAPI,
                       '/api/v1/events/<int:event_id>/organiser-roles')
 rest_api.add_resource(organisers_api.OrganiserRoleAPI,
                       '/api/v1/events/<int:event_id>/organiser-roles/<int:role_id>')
+rest_api.add_resource(organisers_api.OrganiserCommitteeMemberListAPI,
+                      '/api/v1/events/<int:event_id>/organiser-committees/<int:committee_id>/members')
+rest_api.add_resource(organisers_api.OrganiserCommitteeMemberOrderAPI,
+                      '/api/v1/events/<int:event_id>/organiser-committees/<int:committee_id>/members/order')
+rest_api.add_resource(organisers_api.OrganiserMembershipAPI,
+                      '/api/v1/events/<int:event_id>/organiser-memberships/<int:membership_id>')
+rest_api.add_resource(organisers_api.OrganiserAPI,
+                      '/api/v1/events/<int:event_id>/organisers/<int:organiser_id>')

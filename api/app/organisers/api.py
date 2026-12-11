@@ -3,9 +3,14 @@ from functools import wraps
 from flask import g, request
 import flask_restful as restful
 
+from sqlalchemy.orm import joinedload
+
 from app import db
 from app.events.models import Event
-from app.organisers.models import OrganiserCommittee, OrganiserMembership, OrganiserRole, Organiser
+from app.forms.user_lookup import resolve_lookup_user
+from app.organisers.models import (Organiser, OrganiserCommittee, OrganiserGender, OrganiserMembership,
+                                   OrganiserRole)
+from app.profiles.models import MemberProfile
 from app.users.repository import UserRepository as user_repository
 from app.utils import errors
 from app.utils.auth import get_user_from_request
@@ -198,24 +203,89 @@ def _parse_committee(event, body, committee):
     return changes, None
 
 
+def _ordered_committees(event_id):
+    """All of the event's committees: each top-level one followed by its children."""
+    rows = (OrganiserCommittee.query.filter_by(event_id=event_id)
+            .order_by(OrganiserCommittee.sort_order, OrganiserCommittee.id).all())
+    children = {}
+    for row in rows:
+        if row.parent_id is not None:
+            children.setdefault(row.parent_id, []).append(row)
+    ordered = []
+    for row in rows:
+        if row.parent_id is None:
+            ordered.append(row)
+            ordered.extend(children.get(row.id, []))
+    return ordered
+
+
+def _organiser_json(organiser, public_user_ids):
+    return {
+        'id': organiser.id,
+        'user_id': organiser.user_id,
+        'name': organiser.user.full_name,
+        'account_email': organiser.user.email,
+        'indaba_email': organiser.indaba_email,
+        'show_email': organiser.show_email,
+        'gender': organiser.gender,
+        'profile_public': organiser.user_id in public_user_ids,
+        'committee_ids': sorted(m.committee_id for m in organiser.memberships),
+    }
+
+
+def _public_user_ids(user_ids):
+    if not user_ids:
+        return set()
+    return {user_id for (user_id,) in db.session.query(MemberProfile.user_id).filter(
+        MemberProfile.user_id.in_(user_ids), MemberProfile.visibility == 'public')}
+
+
+def _event_organisers_json(event_id):
+    organisers = (Organiser.query.filter_by(event_id=event_id)
+                  .options(joinedload(Organiser.user)).order_by(Organiser.id).all())
+    public_user_ids = _public_user_ids([o.user_id for o in organisers])
+    organisers.sort(key=lambda o: (o.user.full_name.lower(), o.id))
+    return [_organiser_json(o, public_user_ids) for o in organisers]
+
+
+def _find_membership(event_id, membership_id):
+    return (OrganiserMembership.query
+            .join(OrganiserCommittee, OrganiserMembership.committee_id == OrganiserCommittee.id)
+            .filter(OrganiserMembership.id == membership_id, OrganiserCommittee.event_id == event_id)
+            .first())
+
+
+def _membership_json(membership):
+    return {'id': membership.id, 'organiser_id': membership.organiser_id,
+            'committee_id': membership.committee_id, 'role_id': membership.role_id,
+            'sort_order': membership.sort_order}
+
+
+def _parse_role_id(event_id, body):
+    """Returns (role id, None) or (None, error response)."""
+    role_id = body.get('role_id') if isinstance(body, dict) else None
+    if not _is_int(role_id) or _find_role(event_id, role_id) is None:
+        return None, errors.ORGANISERS_INVALID('role_id must be a role of this event.')
+    return role_id, None
+
+
 class OrganiserEditorAPI(restful.Resource):
     @organiser_editor_required
     def get(self, event_id):
-        top_level = _event_committees(event_id, None)
-        committees = []
-        for parent in top_level:
-            committees.append(parent)
-            committees.extend(_event_committees(event_id, parent.id))
+        committees = _ordered_committees(event_id)
 
         roles = OrganiserRole.query.filter_by(event_id=event_id).all()
         primary = g.organiser_event.primary_language
         roles.sort(key=lambda r: ((r.name or {}).get(primary) or '').lower())
-        used = {role_id for (role_id,) in db.session.query(OrganiserMembership.role_id).distinct()}
+        used = {role_id for (role_id,) in
+                db.session.query(OrganiserMembership.role_id)
+                .join(OrganiserCommittee, OrganiserMembership.committee_id == OrganiserCommittee.id)
+                .filter(OrganiserCommittee.event_id == event_id).distinct()}
 
         return {
             'committees': [_committee_json(c) for c in committees],
             'roles': [_role_json(r, r.id in used) for r in roles],
-            'organisers': [],
+            'organisers': _event_organisers_json(event_id),
         }, 200
 
 
@@ -356,3 +426,134 @@ class OrganiserRoleAPI(restful.Resource):
         db.session.delete(role)
         db.session.commit()
         return {}, 200
+
+
+class OrganiserCommitteeMemberListAPI(restful.Resource):
+    @organiser_editor_required
+    def post(self, event_id, committee_id):
+        committee = _find_committee(event_id, committee_id)
+        if committee is None:
+            return errors.ORGANISER_COMMITTEE_NOT_FOUND
+
+        body = request.get_json(silent=True)
+        if not isinstance(body, dict):
+            return errors.ORGANISERS_INVALID('A JSON body is required.')
+        role_id, error = _parse_role_id(event_id, body)
+        if error:
+            return error
+        email = body.get('email')
+        if not isinstance(email, str):
+            return errors.ORGANISERS_INVALID('An email is required.')
+
+        user = resolve_lookup_user(email, g.organiser_event.organisation_id)
+        if user is None:
+            return errors.ORGANISER_ACCOUNT_NOT_FOUND
+
+        organiser = Organiser.query.filter_by(event_id=event_id, user_id=user.id).first()
+        if organiser is None:
+            organiser = Organiser(event_id=event_id, user_id=user.id)
+            db.session.add(organiser)
+            db.session.flush()
+        elif any(m.committee_id == committee.id for m in organiser.memberships):
+            return errors.ORGANISER_ALREADY_MEMBER
+
+        members = committee.memberships
+        membership = OrganiserMembership(
+            organiser_id=organiser.id, committee_id=committee.id, role_id=role_id,
+            sort_order=members[-1].sort_order + 1 if members else 0)
+        db.session.add(membership)
+        db.session.commit()
+        return _membership_json(membership), 201
+
+
+class OrganiserCommitteeMemberOrderAPI(restful.Resource):
+    @organiser_editor_required
+    def put(self, event_id, committee_id):
+        committee = _find_committee(event_id, committee_id)
+        if committee is None:
+            return errors.ORGANISER_COMMITTEE_NOT_FOUND
+
+        body = request.get_json(silent=True)
+        ordered_ids = body.get('ordered_ids') if isinstance(body, dict) else None
+        if not isinstance(ordered_ids, list) or not all(_is_int(i) for i in ordered_ids):
+            return errors.ORGANISERS_INVALID('ordered_ids must be a list of membership ids.')
+
+        members = {m.id: m for m in committee.memberships}
+        if len(ordered_ids) != len(set(ordered_ids)) or set(ordered_ids) != set(members):
+            return errors.ORGANISERS_INVALID('ordered_ids must contain each member exactly once.')
+
+        for index, membership_id in enumerate(ordered_ids):
+            members[membership_id].sort_order = index
+        db.session.commit()
+        return [_membership_json(members[membership_id]) for membership_id in ordered_ids], 200
+
+
+class OrganiserMembershipAPI(restful.Resource):
+    @organiser_editor_required
+    def put(self, event_id, membership_id):
+        membership = _find_membership(event_id, membership_id)
+        if membership is None:
+            return errors.ORGANISER_MEMBERSHIP_NOT_FOUND
+        role_id, error = _parse_role_id(event_id, request.get_json(silent=True))
+        if error:
+            return error
+
+        membership.role_id = role_id
+        db.session.commit()
+        return _membership_json(membership), 200
+
+    @organiser_editor_required
+    def delete(self, event_id, membership_id):
+        membership = _find_membership(event_id, membership_id)
+        if membership is None:
+            return errors.ORGANISER_MEMBERSHIP_NOT_FOUND
+
+        organiser = membership.organiser
+        committee_id = membership.committee_id
+        db.session.delete(membership)
+        db.session.flush()
+        db.session.expire(organiser, ['memberships'])
+
+        remaining = (OrganiserMembership.query.filter_by(committee_id=committee_id)
+                     .order_by(OrganiserMembership.sort_order, OrganiserMembership.id).all())
+        for index, member in enumerate(remaining):
+            member.sort_order = index
+
+        organiser_removed = not organiser.memberships
+        if organiser_removed:
+            db.session.delete(organiser)
+        db.session.commit()
+        return {'organiser_removed': organiser_removed}, 200
+
+
+class OrganiserAPI(restful.Resource):
+    @organiser_editor_required
+    def put(self, event_id, organiser_id):
+        organiser = Organiser.query.filter_by(id=organiser_id, event_id=event_id).first()
+        if organiser is None:
+            return errors.ORGANISER_NOT_FOUND
+
+        body = request.get_json(silent=True)
+        if not isinstance(body, dict):
+            return errors.ORGANISERS_INVALID('A JSON body is required.')
+
+        changes = {}
+        if 'indaba_email' in body:
+            email, error = _clean_email(body['indaba_email'])
+            if error:
+                return error
+            changes['indaba_email'] = email
+        if 'show_email' in body:
+            if not isinstance(body['show_email'], bool):
+                return errors.ORGANISERS_INVALID('show_email must be true or false.')
+            changes['show_email'] = body['show_email']
+        if 'gender' in body:
+            if body['gender'] is not None and body['gender'] not in OrganiserGender.ALL:
+                return errors.ORGANISERS_INVALID('gender must be one of: {}.'.format(
+                    ', '.join(OrganiserGender.ALL)))
+            changes['gender'] = body['gender']
+
+        for key, value in changes.items():
+            setattr(organiser, key, value)
+        db.session.commit()
+        return _organiser_json(organiser, _public_user_ids([organiser.user_id])), 200
