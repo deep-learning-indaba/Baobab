@@ -15,6 +15,13 @@ const ErrorBox = ({ children }) => (
 const normalise = (text) => (text || '').trim().replace(/\s+/g, ' ').toLowerCase();
 const sameText = (a, b) => normalise(a) === normalise(b);
 
+// Keeps a long placeholder on one line, as react-select already does for the selected value.
+export const oneLinePlaceholder = {
+  placeholder: (base) => ({
+    ...base, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', maxWidth: 'calc(100% - 8px)',
+  }),
+};
+
 /** Select over the event's roles that can also create a role from typed text. */
 export const RolePicker = ({ id, label, roles, value, localised, onChange, onCreate, disabled }) => {
   const { t } = useTranslation();
@@ -37,6 +44,7 @@ export const RolePicker = ({ id, label, roles, value, localised, onChange, onCre
       options={options}
       value={selected}
       placeholder={t('Choose or type a role')}
+      styles={oneLinePlaceholder}
       onChange={(option) => option && onChange(option.value)}
       onCreateOption={(text) => onCreate(text.trim())}
       isValidNewOption={isValidNewOption}
@@ -53,6 +61,7 @@ const CommitteeMembers = ({
   const { t } = useTranslation();
   const [expanded, setExpanded] = useState(false);
   const [error, setError] = useState(null);
+  const [addError, setAddError] = useState(null);
   const [toRemove, setToRemove] = useState(null);
   const [email, setEmail] = useState('');
   // The Name picker's choice: {existingId} for a listed person, {newName} for a new one.
@@ -135,7 +144,7 @@ const CommitteeMembers = ({
   const addPerson = (e) => {
     e.preventDefault();
     if (!choice || roleId === null) {
-      setError(t('Choose a person and a role.'));
+      setAddError(t('Choose a person and a role.'));
       return;
     }
     let body;
@@ -146,19 +155,19 @@ const CommitteeMembers = ({
       if (email.trim()) body.email = email.trim();
     }
     setAdding(true);
-    setError(null);
+    setAddError(null);
     organisersService.addMember(eventId, committee.id, body).then((result) => {
       setAdding(false);
       if (result.statusCode === 409 && result.body && result.body.organiser_id) {
-        setError(t('That email belongs to {{name}}, who is already an organiser. Pick them from the list.', { name: result.body.name }));
+        setAddError(t('That email belongs to {{name}}, who is already an organiser. Pick them from the list.', { name: result.body.name }));
         return;
       }
       if (result.statusCode === 409) {
-        setError(t('They are already on this committee.'));
+        setAddError(t('They are already on this committee.'));
         return;
       }
       if (result.error) {
-        setError(t('Something went wrong. Please try again.'));
+        setAddError(t('Something went wrong. Please try again.'));
         return;
       }
       setEmail('');
@@ -251,7 +260,8 @@ const CommitteeMembers = ({
                 classNamePrefix="react-select"
                 options={personOptions}
                 value={selectedName}
-                placeholder={t('Choose a person or type a new name')}
+                placeholder={t('Choose or type a name')}
+                styles={oneLinePlaceholder}
                 onChange={(option) => option && setChoice({ existingId: option.value })}
                 onCreateOption={(text) => setChoice({ newName: text.trim().replace(/\s+/g, ' ').slice(0, 200) })}
                 isValidNewOption={(input) => !!input && !!input.trim()}
@@ -295,6 +305,7 @@ const CommitteeMembers = ({
                 onCreate={(text) => createRole(text).then((id) => id !== null && setRoleId(id))}
               />
             </div>
+            {addError && <ErrorBox>{addError}</ErrorBox>}
             <Button type="submit" disabled={adding}>
               {t('Add')}
             </Button>

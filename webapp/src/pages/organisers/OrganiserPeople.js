@@ -124,7 +124,7 @@ const FindAccount = ({ eventId, organiser, typedName, organisers, onLinked }) =>
                   aria-label={t('Link {{account}} to {{name}}', { account: account.name, name: organiser.name })}
                   onClick={() => choose(account)}
                 >
-                  {t('Link')}
+                  {t('Link account')}
                 </Button>
               </li>
             );
@@ -136,7 +136,7 @@ const FindAccount = ({ eventId, organiser, typedName, organisers, onLinked }) =>
       )}
       <ConfirmModal
         visible={!!toLink}
-        okText={t('Link')}
+        okText={t('Link account')}
         cancelText={t('Cancel')}
         onOK={() => link(toLink)}
         onCancel={() => setToLink(null)}
