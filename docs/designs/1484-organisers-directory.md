@@ -1,0 +1,646 @@
+# Organisers directory — Design Doc
+
+2026-12-11 · Drafted by Claude for #1484
+
+## 1. Summary
+
+Event admins can record an event's organisers in Baobab: the event's committees (ordered, optionally nested one level), a role list they can extend from a dropdown, and which Baobab accounts sit on which committee in which role. A public, unauthenticated endpoint serves the result as JSON for the website's WordPress plugin, the same way the programme is published. Organisers choose whether their own profile details appear publicly through a new "public website" profile visibility level.
+
+The work ships as two PRs. Part 1 (Tasks 1–8) holds everything except the profile setting. Part 2 (Task 9) adds the setting once #1454, which rewrites the same profile files, has merged.
+
+**Goals**
+
+- An event admin can create, rename, nest, reorder and delete committees. Names can be given in each of the event's languages. A committee can have an email, optionally shown publicly.
+- An event admin can add a person to a committee by their Baobab account's email, pick their role from a dropdown (or add a new role there), reorder members and remove them.
+- One person can sit on several committees with a different role on each, and is still one organiser record per event.
+- An event admin can record each organiser's Indaba email (optionally public) and gender (never public).
+- `GET /api/v1/public/organisers/<event_key>` returns committees and members in order, with profile details only for people who chose the public level.
+- The current Committees Google Doc can be loaded once with a `flask` command.
+
+**Non-goals**
+
+- **The WordPress plugin.** It lives outside this repo.
+- **Profile photos.** #1454 adds upload to My Profile; this design reads `member_profile.photo_url` as #1454 leaves it.
+- **A My Profile link for organisers who aren't guests.** Today only confirmed guests see one (`EventNav.js` L135–138, `EventHome.js` L269–272). The page and `/api/v1/profile` work for any signed-in user, so organisers get the direct URL in the rollout message. The PR notes that organisers need a way to reach My Profile, for #1454 or a follow-up.
+- **Internal extras of the current Apps Script:** team-wide gender and country counts, copy-email buttons and the doc's consistency checks. The stored fields allow them later.
+- **New or returning status.** It can be derived from earlier events' committees once those are in Baobab.
+- **Syncing from the Google Doc.** Baobab replaces it; the import runs once.
+- **Accounts for people who don't have one.** They sign up first; the import lists them.
+
+## 2. Current state
+
+| Layer | Where | Relevant detail |
+| --- | --- | --- |
+| Closest admin CRUD | `api/app/events/event_groups_api.py`, tests `api/app/events/test_event_groups.py` | Newest module (2026-12-04). Stores names as a JSON `{lang: name}` column and validates them in `_validate_name`. Lists are ordered by `(sort_order, id)`. `PUT .../order` takes `{"ordered_ids": [...]}`, which must be an exact permutation. Rows are renumbered on delete. It calls `db.session` directly, with no repository. Cross-organisation tests: L13–21, L131–168. |
+| Organisation-scoped admin check | `api/app/organisation/api.py` `org_admin_required` (L82–92) | Reloads the user and requires `user.organisation_id == g.organisation.id`. |
+| Event role checks | `api/app/users/models.py` `_has_admin_role` (L97), `is_event_admin`; `api/app/documents/mixins.py` `event_admin_required_from_path` (L50–75) | `_has_admin_role` returns true for **any** site admin, whatever their organisation. Tokens carry no organisation. `event_admin_required_from_path` returns 401 without a token and 403 unless the user passes `is_event_admin(event_id)`. |
+| Public endpoint precedent | `api/app/programme/api.py` `PublicProgrammeAPI` (L487), route `routes.py` L203, tests `programme/tests.py` L581–612 | No auth decorator. Separate `_serialize_*_public` functions leave out contact details. Uses `event.resolve_language(language)`. |
+| Organisation resolution | `api/app/__init__.py` `get_domain` (L29–45), `populate_organisation` | `g.organisation` comes from the caller's `Origin` or `Referer`. Without either, the request gets 400, except in tests, where it resolves to the `org` organisation. Event keys are unique across organisations (`events/models.py` L43). |
+| Event languages | `api/app/events/models.py` L211–231 | `effective_languages`, `primary_language`, `supports_language`, `resolve_language`. |
+| Accounts | `api/app/users/models.py` `AppUser`, `users/repository.py` `get_by_email(email, organisation_id)` | `get_by_email` is case-insensitive and scoped to the organisation. Other fields used: `full_name`, `verified_email`, `active`, `is_deleted`. The legacy `user_gender` column hasn't been written since 2020 and is read only by `documents/resolver.py` L331, so it isn't reused. |
+| Profiles | `api/app/profiles/models.py` `MemberProfile`, `MemberProfileLink`; `profiles/api.py`; `profiles/repository.py` | One profile per user (not per event), with `affiliation`, `country`, `pronouns`, `photo_url`, and links by `link_type`. On `develop`, `photo_url` accepts any string (L105–106), and `set_links` (L31–38) doesn't check URLs. `visibility` is `'community'` or `'hidden'`; PUT accepts only those two (L107). Every reader filters with `!= 'hidden'` (`profiles/repository.py` L63, `profiles/api.py` L147, `connections/api.py` L35), so a third value stays visible to attendees. |
+| #1454 (unmerged, `origin/claude/feature-1433-profile-picture`) | | Makes `photo_url` a 32-hex file id. Rewrites `profiles/api.py` around L105–107 and `MyProfile.js`. Adds merge migration `2d9a64c8f135` with `down_revision = ('7c1d4e9a2b58', 'e1d5b3a9c7f2')`. Also edits `EventNav.js`, `EventHome.js` and both `translation.json` files. |
+| #1477 (design only, `origin/claude/feature-1476-user-lookup-question`) | | Plans `resolve_lookup_user(email, organisation_id)` in a new `api/app/forms/user_lookup.py`, tested in `api/app/forms/tests/test_user_lookup.py`. Its `verified_email` rule is still an open question there. |
+| CLI precedent | `api/app/utils/seed_agent.py`, registered by import in `api/app/__init__.py` L22; test `api/app/utils/test_seed_agent.py` | `@app.cli.command` with click options, idempotent, tested through `app.test_cli_runner()`. |
+| Errors | `api/app/utils/errors.py` | `(dict, status)` tuples under a `# Section` comment; a function when the message varies (`EVENT_GROUP_INVALID(message)`). |
+| Migrations | `api/migrations/versions/`, single head `7c1d4e9a2b58` today | Hand-written, with a random hex revision, string columns plus a constants class instead of Postgres enums, and named constraints. |
+| Admin page template | `webapp/src/pages/eventGroups/EventGroups.js`, `webapp/src/pages/documents/DocumentsAdmin.js` | Function components with hooks, JSX and `useTranslation`. Use `components/ui` (`Button`, `Badge`, `Card`), `FormTextBox`, `FormSelect`, up/down buttons and a per-row "Saved". `DocumentsAdmin` is event-scoped and uses `ConfirmModal`. `ProgrammeEditor.js` is a class built with `React.createElement`, so it isn't a template. |
+| Service template | `webapp/src/services/eventGroups/eventGroups.service.js` | A module-private `request()` wrapper returning `{data, error, statusCode}`. New services copy it. |
+| Routing and nav | `webapp/src/pages/eventHome/EventHome.js` (`programmeEditor` route ~L895), `webapp/src/components/EventNav.js` Event Admin section (L89–106), `webapp/src/utils/user.js` `isEventAdmin` | Admin pages have no page-level guard. The sidebar hides the link and the API returns 403. |
+| Languages in the UI | `webapp/src/utils/eventLanguages.js` `getEventLanguages(event, organisation)` | Primary language first. |
+| Dropdown with "create" | `webapp/src/pages/eventApp/MyProfile.js` (interests), `profiles/api.py` `ProfileInterestsAPI.post` (L218–232) | `react-select/lib/Creatable` with `onCreateOption`. The API returns the existing tag when its primary-language name matches case-insensitively. |
+| i18n | `webapp/public/locales/{en,fr}/translation.json` | Flat; keys are the English text; new keys are appended at the end; `{{name}}` interpolation. Existing keys such as "Saved", "Delete", "Edit", "Remove" and "None" are reused. |
+
+## 3. Design
+
+### Data model
+
+The new module `api/app/organisers/` defines these models in `models.py`. All of them belong to an event.
+
+```python
+class OrganiserGender:
+    FEMALE = 'female'
+    MALE = 'male'
+    OTHER = 'other'
+    PREFER_NOT_TO_SAY = 'prefer_not_to_say'
+    ALL = (FEMALE, MALE, OTHER, PREFER_NOT_TO_SAY)
+
+
+class OrganiserCommittee(db.Model):
+    __tablename__ = 'organiser_committee'
+
+    id = db.Column(db.Integer(), primary_key=True)
+    event_id = db.Column(db.Integer(), db.ForeignKey('event.id'), nullable=False, index=True)
+    # {language code: text}, with at least the event's primary language.
+    name = db.Column(db.JSON(), nullable=False)
+    # Optional section heading on the website, e.g. {"en": "Leadership", "fr": "Direction"}.
+    heading = db.Column(db.JSON(none_as_null=True), nullable=True)
+    # One level of nesting only: a parent never has a parent itself.
+    parent_id = db.Column(db.Integer(), db.ForeignKey('organiser_committee.id'), nullable=True)
+    email = db.Column(db.String(255), nullable=True)
+    show_email = db.Column(db.Boolean(), nullable=False, default=True)
+    # Position among committees with the same parent_id.
+    sort_order = db.Column(db.Integer(), nullable=False, default=0)
+
+    memberships = db.relationship('OrganiserMembership', back_populates='committee',
+                                  cascade='all, delete-orphan', lazy='selectin',
+                                  order_by='OrganiserMembership.sort_order, OrganiserMembership.id')
+
+
+class OrganiserRole(db.Model):
+    __tablename__ = 'organiser_role'
+
+    id = db.Column(db.Integer(), primary_key=True)
+    event_id = db.Column(db.Integer(), db.ForeignKey('event.id'), nullable=False, index=True)
+    name = db.Column(db.JSON(), nullable=False)
+
+
+class Organiser(db.Model):
+    """A person on at least one of the event's committees. The row is removed with its last membership."""
+    __tablename__ = 'organiser'
+    __table_args__ = (db.UniqueConstraint('event_id', 'user_id', name='uq_organiser_event_user'),)
+
+    id = db.Column(db.Integer(), primary_key=True)
+    event_id = db.Column(db.Integer(), db.ForeignKey('event.id'), nullable=False, index=True)
+    user_id = db.Column(db.Integer(), db.ForeignKey('app_user.id'), nullable=False, index=True)
+    indaba_email = db.Column(db.String(255), nullable=True)
+    show_email = db.Column(db.Boolean(), nullable=False, default=False)
+    gender = db.Column(db.String(20), nullable=True)  # OrganiserGender
+
+    user = db.relationship('AppUser', foreign_keys=[user_id])
+    memberships = db.relationship('OrganiserMembership', back_populates='organiser',
+                                  cascade='all, delete-orphan', lazy='selectin')
+
+
+class OrganiserMembership(db.Model):
+    __tablename__ = 'organiser_membership'
+    __table_args__ = (db.UniqueConstraint('organiser_id', 'committee_id', name='uq_organiser_membership'),)
+
+    id = db.Column(db.Integer(), primary_key=True)
+    organiser_id = db.Column(db.Integer(), db.ForeignKey('organiser.id'), nullable=False, index=True)
+    committee_id = db.Column(db.Integer(), db.ForeignKey('organiser_committee.id'), nullable=False, index=True)
+    role_id = db.Column(db.Integer(), db.ForeignKey('organiser_role.id'), nullable=False)
+    sort_order = db.Column(db.Integer(), nullable=False, default=0)
+
+    organiser = db.relationship('Organiser', back_populates='memberships')
+    committee = db.relationship('OrganiserCommittee', back_populates='memberships')
+    role = db.relationship('OrganiserRole')
+```
+
+`localised(texts, language, primary)` returns, in order of preference:
+1. `texts[language]`, if it isn't empty;
+2. `texts[primary]`, if it isn't empty;
+3. the first non-empty value;
+4. `''`.
+
+Name matching (role de-duplication, the import) loads the event's rows and compares in Python. Postgres has no equality operator for `json`, so a SQL filter on these columns would pass under SQLite and fail in production. For the same reason, queries must not use `DISTINCT` or `UNION` over these tables.
+
+### API
+
+All endpoints live in the new `api/app/organisers/api.py`, registered in `api/app/routes.py`. The errors go in a new `# Organisers` section of `api/app/utils/errors.py`:
+
+| Error | Status | Notes |
+| --- | --- | --- |
+| `ORGANISER_COMMITTEE_NOT_FOUND` | 404 | |
+| `ORGANISER_ROLE_NOT_FOUND` | 404 | |
+| `ORGANISER_NOT_FOUND` | 404 | |
+| `ORGANISER_MEMBERSHIP_NOT_FOUND` | 404 | |
+| `ORGANISER_ACCOUNT_NOT_FOUND` | 404 | |
+| `ORGANISER_ALREADY_MEMBER` | 409 | |
+| `ORGANISER_ROLE_IN_USE` | 409 | |
+| `ORGANISER_COMMITTEE_HAS_SUBCOMMITTEES` | 409 | |
+| `ORGANISERS_INVALID(message)` | 400 | A function, since the message varies. |
+
+**Permission decorator.** Admin endpoints all start with `/api/v1/events/<int:event_id>` and use one decorator, `organiser_editor_required`. It checks, in this order:
+1. A valid token, else 401.
+2. The event exists and `event.organisation_id == g.organisation.id`, else 404 `EVENT_NOT_FOUND`.
+3. The user, reloaded from the DB, has `user.organisation_id == event.organisation_id` **and** `is_event_admin(event_id)`, else 403. The organisation check is what stops a site admin of another organisation, whom `_has_admin_role` would otherwise let through.
+
+**Lookups.** Every child lookup is scoped to the event, so an id from another event returns 404:
+- Committees, roles and organisers: filter by `event_id`.
+- Memberships: join through their committee.
+
+| Method and path (after `/api/v1/events/<event_id>`) | Body | Result |
+| --- | --- | --- |
+| `GET /organisers` | — | Editor payload: `{committees, roles, organisers}` (below), names as stored dicts. |
+| `POST /organiser-committees` | `{name, heading?, parent_id?, email?, show_email?}` | 201 committee, placed last among its siblings. |
+| `PUT /organiser-committees/<id>` | same keys; an absent key is unchanged, `null` clears | 200 committee. A changed `parent_id` places it last among its new siblings and renumbers the old ones. |
+| `DELETE /organiser-committees/<id>` | — | 409 if it has sub-committees. Otherwise deletes it and its memberships, removes organisers left with no membership, and renumbers its siblings. 200 `{}`. |
+| `PUT /organiser-committees/order` | `{parent_id, ordered_ids}` | `ordered_ids` must be an exact permutation of the committees with that `parent_id` (`null` for top level), else 400. 200 ordered list. |
+| `POST /organiser-roles` | `{name}` | 201 role. If a role's primary-language name already matches case-insensitively, returns that role with 200. |
+| `PUT /organiser-roles/<id>` | `{name}` | 200 role. |
+| `DELETE /organiser-roles/<id>` | — | 409 `ORGANISER_ROLE_IN_USE` if any membership uses it. 200 `{}`. |
+| `POST /organiser-committees/<id>/members` | `{email, role_id}` | Resolves the account; gets or creates the event's `Organiser` for it; creates the membership last in the committee. 201 membership. 404 `ORGANISER_ACCOUNT_NOT_FOUND`, 409 `ORGANISER_ALREADY_MEMBER`. |
+| `PUT /organiser-memberships/<id>` | `{role_id}` | 200 membership. |
+| `DELETE /organiser-memberships/<id>` | — | Removes the seat and renumbers. If it was the person's last seat, also removes their `Organiser` row (Indaba email and gender go with it). 200 `{"organiser_removed": bool}`. |
+| `PUT /organiser-committees/<id>/members/order` | `{ordered_ids}` | Exact permutation of that committee's membership ids. 200 ordered list. |
+| `PUT /organisers/<id>` | `{indaba_email?, show_email?, gender?}`; absent key unchanged, `null` clears | 200 organiser. |
+
+Editor payload shape:
+
+```json
+{
+  "committees": [{"id": 3, "name": {"en": "Program Committee", "fr": "Comité du programme"},
+                  "heading": {"en": "Organising Committee"}, "parent_id": null,
+                  "email": "pc@example.org", "show_email": true, "sort_order": 1,
+                  "members": [{"id": 12, "organiser_id": 41, "role_id": 2, "sort_order": 0}]}],
+  "roles": [{"id": 2, "name": {"en": "Co-chair", "fr": "Coprésident·e"}, "in_use": true}],
+  "organisers": [{"id": 41, "user_id": 7, "name": "Ada Lovelace", "account_email": "ada@example.org",
+                  "indaba_email": "ada@deeplearningindaba.com", "show_email": false,
+                  "gender": "female", "profile_public": false, "committee_ids": [3]}]
+}
+```
+
+Committees come back parents first in `sort_order`, each followed by its children in `sort_order`. Roles come back sorted by primary-language name.
+
+**Validation.**
+- **Names and headings:**
+  - a dict whose keys are in `event.effective_languages`
+  - the primary language is required for names, optional for headings
+  - values are stripped and at most 100 characters (60 for roles)
+  - blank secondary languages are dropped
+- **`email` and `indaba_email`:** optional, at most 255 characters, with exactly one `@` and text on both sides.
+- **`parent_id`:**
+  - must be a committee of the same event, and not the committee itself
+  - the parent must have no parent
+  - a committee that has sub-committees can't be given a parent
+- **`gender`:** one of `OrganiserGender.ALL`, or `null`.
+- **`role_id`:** a role of the same event.
+
+**Account lookup.** `resolve_lookup_user(email, organisation_id)` returns the account whose email matches after stripping, compared case-insensitively through `UserRepository.get_by_email`, if all of these hold:
+- the account is in the same organisation
+- `active` is true
+- `is_deleted` is false
+- `verified_email` is true
+
+Requiring a verified email stops an admin from linking an account that someone registered with another person's address and never verified. The helper goes in `api/app/forms/user_lookup.py`, where #1477 plans it, so the two features share one function. If #1477's helper has merged first, Task 2 is skipped. The tests go in `api/app/organisers/tests/test_lookup.py`, so the two branches don't both add the same test file.
+
+**Public endpoint.** `GET /api/v1/public/organisers/<string:event_key>?language=`, class `PublicOrganisersAPI`, intentionally unauthenticated.
+
+```json
+{
+  "event_key": "indaba2027",
+  "committees": [
+    {
+      "id": 3,
+      "name": "Program Committee",
+      "heading": "Organising Committee",
+      "parent_id": null,
+      "email": "pc@example.org",
+      "members": [
+        {
+          "organiser_id": 41,
+          "name": "Ada Lovelace",
+          "role": "Co-chair",
+          "email": null,
+          "profile": {
+            "photo_url": "https://<api host>/api/v1/file?filename=<file id>&disposition=inline",
+            "affiliation": "…",
+            "country": "…",
+            "pronouns": "…",
+            "linkedin": "https://www.linkedin.com/in/…"
+          }
+        }
+      ]
+    }
+  ]
+}
+```
+
+- **Errors:** 404 `EVENT_WITH_KEY_NOT_FOUND` if the key is unknown or the event isn't in `g.organisation`. Event keys are already unique across organisations, so this is consistency rather than access control.
+- **Ordering:** committees are in display order (each parent followed by its children). Members are in `sort_order`.
+- **Language:** text is resolved with `event.resolve_language(language)` and `localised(...)`.
+- **Emails:**
+  - A committee's `email` is the value when `show_email` is on, else `null`.
+  - A member's `email` is their `indaba_email` when `show_email` is on, else `null`.
+- **`profile`:** `null` unless the member's `member_profile.visibility == 'public'`. Inside it:
+  - `photo_url` is an absolute URL built from `request.url_root` when the stored value is a 32-hex file id, else `null`. Other values could be arbitrary URLs set through the API on `develop`.
+  - `linkedin` is the stored LinkedIn link only if it matches `^https://([a-z]+\.)?linkedin\.com/`, else `null`.
+  - Other link types aren't returned.
+- **Skipped:** organisers whose account is `is_deleted` or not `active`.
+- **Never returned:** the account email, `user_id`, gender, the raw `show_email` flags.
+- **Queries:** the payload is built with one query per table (committees with memberships and roles, organisers with users, profiles with links via `IN (...)`), so the number of queries doesn't grow with the number of people.
+- **Plugin requirements:** the plugin must send an `Origin` or `Referer` on the organisation's domain, as for the programme endpoint, and must escape every text field.
+
+### Profile visibility (Part 2)
+
+`member_profile.visibility` gains `'public'`. It is visible to attendees, as `'community'` is, and is also included in the public organisers endpoint. The changes:
+- `PUT /api/v1/profile` accepts `'public'`.
+- Readers need no change, because they filter with `!= 'hidden'`.
+- My Profile replaces the "Show my profile to other attendees" checkbox with three choices: **Hidden**, **Other attendees**, and **Other attendees and the public website**. A hint says the website only lists organisers.
+
+These are the same lines and file #1454 rewrites, so this work is a separate PR made after #1454 merges. Until then, the public endpoint already reads `'public'` but nobody can set it, so `profile` is `null` for everyone. Part 1's tests set the value directly in the DB.
+
+### Import
+
+`flask import-organisers --event-key <key> --file <path.json> [--dry-run]`, in `api/app/organisers/importer.py`, registered from `api/app/__init__.py` next to `seed_agent`. The event is found by its key, and its organisation is used for the account lookups. Input:
+
+```json
+{
+  "committees": [
+    {
+      "name": {"en": "Applications"},
+      "heading": {"en": "Committees"},
+      "parent": null,
+      "email": "applications@example.org",
+      "members": [
+        {"name": "Ada Lovelace", "emails": ["ada@example.org", "ada@deeplearningindaba.com"],
+         "indaba_email": "ada@deeplearningindaba.com", "role": "Chair", "gender": "female"}
+      ]
+    }
+  ]
+}
+```
+
+- **Create-only.** It adds missing committees, roles, organisers and memberships and never changes existing rows, so re-running it after unmatched people sign up doesn't undo edits made in the editor.
+  - Committees are matched by primary-language name and parent.
+  - Roles are matched by primary-language name, case-insensitively.
+  - Organisers are matched by account; memberships by (organiser, committee).
+- **Account matching.** A member matches the first address in `emails` that `resolve_lookup_user` resolves. Unmatched members are listed at the end with their committee, and nothing is created for them.
+- **`--dry-run`** prints what it would create and the unmatched list, then rolls back.
+- **No profile writes.** It never writes to `member_profile`: country, photo and affiliation stay under each person's control.
+- **The JSON comes from outside this repo.** A small `exportForBaobab()` function needs to be added to the existing Apps Script. It reuses the script's doc reader and parser, but keeps each person's gender and all their emails, which the web app strips (`Parser.gs` L79–80). This is a pre-rollout step for the script's maintainer.
+
+### Permissions
+
+| Action | Who |
+| --- | --- |
+| Everything under `/api/v1/events/<event_id>/organiser…` | Event admins of the event, and site admins of the event's own organisation, through `organiser_editor_required` (see open question 1). |
+| `GET /api/v1/public/organisers/<event_key>` | Anyone. |
+| Choosing the "public website" level | Each person, for their own profile (Part 2). |
+
+### Frontend UX
+
+**Service.** `webapp/src/services/organisers/organisers.service.js` (+ `index.js`), with a copy of the `request()` wrapper from `eventGroups.service.js`. Functions:
+- `getOrganisers`
+- committees: `createCommittee`, `updateCommittee`, `deleteCommittee`, `reorderCommittees`
+- roles: `createRole`, `updateRole`, `deleteRole`
+- members: `addMember`, `updateMember`, `removeMember`, `reorderMembers`
+- `updateOrganiser`
+
+**Page.** `webapp/src/pages/organisers/OrganisersAdmin.js` (+ `index.js`): a function component with hooks in the `EventGroups`/`DocumentsAdmin` style, taking props `event`, `organisation` and `user`. It is routed at `${match.path}/organisers` in `EventHome.js`, with an **Organisers** link in the Event Admin section of `EventNav.js`. One `getOrganisers` call loads everything. Each change saves immediately and updates state from the response.
+
+1. **Header:** "Organisers", one sentence on what the page does, and the public data URL (`<API>/api/v1/public/organisers/<event key>`) as text, for whoever maintains the website.
+2. **Committees card:** committees in display order, with sub-committees indented under their parent.
+   - **Each row:**
+     - the name in the UI language, and the heading as a badge
+     - the committee email, with a "Public" or "Private" badge
+     - the member count
+     - up/down buttons, which move among siblings
+     - edit, and delete with a `ConfirmModal`
+   - **Edit** opens inline fields:
+     - one `FormTextBox` per event language for the name (primary language required), and the same for the heading
+     - a parent `FormSelect`: "None", plus the top-level committees
+     - the email, with a "Show on the website" checkbox
+   - **Expanding a committee** lists its members: name, account email, a role picker, up/down, and remove with a `ConfirmModal`. When this is the person's last committee, the confirmation adds that their Indaba email and gender will be removed too.
+   - **Role picker:** a `Creatable` select of the event's roles. Creating an option calls `createRole` with the primary-language name and selects the result.
+   - **"Add person":** an email input, the role picker and an Add button.
+3. **People card:** one row per organiser of the event:
+   - name, account email, and their committees
+   - an Indaba email input with a "Show on the website" checkbox
+   - a gender select: Female, Male, Other, Prefer not to say, Not recorded
+   - a "Public profile" or "Profile not public" badge
+   - a per-row Save, with a brief "Saved"
+4. **Roles card:** each role with rename (one input per language) and delete. A role in use has its delete button disabled, with the hint "In use".
+
+**Error messages** are chosen on the page by status code and endpoint and shown through `t()`; the API's English messages are never displayed:
+
+| Case | Message |
+| --- | --- |
+| Account not found | "No verified Baobab account uses that email. Ask them to sign up first." |
+| Already a member | "They are already on this committee." |
+| Committee has sub-committees | "Move or delete its sub-committees first." |
+| Stale reorder (400) | "The list changed; please try again." (reloads the page data) |
+| Anything else | "Something went wrong. Please try again." |
+
+### i18n, accessibility and edge cases
+
+- Every new string goes through `t()`, with entries appended to `en` and `fr`. Existing keys are reused where they already exist.
+- Gender options are hard-coded with `t()`. The unused `getGenderOptions` content endpoint has a French branch with no `return`, so it serves the English list.
+- Icon buttons get `aria-label`s that include the name ("Move {{name}} up").
+- A committee name missing in the UI language falls back to the primary language, then to any language.
+- Deleting a committee also removes organisers who were only on that committee. The confirmation says how many people that is.
+
+## 4. Decisions
+
+- **Code structure:**
+  - **A separate `organisers` module with its own tables** (option B, chosen on #1484): the programme code stays untouched, and the account link is a required column.
+  - **Names and headings as JSON `{lang: text}`:** the same as `event_group.name`; no migration is needed if a language is added.
+  - **Committees, roles and organisers all per event:** committees and their names change every year.
+  - **Event-scoped paths** (`/api/v1/events/<event_id>/...`) with one permission decorator: the answer to open question 1 then changes one function.
+- **Committee structure and ordering:**
+  - **One level of committee nesting:** enough for sub-teams such as a visa team, and it keeps ordering and rendering simple.
+  - **`sort_order` among siblings:** up/down and the order endpoint work within one parent. There is no global list to keep consistent.
+- **Roles:**
+  - **Roles are an event-level list created from the dropdown:** this matches the "open vocabulary" in the issue.
+  - **A role in use can't be deleted:** so memberships never point at nothing.
+  - **Duplicates by case are merged:** "chair" returns the existing "Chair".
+  - **Roles are sorted by name:** nobody needs to order them by hand.
+- **Membership role is required:** every listed person has a role to show.
+- **Organiser records:**
+  - **An `Organiser` exists only while they hold a seat:** this avoids orphaned records, and the gender of people no longer on any committee isn't kept.
+  - **Moving someone:** add the new seat first, then remove the old one, so their Indaba email and gender are kept.
+- **Gender and new/returning status stay off the public endpoint; new/returning isn't stored:** see #1484.
+- **Public output and privacy:**
+  - **Profile details are public only at the `'public'` visibility level:** people consent to the website themselves. Name and role are always public, as on today's organisers page.
+  - **The public profile is limited to a file-id photo and a LinkedIn URL:** on `develop` these fields hold unchecked user input, and the issue asks only for LinkedIn.
+  - **Two PRs:** Part 2 changes only the profile files #1454 rewrites, so it waits for #1454 without blocking the rest.
+- **UI conventions:**
+  - **Up/down buttons, not drag and drop:** no DnD library is installed, and the newer pages use buttons.
+  - **`ConfirmModal`, not `window.confirm`:** the newer event-scoped admin pages use it.
+- **Import:**
+  - **A create-only CLI command, not an upload page:** it runs once, can safely run again, is easy to test, and adds no UI. It needs someone with production access to run it.
+  - **The import never writes to profiles:** they belong to their owners.
+
+## 5. Open questions
+
+1. **Who can edit organisers?**
+   - A: event admins only (as designed).
+   - B: the existing `programme-editor` role, as well as event admins. A one-line change to the decorator.
+   - C: a new `organiser-editor` role, as well as event admins. It would be added the way `programme-editor` is: in `users/models.py`, `EventRoleAdminComponent.js` and `utils/user.js`, plus its own sidebar section.
+   - D: committee chairs edit their own committee. This needs a chair flag per role and a permission check per committee. Recommend against it for now.
+   - Recommendation: C if someone other than the event admins (e.g. an assistant) will maintain the list; otherwise A.
+2. **Does the JSON shape work for the WordPress plugin?** In particular:
+   - one object with `committees`, where sub-committees are flat entries with a `parent_id` rather than nested
+   - `profile: null` for people who haven't opted in
+   - a request header (`Origin` or `Referer`) on the organisation's domain
+
+   Recommendation: keep it flat; the plugin can group by `parent_id`.
+
+## 6. Implementation plan
+
+Part 1 is Tasks 1–8 on `claude/feature-1484-organisers-directory`. Its PR says "Part of #1484". Part 2 is Task 9 on its own branch, after #1454 merges, and its PR says "Closes #1484". Branches are updated by merging `develop`, never by rebasing once a reviewer has commented.
+
+### Task 1: Models, migration and test helpers
+
+- **Depends on:** none
+- **Files:**
+  - `api/app/organisers/__init__.py`
+  - `api/app/organisers/models.py`
+  - `api/migrations/versions/<rev>_organisers.py`
+  - `api/app/utils/testing.py`
+  - `api/app/organisers/tests/__init__.py`
+  - `api/app/organisers/tests/test_models.py`
+- **Change:**
+  - Add the four models, `OrganiserGender` and `localised()` as in "Data model".
+  - The models are registered for `db.create_all()` through `organisers/api.py` importing them, as `routes.py` → `programme/api.py` → `programme/models.py` does. Until Task 3 adds the API, the model tests import them directly.
+  - Write the migration by hand, with `down_revision` taken from `flask db heads`:
+    - `upgrade` creates the four tables with their indexes and named unique constraints
+    - `downgrade` drops them in reverse order
+    - if #1454 merges first, merge `develop` and re-point `down_revision` to the new single head
+  - Add `ApiTestCase` helpers. Each returns the object and takes plain ids:
+    - `add_organiser_committee(event_id, name, parent_id=None, email=None, show_email=True, sort_order=0)`
+    - `add_organiser_role(event_id, name)`
+    - `add_organiser(event_id, user_id, indaba_email=None, show_email=False, gender=None)`
+    - `add_organiser_membership(organiser_id, committee_id, role_id, sort_order=0)`
+- **Acceptance criteria:**
+  - On the dev DB, `flask db upgrade`, then `flask db downgrade` and `upgrade` again, all succeed.
+  - `flask db heads` shows one head.
+  - Deleting a committee through the ORM deletes its memberships; deleting an organiser deletes theirs.
+- **Tests:**
+  - `localised`: requested language, primary-language fallback, any-language fallback, empty dict.
+  - The unique constraints.
+  - The cascades above.
+
+### Task 2: Account lookup helper
+
+- **Depends on:** none (skip this task if #1477's helper has merged; import it instead)
+- **Files:** `api/app/forms/user_lookup.py`, `api/app/organisers/tests/test_lookup.py`
+- **Change:** `resolve_lookup_user(email, organisation_id)` with the rules under "Account lookup".
+- **Acceptance criteria:**
+  - Each failing rule returns `None`: another organisation, inactive, deleted, unverified, or no match.
+  - A matching email with a different case and surrounding spaces returns the user.
+- **Tests:** one per rule, plus the positive case.
+
+### Task 3: Committees and roles API
+
+- **Depends on:** Task 1
+- **Files:**
+  - `api/app/organisers/api.py`
+  - `api/app/routes.py`
+  - `api/app/utils/errors.py`
+  - `api/app/organisers/tests/test_admin_api.py`
+- **Change:**
+  - `organiser_editor_required`, with the three checks in order.
+  - `GET /organisers`, returning all three lists, with `in_use` on roles and an empty `organisers` list for now.
+  - The committee and role endpoints in the API table, with the validation rules.
+- **Acceptance criteria:**
+  - **Committees:**
+    - Create, rename, nest, reorder within a parent, re-parent (the committee lands last), and delete.
+    - Nesting rules return 400 for: a parent that has a parent, a committee from another event, the committee itself, and giving a parent to a committee that has children.
+    - Deleting a committee with sub-committees returns 409 and changes nothing.
+    - `PUT /organiser-committees/order` with a missing, extra or duplicate id, or with an id under another parent, returns 400 and changes nothing.
+  - **Roles:**
+    - Create, rename and delete.
+    - Creating "chair" when "Chair" exists returns the existing role.
+    - Deleting a role in use returns 409.
+  - **Permissions:**
+    - No token: 401.
+    - User without the role: 403.
+    - **Site admin of another organisation: 403.**
+    - Event of another organisation: 404.
+    - Committee or role id from another event: 404.
+- **Tests:** one per criterion, plus name validation: missing primary language, unknown language code, a value that's too long, and a blank secondary language being dropped. Copy the `self.call` / `self.data` helpers and the other-organisation setup from `test_event_groups.py` (L13–21, L131–168). Capture ids right after creating each row.
+
+### Task 4: Organisers and memberships API
+
+- **Depends on:** Tasks 2 and 3
+- **Files:**
+  - `api/app/organisers/api.py`
+  - `api/app/routes.py`
+  - `api/app/utils/errors.py`
+  - `api/app/organisers/tests/test_admin_api.py`
+- **Change:**
+  - The member, membership and organiser endpoints in the API table.
+  - The `organisers` list in `GET /organisers`, with `name`, `account_email`, `profile_public` and `committee_ids`.
+  - Deleting a committee removes organisers left without a seat.
+- **Acceptance criteria:**
+  - **Adding people:**
+    - Adding by email creates one `Organiser` per account per event, however many committees they join.
+    - An unknown, unverified, deleted, inactive or other-organisation email returns 404 `ORGANISER_ACCOUNT_NOT_FOUND`.
+    - Adding someone to a committee they're already on returns 409.
+  - **Seats:**
+    - Changing a member's role and reordering members work.
+    - Removing a seat works.
+    - Removing a person's last seat also removes their `Organiser` row and returns `organiser_removed: true`.
+  - **`PUT /organisers/<id>`:**
+    - An absent key is unchanged; `null` clears it.
+    - An invalid gender or email returns 400.
+  - **Permissions:** the same cases as Task 3, plus a membership id from another event returns 404.
+- **Tests:** one per criterion.
+
+### Task 5: Public endpoint
+
+- **Depends on:** Task 1 (it reads the models; its tests build data with the helpers)
+- **Files:**
+  - `api/app/organisers/api.py`
+  - `api/app/routes.py`
+  - `api/app/organisers/tests/test_public_api.py`
+- **Change:** `PublicOrganisersAPI` as specified.
+- **Acceptance criteria:**
+  - **Ordering and language:**
+    - Committees come back in display order (parent, then its children); members in sort order.
+    - Text is in the requested language, with fallback.
+  - **What's shown and hidden:**
+    - Emails appear only when their switch is on.
+    - The account email, `user_id` and gender never appear.
+    - `profile` is `null` unless the visibility is `'public'` (set directly in the DB).
+  - **Inside `profile`:**
+    - A file-id `photo_url` becomes an absolute URL; any other value gives `null`.
+    - Only a LinkedIn URL is returned, and a non-LinkedIn or `javascript:` value gives `null`.
+  - **Skipped accounts:** organisers whose account is deleted or inactive are left out.
+  - **404s:** an unknown key, or an event of another organisation (a request with that organisation's `Origin`), returns 404.
+  - **Queries:** the query count doesn't grow with the number of organisers. Count with a SQLAlchemy `before_cursor_execute` listener inside the test; the repo has no shared helper.
+- **Tests:** one per criterion.
+
+### Task 6: Import command
+
+- **Depends on:** Task 4
+- **Files:**
+  - `api/app/organisers/importer.py`
+  - `api/app/__init__.py`
+  - `api/app/organisers/tests/test_importer.py`
+  - `api/app/organisers/tests/fixtures/committees.json`
+- **Change:** `flask import-organisers` as specified under "Import".
+- **Acceptance criteria:**
+  - Importing the fixture creates the committees (including one sub-committee), roles, organisers and memberships.
+  - Running it again creates nothing.
+  - After editing a role or Indaba email in the DB, running it again leaves the edit in place.
+  - Members with no matching account are listed in the output, and nothing is created for them.
+  - `--dry-run` writes nothing.
+  - An unknown event key exits non-zero with a message.
+  - No `member_profile` row is created or changed.
+- **Tests:** `app.test_cli_runner()`, as in `test_seed_agent.py`, one per criterion.
+
+### Task 7: Organisers page: committees and roles
+
+- **Depends on:** Tasks 3 and 4
+- **Files:**
+  - `webapp/src/services/organisers/organisers.service.js`
+  - `webapp/src/services/organisers/index.js`
+  - `webapp/src/pages/organisers/OrganisersAdmin.js`
+  - `webapp/src/pages/organisers/index.js`
+  - `webapp/src/pages/eventHome/EventHome.js`
+  - `webapp/src/components/EventNav.js`
+  - `webapp/public/locales/{en,fr}/translation.json`
+- **Change:**
+  - The full service.
+  - The route and sidebar link.
+  - The page header, the Committees card without its member lists, and the Roles card.
+- **Acceptance criteria:**
+  - Scenario 1 works and persists after a reload.
+  - A user without the role sees no sidebar link; opening the URL shows the permission error rather than a broken page.
+  - `pnpm run build` passes.
+- **Verification:** scenarios 1 and 6.
+
+### Task 8: Organisers page: members and people
+
+- **Depends on:** Task 7
+- **Files:**
+  - `webapp/src/pages/organisers/OrganisersAdmin.js`, or a sibling component file if it grows past ~500 lines
+  - `webapp/public/locales/{en,fr}/translation.json`
+- **Change:** member lists with the creatable role picker and "Add person", and the People card.
+- **Acceptance criteria:**
+  - Scenarios 2–5 and 7 work and persist after a reload.
+  - No untranslated strings in French, including error messages.
+  - `pnpm run build` passes.
+- **Verification:** scenarios 2–5, 7 and 8.
+
+### Task 9 (Part 2): "Public website" choice on My Profile
+
+- **Depends on:** Part 1 merged, and #1454 merged into `develop`
+- **Files:**
+  - `api/app/profiles/api.py`
+  - `api/app/profiles/tests` (the module's existing test file)
+  - `webapp/src/pages/eventApp/MyProfile.js`
+  - `webapp/public/locales/{en,fr}/translation.json`
+- **Change:**
+  - `PUT /api/v1/profile` accepts `'public'`.
+  - My Profile offers the three choices under "Profile visibility (Part 2)".
+- **Acceptance criteria:**
+  - `'public'` is saved and returned.
+  - Attendee listings and connections still include `'public'` profiles.
+  - The saved choice shows after a reload.
+  - Scenario 9 passes.
+  - `pnpm run build` passes.
+- **Tests:** the visibility value is accepted; the list and connection endpoints treat `'public'` as visible.
+- **Verification:** scenario 9.
+
+### Whole-feature checks (each part)
+
+- The `organisers`, `programme`, `profiles`, `events` and `forms` test modules pass in the `web` container. The issue requires the existing programme tests to pass.
+- `pnpm run build` passes in `webapp/`.
+- `flask db upgrade` passes on the dev DB, and `flask db heads` shows one head.
+- `git diff --numstat` shows no whole-file line-ending changes.
+
+## 7. Verification scenarios
+
+These use the seeded `agent-test` event and accounts. The public endpoint is called with `fetch()` from a tab on the app's own origin, which sends an `Origin` header. Typing the URL into the address bar sends neither `Origin` nor `Referer`, so the request gets 400.
+
+| # | Role | Start at | Steps | Expected |
+| --- | --- | --- | --- | --- |
+| 1 | `event-admin` | `/agent-test` | Open **Organisers** in the sidebar. Create "General Chairs" (heading "Leadership") and "Program Committee" (heading "Organising Committee", email `pc@example.org`, public), each with a French name. Create "Visa team" under Program Committee. Move Program Committee above General Chairs. Create the roles "Co-chair" and "Advisor" in the Roles card. Reload. | Order and nesting persist; Visa team stays indented under Program Committee and moves with it. |
+| 2 | `event-admin` | `/agent-test/organisers` | Add `claude-guest@baobab.test` to Program Committee, creating the role "Lead" from the dropdown. Add `claude-applicant@baobab.test` as "Advisor" to both committees. Move the applicant above the guest. Reload. | Members, roles and order persist. The People card lists two people, the applicant with two committees. |
+| 3 | `event-admin` | `/agent-test/organisers` | Add `nobody@example.org`. Add the guest to Program Committee again. Type "advisor" in the role picker. | The "No verified Baobab account…" message; the "already on this committee" message; nothing added. The picker offers the existing "Advisor" rather than creating a duplicate. |
+| 4 | `event-admin` | `/agent-test/organisers` | In People, set the guest's Indaba email, tick "Show on the website", set gender, Save. Fetch `/api/v1/public/organisers/agent-test`. Untick, Save, fetch again. | Email shown, then `null`. Gender never in the JSON. Committee email shown. `profile` is `null` for both people. |
+| 5 | `event-admin` | `/agent-test/organisers` | Remove the applicant from General Chairs, then from Program Committee (read the confirmation). | The first removal leaves them in People. The second confirmation warns that their Indaba email and gender go too, and afterwards they're gone from People. |
+| 6 | `user` | `/agent-test` | Look for the Organisers link; open `/agent-test/organisers`; call `POST /api/v1/events/<id>/organiser-committees` with the user's token. | No link; the page shows the permission error; the API returns 403. |
+| 7 | `event-admin` | `/agent-test/organisers` | Try to delete Program Committee while Visa team is under it. Look at the delete button of the "Lead" role. Delete Visa team, then Program Committee. | A translated "Move or delete its sub-committees first." message. "Lead" has delete disabled with "In use". Then both committees are gone, and so is the guest (they had no other seat). |
+| 8 | `event-admin` | `/agent-test/organisers?lng=fr`, then 390×844 | Look over every card, and trigger the scenario 3 errors, in French and on a phone-sized screen. | No English strings; nothing clipped or overflowing. |
+| 9 (Part 2) | `applicant` | `/agent-test/app/profile` (direct URL; the applicant isn't a guest) | Re-add the applicant to a committee as `event-admin` first. As the applicant, choose "Other attendees and the public website", fill in affiliation and country, save. Fetch the public JSON. Switch back to "Other attendees". | Their `profile` shows affiliation and country (and photo, from #1454), then `null` again. The People card shows "Public profile" while it's on. |
+
+Task 6 is checked by its CLI tests rather than in the browser. None of the scenarios depend on email delivery, Google Docs or Stripe.
+
+## 8. Migration and rollout
+
+- **Migration:** Part 1 adds one migration (Task 1) creating `organiser_committee`, `organiser_role`, `organiser` and `organiser_membership`. There's no backfill and no change to existing tables. Part 2 adds no migration: `'public'` is a new value in an existing string column.
+- **Deploy order:** in each part, the backend can deploy before the webapp.
+- **After Part 1 deploys:**
+  1. The Apps Script's maintainer adds `exportForBaobab()` and exports the Committees doc to JSON.
+  2. Someone with production access runs `flask import-organisers --event-key <Indaba 2027 event key> --file … --dry-run` and checks the unmatched list, then runs it without `--dry-run`.
+  3. Unmatched people sign up and are added in the editor, or the import is run again.
+  4. The WordPress plugin is pointed at `/api/v1/public/organisers/<event key>`, sending an `Origin` or `Referer` on the organisation's domain.
+- **After Part 2 deploys:**
+  1. Organisers are told about the "public website" profile level, with the direct link `/<event key>/app/profile`.
+  2. The Committees doc and the Apps Script web app are retired.
+- **Dev DB cleanup:** remove the rows added during verification, and reset the seeded applicant's profile visibility.
