@@ -16,10 +16,14 @@ export const organisersService = {
   updateMember,
   removeMember,
   reorderMembers,
-  updateOrganiser
+  updateOrganiser,
+  linkOrganiser,
+  unlinkOrganiser,
+  searchAccounts
 };
 
-// Resolves to {data, error, statusCode}; callers map statusCode to their own messages.
+// Resolves to {data, error, statusCode, body}; callers map statusCode to their own messages.
+// `body` is the parsed error response, for the few errors that carry fields.
 function request(promise) {
   return promise
     .then(response => ({
@@ -33,7 +37,8 @@ function request(promise) {
         error.response && error.response.data && error.response.data.message
           ? error.response.data.message
           : error.message,
-      statusCode: error.response && error.response.status
+      statusCode: error.response && error.response.status,
+      body: (error.response && error.response.data) || null
     }));
 }
 
@@ -77,11 +82,12 @@ export function deleteRole(eventId, roleId) {
   return request(axios.delete(`${eventUrl(eventId)}/organiser-roles/${roleId}`, { headers: authHeader() }));
 }
 
-export function addMember(eventId, committeeId, email, roleId) {
+// body: {organiser_id, role_id} for an existing person, or {name, email?, role_id} for a new one.
+export function addMember(eventId, committeeId, body) {
   return request(
     axios.post(
       `${eventUrl(eventId)}/organiser-committees/${committeeId}/members`,
-      { email, role_id: roleId },
+      body,
       { headers: authHeader() }));
 }
 
@@ -106,7 +112,23 @@ export function reorderMembers(eventId, committeeId, orderedIds) {
       { headers: authHeader() }));
 }
 
-// fields: any of {indaba_email, show_email, gender}; an absent key is unchanged, null clears.
+// fields: any of {name, email, show_email, gender}; an absent key is unchanged, null clears.
+// The account link is changed only through linkOrganiser and unlinkOrganiser.
 export function updateOrganiser(eventId, organiserId, fields) {
   return request(axios.put(`${eventUrl(eventId)}/organisers/${organiserId}`, fields, { headers: authHeader() }));
+}
+
+export function linkOrganiser(eventId, organiserId, userId) {
+  return updateOrganiser(eventId, organiserId, { user_id: userId });
+}
+
+export function unlinkOrganiser(eventId, organiserId) {
+  return updateOrganiser(eventId, organiserId, { user_id: null });
+}
+
+export function searchAccounts(eventId, q) {
+  return request(
+    axios.get(
+      `${eventUrl(eventId)}/organiser-account-search?q=${encodeURIComponent(q)}`,
+      { headers: authHeader() }));
 }

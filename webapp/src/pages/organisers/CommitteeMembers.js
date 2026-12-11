@@ -12,7 +12,8 @@ const ErrorBox = ({ children }) => (
   </div>
 );
 
-const sameText = (a, b) => (a || '').trim().toLowerCase() === (b || '').trim().toLowerCase();
+const normalise = (text) => (text || '').trim().replace(/\s+/g, ' ').toLowerCase();
+const sameText = (a, b) => normalise(a) === normalise(b);
 
 /** Select over the event's roles that can also create a role from typed text. */
 export const RolePicker = ({ id, label, roles, value, localised, onChange, onCreate, disabled }) => {
@@ -47,15 +48,35 @@ export const RolePicker = ({ id, label, roles, value, localised, onChange, onCre
 
 /** A committee's member list, with role pickers, ordering, removal and an "Add person" form. */
 const CommitteeMembers = ({
-  eventId, committee, committeeName, organisers, roles, localised, primary, onReload, onRoleCreated,
+  eventId, committee, committeeName, committees, organisers, roles, localised, primary, onReload, onRoleCreated,
 }) => {
   const { t } = useTranslation();
   const [expanded, setExpanded] = useState(false);
   const [error, setError] = useState(null);
   const [toRemove, setToRemove] = useState(null);
   const [email, setEmail] = useState('');
+  // The Name picker's choice: {existingId} for a listed person, {newName} for a new one.
+  const [choice, setChoice] = useState(null);
   const [roleId, setRoleId] = useState(null);
   const [adding, setAdding] = useState(false);
+
+  const onCommittee = new Set((committee.members || []).map((m) => m.organiser_id));
+  const personOptions = organisers
+    .filter((o) => !onCommittee.has(o.id))
+    .map((o) => ({
+      value: o.id,
+      label: o.name,
+      hint: (o.committee_ids || [])
+        .map((id) => committees.find((c) => c.id === id))
+        .filter(Boolean)
+        .map((c) => localised(c.name))
+        .join(', '),
+    }));
+  const nameTaken = (text) => organisers.some((o) => sameText(o.name, text) || sameText(o.entered_name, text));
+  const selectedName = !choice ? null
+    : choice.existingId !== undefined
+      ? personOptions.find((o) => o.value === choice.existingId) || null
+      : { value: `new:${choice.newName}`, label: choice.newName };
 
   const members = (committee.members || []).slice().sort((a, b) => a.sort_order - b.sort_order || a.id - b.id);
   const organiserOf = (m) => organisers.find((o) => o.id === m.organiser_id) || {};
@@ -113,16 +134,23 @@ const CommitteeMembers = ({
 
   const addPerson = (e) => {
     e.preventDefault();
-    if (!email.trim() || roleId === null) {
-      setError(t('Enter an account email and choose a role.'));
+    if (!choice || roleId === null) {
+      setError(t('Choose a person and a role.'));
       return;
+    }
+    let body;
+    if (choice.existingId !== undefined) {
+      body = { organiser_id: choice.existingId, role_id: roleId };
+    } else {
+      body = { name: choice.newName, role_id: roleId };
+      if (email.trim()) body.email = email.trim();
     }
     setAdding(true);
     setError(null);
-    organisersService.addMember(eventId, committee.id, email.trim(), roleId).then((result) => {
+    organisersService.addMember(eventId, committee.id, body).then((result) => {
       setAdding(false);
-      if (result.statusCode === 404) {
-        setError(t('No verified Baobab account uses that email. Ask them to sign up first.'));
+      if (result.statusCode === 409 && result.body && result.body.organiser_id) {
+        setError(t('That email belongs to {{name}}, who is already an organiser. Pick them from the list.', { name: result.body.name }));
         return;
       }
       if (result.statusCode === 409) {
@@ -134,6 +162,7 @@ const CommitteeMembers = ({
         return;
       }
       setEmail('');
+      setChoice(null);
       onReload();
     });
   };
@@ -166,7 +195,9 @@ const CommitteeMembers = ({
                 <li key={member.id} className="flex items-center gap-2 flex-wrap rounded-lg bg-surface-low p-2">
                   <div className="min-w-0 flex-1 basis-40">
                     <div className="font-semibold text-foreground break-words">{name}</div>
-                    <div className="text-sm text-muted-foreground break-all">{person.account_email}</div>
+                    <div className="text-sm text-muted-foreground break-all">
+                      {person.account_email || t('Not linked')}
+                    </div>
                   </div>
                   <div className="w-full sm:w-48">
                     <RolePicker
@@ -211,14 +242,45 @@ const CommitteeMembers = ({
           </ul>
           <form onSubmit={addPerson} className="space-y-2 rounded-lg border border-border p-3">
             <h4 className="font-semibold text-foreground text-sm">{t('Add person')}</h4>
-            <FormTextBox
-              id={`committee-${committee.id}-add-email`}
-              name={`committee-${committee.id}-add-email`}
-              type="email"
-              label={t('Account email')}
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-            />
+            <div>
+              <label htmlFor={`committee-${committee.id}-add-name`} className="block text-foreground mb-1">
+                {t('Name')}
+              </label>
+              <CreatableSelect
+                inputId={`committee-${committee.id}-add-name`}
+                classNamePrefix="react-select"
+                options={personOptions}
+                value={selectedName}
+                placeholder={t('Choose a person or type a new name')}
+                onChange={(option) => option && setChoice({ existingId: option.value })}
+                onCreateOption={(text) => setChoice({ newName: text.trim().replace(/\s+/g, ' ').slice(0, 200) })}
+                isValidNewOption={(input) => !!input && !!input.trim()}
+                formatCreateLabel={(text) => (nameTaken(text)
+                  ? t('Add another person named "{{name}}"', { name: text })
+                  : t('Add new person "{{name}}"', { name: text }))}
+                formatOptionLabel={(option) => (
+                  <div>
+                    <div>{option.label}</div>
+                    {option.hint && <div className="text-xs text-muted-foreground">{option.hint}</div>}
+                  </div>
+                )}
+              />
+            </div>
+            {choice && choice.newName !== undefined && (
+              <div>
+                <FormTextBox
+                  id={`committee-${committee.id}-add-email`}
+                  name={`committee-${committee.id}-add-email`}
+                  type="email"
+                  label={t('Email shown on the website')}
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                />
+                <p className="text-xs text-muted-foreground">
+                  {t("Usually their Indaba email. Leave empty if they don't have one yet.")}
+                </p>
+              </div>
+            )}
             <div>
               <label htmlFor={`committee-${committee.id}-add-role`} className="block text-foreground mb-1">
                 {t('Role')}
@@ -251,7 +313,7 @@ const CommitteeMembers = ({
           {t('Remove {{name}} from {{committee}}?', { name: removing.name || '', committee: committeeName })}
         </p>
         {lastSeat && (
-          <p>{t('This is their only committee, so their Indaba email and gender will be removed too.')}</p>
+          <p>{t('This is their only committee, so their email, gender and account link will be removed too.')}</p>
         )}
       </ConfirmModal>
     </div>

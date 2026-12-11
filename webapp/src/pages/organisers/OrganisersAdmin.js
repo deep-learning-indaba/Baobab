@@ -493,6 +493,7 @@ const OrganisersAdmin = ({ event, organisation }) => {
                     eventId={eventId}
                     committee={committee}
                     committeeName={name}
+                    committees={committees}
                     organisers={data.organisers}
                     roles={data.roles}
                     localised={localised}
@@ -535,6 +536,7 @@ const OrganisersAdmin = ({ event, organisation }) => {
           committees={committees}
           localised={localised}
           onSaved={savePerson}
+          onReload={load}
         />
       </Card>
 
