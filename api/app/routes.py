@@ -33,6 +33,7 @@ from .outbox import history as outbox_history_api
 from .email_template import api as email_template_api
 from .documents import api as documents_api
 from .events import event_groups_api
+from .organisers import api as organisers_api
 
 rest_api.add_resource(users_api.UserAPI, '/api/v1/user')
 rest_api.add_resource(users_api.UserCommentAPI, '/api/v1/user-comment')
@@ -338,3 +339,15 @@ rest_api.add_resource(event_groups_api.EventGroupAPI, '/api/v1/event-groups/<int
 rest_api.add_resource(event_groups_api.EventGroupOrderAPI, '/api/v1/event-groups/order')
 rest_api.add_resource(event_groups_api.EventGroupEventListAPI, '/api/v1/event-groups/events')
 rest_api.add_resource(event_groups_api.EventGroupEventAPI, '/api/v1/event-groups/events/<int:event_id>')
+
+rest_api.add_resource(organisers_api.OrganiserEditorAPI, '/api/v1/events/<int:event_id>/organisers')
+rest_api.add_resource(organisers_api.OrganiserCommitteeListAPI,
+                      '/api/v1/events/<int:event_id>/organiser-committees')
+rest_api.add_resource(organisers_api.OrganiserCommitteeOrderAPI,
+                      '/api/v1/events/<int:event_id>/organiser-committees/order')
+rest_api.add_resource(organisers_api.OrganiserCommitteeAPI,
+                      '/api/v1/events/<int:event_id>/organiser-committees/<int:committee_id>')
+rest_api.add_resource(organisers_api.OrganiserRoleListAPI,
+                      '/api/v1/events/<int:event_id>/organiser-roles')
+rest_api.add_resource(organisers_api.OrganiserRoleAPI,
+                      '/api/v1/events/<int:event_id>/organiser-roles/<int:role_id>')
