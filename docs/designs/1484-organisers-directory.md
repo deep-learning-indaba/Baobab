@@ -662,6 +662,7 @@ Task 6 is checked by its CLI tests rather than in the browser. None of the scena
 - Once linked, the website shows the name on the person's account.
 - The public email is optional. It is usually the Indaba address, but it can be empty or another address.
 - Emailing the linked person ("your account was linked to …") is a later feature, not part of this revision.
+- Search results mask account emails (R2), but a linked person's account email is shown in full to organiser editors. An editor can therefore read any eligible account's full email by linking and unlinking it. This is accepted as it is.
 
 This follows the programme's `Speaker` model (`api/app/programme/models.py`), which stores its own name and email, with an optional `linked_user_id`.
 
