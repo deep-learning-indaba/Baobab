@@ -4,16 +4,16 @@
 
 ## 1. Summary
 
-Event admins can record an event's organisers in Baobab: the event's committees (ordered, optionally nested one level), a role list they can extend from a dropdown, and which Baobab accounts sit on which committee in which role. A public, unauthenticated endpoint serves the result as JSON for the website's WordPress plugin, the same way the programme is published. Organisers choose whether their own profile details appear publicly through a new "public website" profile visibility level.
+Event admins can record an event's organisers in Baobab: the event's committees (ordered, optionally nested one level), a role list they can extend from a dropdown, and who sits on which committee in which role. A person can be linked to their Baobab account, but doesn't have to be. A public, unauthenticated endpoint serves the result as JSON for the website's WordPress plugin, the same way the programme is published. Organisers choose whether their own profile details appear publicly through a new "public website" profile visibility level.
 
 The work ships as two PRs. Part 1 (Tasks 1–8) holds everything except the profile setting. Part 2 (Task 9) adds the setting once #1454, which rewrites the same profile files, has merged.
 
 **Goals**
 
 - An event admin can create, rename, nest, reorder and delete committees. Names can be given in each of the event's languages. A committee can have an email, optionally shown publicly.
-- An event admin can add a person to a committee by their Baobab account's email, pick their role from a dropdown (or add a new role there), reorder members and remove them.
+- An event admin can add a person to a committee by name, pick their role from a dropdown (or add a new role there), reorder members and remove them. They can link a person to their Baobab account by searching accounts by name (§9).
 - One person can sit on several committees with a different role on each, and is still one organiser record per event.
-- An event admin can record each organiser's Indaba email (optionally public) and gender (never public).
+- An event admin can record each organiser's email (optional, usually the Indaba address, optionally public) and gender (never public).
 - `GET /api/v1/public/organisers/<event_key>` returns committees and members in order, with profile details only for people who chose the public level.
 - The current Committees Google Doc can be loaded once with a `flask` command.
 
@@ -25,7 +25,7 @@ The work ships as two PRs. Part 1 (Tasks 1–8) holds everything except the prof
 - **Internal extras of the current Apps Script:** team-wide gender and country counts, copy-email buttons and the doc's consistency checks. The stored fields allow them later.
 - **New or returning status.** It can be derived from earlier events' committees once those are in Baobab.
 - **Syncing from the Google Doc.** Baobab replaces it; the import runs once.
-- **Accounts for people who don't have one.** They sign up first; the import lists them.
+- **Accounts for people who don't have one.** They are listed without an account until an admin links one (§9).
 
 ## 2. Current state
 
@@ -102,8 +102,9 @@ class Organiser(db.Model):
 
     id = db.Column(db.Integer(), primary_key=True)
     event_id = db.Column(db.Integer(), db.ForeignKey('event.id'), nullable=False, index=True)
-    user_id = db.Column(db.Integer(), db.ForeignKey('app_user.id'), nullable=False, index=True)
-    indaba_email = db.Column(db.String(255), nullable=True)
+    name = db.Column(db.String(200), nullable=False)  # see §9 for when it is shown
+    email = db.Column(db.String(255), nullable=True)
+    user_id = db.Column(db.Integer(), db.ForeignKey('app_user.id'), nullable=True, index=True)
     show_email = db.Column(db.Boolean(), nullable=False, default=False)
     gender = db.Column(db.String(20), nullable=True)  # OrganiserGender
 
@@ -145,7 +146,8 @@ All endpoints live in the new `api/app/organisers/api.py`, registered in `api/ap
 | `ORGANISER_ROLE_NOT_FOUND` | 404 | |
 | `ORGANISER_NOT_FOUND` | 404 | |
 | `ORGANISER_MEMBERSHIP_NOT_FOUND` | 404 | |
-| `ORGANISER_ACCOUNT_NOT_FOUND` | 404 | |
+| `ORGANISER_ACCOUNT_NOT_ELIGIBLE` | 400 | |
+| `ORGANISER_ACCOUNT_ALREADY_LINKED` | 409 | The body carries `organiser_id` and `name`. |
 | `ORGANISER_ALREADY_MEMBER` | 409 | |
 | `ORGANISER_ROLE_IN_USE` | 409 | |
 | `ORGANISER_COMMITTEE_HAS_SUBCOMMITTEES` | 409 | |
@@ -170,11 +172,12 @@ All endpoints live in the new `api/app/organisers/api.py`, registered in `api/ap
 | `POST /organiser-roles` | `{name}` | 201 role. If a role's primary-language name already matches case-insensitively, returns that role with 200. |
 | `PUT /organiser-roles/<id>` | `{name}` | 200 role. |
 | `DELETE /organiser-roles/<id>` | — | 409 `ORGANISER_ROLE_IN_USE` if any membership uses it. 200 `{}`. |
-| `POST /organiser-committees/<id>/members` | `{email, role_id}` | Resolves the account; gets or creates the event's `Organiser` for it; creates the membership last in the committee. 201 membership. 404 `ORGANISER_ACCOUNT_NOT_FOUND`, 409 `ORGANISER_ALREADY_MEMBER`. |
+| `POST /organiser-committees/<id>/members` | `{organiser_id, role_id}` or `{name, email?, role_id}` | Adds an existing person of the event, or creates a new one (auto-linked when `email` matches an eligible account). The membership goes last in the committee. 201 `{membership, organiser}`. 409 `ORGANISER_ALREADY_MEMBER` or `ORGANISER_ACCOUNT_ALREADY_LINKED`. Full rules in §9. |
 | `PUT /organiser-memberships/<id>` | `{role_id}` | 200 membership. |
-| `DELETE /organiser-memberships/<id>` | — | Removes the seat and renumbers. If it was the person's last seat, also removes their `Organiser` row (Indaba email and gender go with it). 200 `{"organiser_removed": bool}`. |
+| `DELETE /organiser-memberships/<id>` | — | Removes the seat and renumbers. If it was the person's last seat, also removes their `Organiser` row (their email, gender and account link go with it). 200 `{"organiser_removed": bool}`. |
 | `PUT /organiser-committees/<id>/members/order` | `{ordered_ids}` | Exact permutation of that committee's membership ids. 200 ordered list. |
-| `PUT /organisers/<id>` | `{indaba_email?, show_email?, gender?}`; absent key unchanged, `null` clears | 200 organiser. |
+| `PUT /organisers/<id>` | `{name?, email?, show_email?, gender?, user_id?}`; absent key unchanged; `null` clears `email`/`gender` and unlinks `user_id`; `name` can't be blank | 200 organiser. Linking rules in §9. |
+| `GET /organiser-account-search?q=` | — | Up to 8 linkable accounts matching a name or an exact email, with `has_more`. Rules in §9. |
 
 Editor payload shape:
 
@@ -185,8 +188,9 @@ Editor payload shape:
                   "email": "pc@example.org", "show_email": true, "sort_order": 1,
                   "members": [{"id": 12, "organiser_id": 41, "role_id": 2, "sort_order": 0}]}],
   "roles": [{"id": 2, "name": {"en": "Co-chair", "fr": "Coprésident·e"}, "in_use": true}],
-  "organisers": [{"id": 41, "user_id": 7, "name": "Ada Lovelace", "account_email": "ada@example.org",
-                  "indaba_email": "ada@deeplearningindaba.com", "show_email": false,
+  "organisers": [{"id": 41, "name": "Ada Lovelace", "entered_name": "Ada Lovelace",
+                  "user_id": 7, "account_email": "ada@example.org", "account_status": "active",
+                  "email": "ada@deeplearningindaba.com", "show_email": false,
                   "gender": "female", "profile_public": false, "committee_ids": [3]}]
 }
 ```
@@ -257,7 +261,7 @@ Requiring a verified email stops an admin from linking an account that someone r
   - `photo_url` is an absolute URL built from `request.url_root` when the stored value is a 32-hex file id, else `null`. Other values could be arbitrary URLs set through the API on `develop`.
   - `linkedin` is the stored LinkedIn link only if it matches `^https://([a-z]+\.)?linkedin\.com/`, else `null`.
   - Other link types aren't returned.
-- **Skipped:** organisers whose account is `is_deleted` or not `active`.
+- **Names:** each member's `name` is the display name (§9): the linked account's name, or the typed name when there is no usable account. Nobody is skipped.
 - **Never returned:** the account email, `user_id`, gender, the raw `show_email` flags.
 - **Queries:** the payload is built with one query per table (committees with memberships and roles, organisers with users, profiles with links via `IN (...)`), so the number of queries doesn't grow with the number of people.
 - **Plugin requirements:** the plugin must send an `Origin` or `Referer` on the organisation's domain, as for the programme endpoint, and must escape every text field.
@@ -292,12 +296,11 @@ These are the same lines and file #1454 rewrites, so this work is a separate PR 
 }
 ```
 
-- **Create-only.** It adds missing committees, roles, organisers and memberships and never changes existing rows, so re-running it after unmatched people sign up doesn't undo edits made in the editor.
-  - Committees are matched by primary-language name and parent.
-  - Roles are matched by primary-language name, case-insensitively.
-  - Organisers are matched by account; memberships by (organiser, committee).
-- **Account matching.** A member matches the first address in `emails` that `resolve_lookup_user` resolves. Unmatched members are listed at the end with their committee, and nothing is created for them.
-- **`--dry-run`** prints what it would create and the unmatched list, then rolls back.
+- **Into an empty list only.** It refuses when the event already has people (§9). Committees and roles are still matched create-only:
+  - committees by primary-language name and parent;
+  - roles by primary-language name, case-insensitively.
+- **People.** A member matches an account through the first address in `emails` that `resolve_lookup_user` resolves. Otherwise they are matched by name against people already created in this run, and failing that they are created without an account. The output lists people added without an account and every match made by name.
+- **`--dry-run`** prints what it would create, then rolls back.
 - **No profile writes.** It never writes to `member_profile`: country, photo and affiliation stay under each person's control.
 - **The JSON comes from outside this repo.** A small `exportForBaobab()` function needs to be added to the existing Apps Script. It reuses the script's doc reader and parser, but keeps each person's gender and all their emails, which the web app strips (`Parser.gs` L79–80). This is a pre-rollout step for the script's maintainer.
 
@@ -332,12 +335,12 @@ These are the same lines and file #1454 rewrites, so this work is a separate PR 
      - one `FormTextBox` per event language for the name (primary language required), and the same for the heading
      - a parent `FormSelect`: "None", plus the top-level committees
      - the email, with a "Show on the website" checkbox
-   - **Expanding a committee** lists its members: name, account email, a role picker, up/down, and remove with a `ConfirmModal`. When this is the person's last committee, the confirmation adds that their Indaba email and gender will be removed too.
+   - **Expanding a committee** lists its members: name, account email, a role picker, up/down, and remove with a `ConfirmModal`. When this is the person's last committee, the confirmation adds that their email, gender and account link will be removed too.
    - **Role picker:** a `Creatable` select of the event's roles. Creating an option calls `createRole` with the primary-language name and selects the result.
-   - **"Add person":** an email input, the role picker and an Add button.
+   - **"Add person":** a name picker over the event's people (or a new name), an optional email for a new person, the role picker and an Add button (§9).
 3. **People card:** one row per organiser of the event:
-   - name, account email, and their committees
-   - an Indaba email input with a "Show on the website" checkbox
+   - name, account status (linked, deactivated or not linked) with Link/Unlink and Find account (§9), and their committees
+   - an "Email shown on the website" input with a "Show on the website" checkbox
    - a gender select: Female, Male, Other, Prefer not to say, Not recorded
    - a "Public profile" or "Profile not public" badge
    - a per-row Save, with a brief "Saved"
@@ -364,7 +367,7 @@ These are the same lines and file #1454 rewrites, so this work is a separate PR 
 ## 4. Decisions
 
 - **Code structure:**
-  - **A separate `organisers` module with its own tables** (option B, chosen on #1484): the programme code stays untouched, and the account link is a required column.
+  - **A separate `organisers` module with its own tables** (option B, chosen on #1484): the programme code stays untouched. The account link was originally required; since §9 it is optional, as on `Speaker`, and B still holds.
   - **Names and headings as JSON `{lang: text}`:** the same as `event_group.name`; no migration is needed if a language is added.
   - **Committees, roles and organisers all per event:** committees and their names change every year.
   - **Event-scoped paths** (`/api/v1/events/<event_id>/...`) with one permission decorator: the answer to open question 1 then changes one function.
@@ -379,7 +382,7 @@ These are the same lines and file #1454 rewrites, so this work is a separate PR 
 - **Membership role is required:** every listed person has a role to show.
 - **Organiser records:**
   - **An `Organiser` exists only while they hold a seat:** this avoids orphaned records, and the gender of people no longer on any committee isn't kept.
-  - **Moving someone:** add the new seat first, then remove the old one, so their Indaba email and gender are kept.
+  - **Moving someone:** add the new seat first, then remove the old one, so their email, gender and account link are kept.
 - **Gender and new/returning status stay off the public endpoint; new/returning isn't stored:** see #1484.
 - **Public output and privacy:**
   - **Profile details are public only at the `'public'` visibility level:** people consent to the website themselves. Name and role are always public, as on today's organisers page.
@@ -615,6 +618,8 @@ Part 1 is Tasks 1–8 on `claude/feature-1484-organisers-directory`. Its PR says
 
 ## 7. Verification scenarios
 
+Scenarios 2, 3, 5 and 7 are replaced, 4 and 9 are reworded, and 10–12 are added by the table in §9's "Verification changes". The rows below are the original versions.
+
 These use the seeded `agent-test` event and accounts. The public endpoint is called with `fetch()` from a tab on the app's own origin, which sends an `Origin` header. Typing the URL into the address bar sends neither `Origin` nor `Referer`, so the request gets 400.
 
 | # | Role | Start at | Steps | Expected |
@@ -637,8 +642,8 @@ Task 6 is checked by its CLI tests rather than in the browser. None of the scena
 - **Deploy order:** in each part, the backend can deploy before the webapp.
 - **After Part 1 deploys:**
   1. The Apps Script's maintainer adds `exportForBaobab()` and exports the Committees doc to JSON.
-  2. Someone with production access runs `flask import-organisers --event-key <Indaba 2027 event key> --file … --dry-run` and checks the unmatched list, then runs it without `--dry-run`.
-  3. Unmatched people sign up and are added in the editor, or the import is run again.
+  2. Someone with production access runs `flask import-organisers --event-key <Indaba 2027 event key> --file … --dry-run` and checks the people listed without an account and the name matches, then runs it without `--dry-run` on the event before anyone is added by hand.
+  3. An event admin links accounts for the people added without one, through Find account.
   4. The WordPress plugin is pointed at `/api/v1/public/organisers/<event key>`, sending an `Origin` or `Referer` on the organisation's domain.
 - **After Part 2 deploys:**
   1. Organisers are told about the "public website" profile level, with the direct link `/<event key>/app/profile`.
@@ -660,7 +665,7 @@ Task 6 is checked by its CLI tests rather than in the browser. None of the scena
 
 This follows the programme's `Speaker` model (`api/app/programme/models.py`), which stores its own name and email, with an optional `linked_user_id`.
 
-This revision goes into the Part 1 PR, which hasn't been opened yet. On approval, sections 1–8 are updated to match. The places that change:
+This revision goes into the Part 1 PR. It was approved with the recommended answers to R1–R3, and sections 1–8 have been updated to match; this section keeps the detailed rules. The places that changed:
 - §1: the goal and the non-goals.
 - §3:
   - the `Organiser` model and the error table;
