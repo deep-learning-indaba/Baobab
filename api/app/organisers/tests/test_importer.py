@@ -1,4 +1,6 @@
+import json
 import os
+import tempfile
 
 from app import app, db
 from app.organisers.models import (Organiser, OrganiserCommittee, OrganiserMembership,
@@ -23,6 +25,15 @@ class ImportOrganisersTest(ApiTestCase):
     def run_import(self, *extra, key='ev', path=FIXTURE):
         return self.runner.invoke(args=['import-organisers', '--event-key', key, '--file', path, *extra])
 
+    def run_json(self, data, *extra):
+        handle = tempfile.NamedTemporaryFile('w', suffix='.json', delete=False)
+        try:
+            json.dump(data, handle)
+            handle.close()
+            return self.run_import(*extra, path=handle.name)
+        finally:
+            os.remove(handle.name)
+
     def counts(self):
         return (OrganiserCommittee.query.count(), OrganiserRole.query.count(),
                 Organiser.query.count(), OrganiserMembership.query.count())
@@ -30,7 +41,7 @@ class ImportOrganisersTest(ApiTestCase):
     def test_creates_committees_roles_organisers_memberships(self):
         result = self.run_import()
         self.assertEqual(result.exit_code, 0, result.output)
-        self.assertEqual(self.counts(), (3, 3, 3, 5))
+        self.assertEqual(self.counts(), (3, 3, 4, 7))
 
         applications = OrganiserCommittee.query.filter(OrganiserCommittee.parent_id.is_(None)).all()
         by_name = {c.name['en']: c for c in applications}
@@ -57,49 +68,79 @@ class ImportOrganisersTest(ApiTestCase):
         members = OrganiserMembership.query.filter_by(committee_id=by_name['Applications'].id)\
             .order_by(OrganiserMembership.sort_order).all()
         self.assertEqual([m.organiser_id for m in members],
-                         [ada.id, Organiser.query.filter_by(user_id=self.bola_id).one().id])
-        self.assertEqual([m.sort_order for m in members], [0, 1])
+                         [ada.id, Organiser.query.filter_by(user_id=self.bola_id).one().id,
+                          Organiser.query.filter_by(user_id=None).one().id])
+        self.assertEqual([m.sort_order for m in members], [0, 1, 2])
 
     def test_second_member_email_matches(self):
         self.run_import()
-        self.assertEqual(Organiser.query.filter_by(user_id=self.dayo_id).count(), 1)
+        self.assertEqual(Organiser.query.filter_by(user_id=self.dayo_id).one().name, 'Dayo Second')
 
-    def test_rerun_creates_nothing(self):
-        self.run_import()
-        before = self.counts()
+    def test_refuses_on_non_empty_event(self):
+        self.add_organiser(self.event_id, name='Existing Person')
+        for extra in ((), ('--dry-run',)):
+            result = self.run_import(*extra)
+            self.assertNotEqual(result.exit_code, 0)
+            self.assertIn('already has organisers', result.output)
+        self.assertEqual(self.counts(), (0, 0, 1, 0))
+
+    def test_unmatched_person_created_unlinked_and_listed(self):
         result = self.run_import()
-        self.assertEqual(result.exit_code, 0, result.output)
-        self.assertEqual(self.counts(), before)
-
-    def test_rerun_keeps_edits(self):
-        self.run_import()
-        role = [r for r in OrganiserRole.query.all() if r.name['en'] == 'Chair'][0]
-        role_id = role.id
-        role.name = {'en': 'President'}
-        ada = Organiser.query.filter_by(user_id=self.ada_id).one()
-        ada_id = ada.id
-        ada.email = 'edited@example.org'
-        db.session.commit()
-
-        self.run_import()
-        self.assertEqual(OrganiserRole.query.get(role_id).name, {'en': 'President'})
-        self.assertEqual(Organiser.query.get(ada_id).email, 'edited@example.org')
-        self.assertEqual(OrganiserRole.query.count(), 3)
-        self.assertEqual(Organiser.query.count(), 3)
-        self.assertEqual(OrganiserMembership.query.count(), 5)
-
-    def test_unmatched_listed_and_not_created(self):
-        result = self.run_import()
-        self.assertIn('Unmatched members (1)', result.output)
+        self.assertIn('Added without an account (link them in the editor) (2):', result.output)
         self.assertIn('Cy Nomatch - Applications', result.output)
-        self.assertEqual(Organiser.query.count(), 3)
+        self.assertIn('Cy Nomatch - Scholarships', result.output)
+        cy = Organiser.query.filter_by(user_id=None).one()
+        self.assertEqual(cy.name, 'Cy Nomatch')
+        self.assertEqual(len(cy.memberships), 2)
+
+    def test_name_match_is_printed(self):
+        result = self.run_import()
+        self.assertIn('Matched by name (1):', result.output)
+        self.assertIn('Cy nomatch - Scholarships', result.output)
+
+    def test_linked_and_unlinked_counts(self):
+        result = self.run_import()
+        self.assertIn('linked_organisers: 3', result.output)
+        self.assertIn('unlinked_organisers: 1', result.output)
+        self.assertEqual(Organiser.query.filter(Organiser.user_id.isnot(None)).count(), 3)
+
+    def test_member_without_name_or_account_is_an_error(self):
+        result = self.run_json({'committees': [{'name': {'en': 'C'}, 'members': [
+            {'name': ' ', 'emails': ['x@example.org'], 'role': 'Chair'}]}]})
+        self.assertEqual(result.exit_code, 0, result.output)
+        self.assertIn('without a name', result.output)
+        self.assertEqual(Organiser.query.count(), 0)
+
+    def test_name_match_takes_the_account_found_later(self):
+        result = self.run_json({'committees': [
+            {'name': {'en': 'C1'}, 'members': [
+                {'name': 'Ada Example', 'emails': ['ada-other@example.org'], 'role': 'Chair'}]},
+            {'name': {'en': 'C2'}, 'members': [
+                {'name': 'Ada Example', 'emails': ['ada@example.org'], 'role': 'Chair'}]}]})
+        self.assertEqual(result.exit_code, 0, result.output)
+        organisers = Organiser.query.all()
+        self.assertEqual([o.user_id for o in organisers], [self.ada_id])
+        self.assertEqual(OrganiserMembership.query.count(), 2)
+        self.assertIn('linked_organisers: 1', result.output)
+        self.assertIn('unlinked_organisers: 0', result.output)
+        self.assertIn('Added without an account (link them in the editor) (0):', result.output)
+
+    def test_same_name_with_different_accounts_is_two_people(self):
+        result = self.run_json({'committees': [
+            {'name': {'en': 'C1'}, 'members': [
+                {'name': 'Sam Same', 'emails': ['bola@example.org'], 'role': 'Chair'}]},
+            {'name': {'en': 'C2'}, 'members': [
+                {'name': 'Sam Same', 'emails': ['dayo@example.org'], 'role': 'Chair'}]}]})
+        self.assertEqual(result.exit_code, 0, result.output)
+        self.assertEqual(sorted(o.user_id for o in Organiser.query.all()), sorted([self.bola_id, self.dayo_id]))
+        self.assertIn('Matched by name (0):', result.output)
 
     def test_dry_run_writes_nothing(self):
         result = self.run_import('--dry-run')
         self.assertEqual(result.exit_code, 0, result.output)
         self.assertEqual(self.counts(), (0, 0, 0, 0))
         self.assertIn('committees: 3', result.output)
-        self.assertIn('Cy Nomatch', result.output)
+        self.assertIn('Cy Nomatch - Applications', result.output)
 
     def test_unknown_event_key(self):
         result = self.run_import(key='nope')

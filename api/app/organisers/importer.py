@@ -1,7 +1,7 @@
 """`flask import-organisers`: load committees and their members from a JSON file.
 
-Create-only: missing committees, roles, organisers and memberships are added and existing rows
-are never changed, so re-running after more people sign up keeps edits made in the editor.
+Refuses to run when the event already has people. Committees and roles are create-only, so ones
+made in the editor first are reused.
 Names are compared in Python because Postgres `json` columns have no equality operator.
 """
 import json
@@ -26,18 +26,26 @@ def _norm(text):
     return (text or '').strip().lower()
 
 
+def _collapse(text):
+    return ' '.join((text or '').split())
+
+
 class _Import:
     def __init__(self, event):
         self.event = event
         self.primary = event.primary_language
-        self.created = {'committees': 0, 'roles': 0, 'organisers': 0, 'memberships': 0}
+        self.created = {'committees': 0, 'roles': 0, 'linked_organisers': 0, 'unlinked_organisers': 0,
+                        'memberships': 0}
         self.errors = []
         self.notes = []
-        self.unmatched = []
+        self.unlinked = []
+        self.matched_by_name = []
 
         self.committees = OrganiserCommittee.query.filter_by(event_id=event.id).all()
         self.roles = OrganiserRole.query.filter_by(event_id=event.id).all()
-        self.organisers = {o.user_id: o for o in Organiser.query.filter_by(event_id=event.id).all()}
+        # People created in this run; the event has none when the run starts.
+        self.by_user = {}
+        self.by_name = {}
         committee_ids = [c.id for c in self.committees]
         self.memberships = OrganiserMembership.query.filter(
             OrganiserMembership.committee_id.in_(committee_ids)).all() if committee_ids else []
@@ -105,39 +113,56 @@ class _Import:
         self.created['roles'] += 1
         return role
 
-    def organiser_for(self, user, member):
-        organiser = self.organisers.get(user.id)
+    def organiser_for(self, user, name, member, committee_label):
+        """Return the person for a member, creating them if needed. Accounts match first, then names."""
+        if user is not None and user.id in self.by_user:
+            return self.by_user[user.id]
+        organiser = self.by_name.get(name.lower())
+        if organiser is not None and user is not None and organiser.user_id is not None:
+            # Same name, different account: namesakes, not one person.
+            organiser = None
         if organiser is not None:
+            if user is not None:
+                organiser.user_id = user.id
+                self.by_user[user.id] = organiser
+                self.created['unlinked_organisers'] -= 1
+                self.created['linked_organisers'] += 1
+            self.matched_by_name.append((name, committee_label))
             return organiser
         gender = member.get('gender')
         if gender is not None and gender not in OrganiserGender.ALL:
-            self.notes.append('{}: unknown gender "{}" stored as empty'.format(member.get('name'), gender))
+            self.notes.append('{}: unknown gender "{}" stored as empty'.format(name, gender))
             gender = None
-        organiser = Organiser(event_id=self.event.id, user_id=user.id, name=user.full_name,
+        organiser = Organiser(event_id=self.event.id, user_id=user.id if user else None, name=name,
                               email=(member.get('indaba_email') or '').strip() or None,
                               gender=gender)
         db.session.add(organiser)
         db.session.flush()
-        self.organisers[user.id] = organiser
-        self.created['organisers'] += 1
+        if user is not None:
+            self.by_user[user.id] = organiser
+        self.by_name[name.lower()] = organiser
+        self.created['linked_organisers' if user else 'unlinked_organisers'] += 1
         return organiser
 
     def add_member(self, committee, member):
-        name = member.get('name') or '(no name)'
+        label = committee.name.get(self.primary)
+        name = _collapse(member.get('name'))
         role_text = (member.get('role') or '').strip()
         if not role_text:
-            self.errors.append('{} ({}): no role; skipped'.format(name, committee.name.get(self.primary)))
+            self.errors.append('{} ({}): no role; skipped'.format(name or '(no name)', label))
             return
         user = None
         for email in member.get('emails') or []:
             user = resolve_lookup_user(email, self.event.organisation_id)
             if user is not None:
                 break
-        if user is None:
-            self.unmatched.append((name, committee.name.get(self.primary)))
+        if not name and user is not None:
+            name = _collapse(user.full_name)
+        if not name:
+            self.errors.append('Member without a name or a matching account in "{}"; skipped'.format(label))
             return
 
-        organiser = self.organiser_for(user, member)
+        organiser = self.organiser_for(user, name, member, label)
         if (organiser.id, committee.id) in self.membership_keys:
             return
         membership = OrganiserMembership(
@@ -148,6 +173,8 @@ class _Import:
         self.memberships.append(membership)
         self.membership_keys.add((organiser.id, committee.id))
         self.created['memberships'] += 1
+        if organiser.user_id is None:
+            self.unlinked.append((organiser, label))
 
     def run(self, data):
         entries = [e for e in data.get('committees') or [] if isinstance(e, dict)]
@@ -178,6 +205,11 @@ def import_organisers(event_key, path, dry_run):
     if not isinstance(data, dict):
         raise click.ClickException('Expected a JSON object with a "committees" list')
 
+    if Organiser.query.filter_by(event_id=event.id).first() is not None:
+        raise click.ClickException(
+            'Event "{}" already has organisers. The import only fills an empty list; '
+            'edit existing people in the editor.'.format(event_key))
+
     importer = _Import(event)
     try:
         importer.run(data)
@@ -200,6 +232,11 @@ def import_organisers(event_key, path, dry_run):
         click.echo('Notes:')
         for line in importer.notes:
             click.echo('  ' + line)
-    click.echo('Unmatched members ({}):'.format(len(importer.unmatched)))
-    for name, committee in importer.unmatched:
+    click.echo('Matched by name ({}):'.format(len(importer.matched_by_name)))
+    for name, committee in importer.matched_by_name:
+        click.echo('  {} - {}'.format(name, committee))
+    # People linked later in the run are left out.
+    unlinked = [(o.name, committee) for o, committee in importer.unlinked if o.user_id is None]
+    click.echo('Added without an account (link them in the editor) ({}):'.format(len(unlinked)))
+    for name, committee in unlinked:
         click.echo('  {} - {}'.format(name, committee))

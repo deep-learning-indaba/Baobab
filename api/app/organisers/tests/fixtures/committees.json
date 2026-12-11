@@ -26,7 +26,8 @@
       "parent": "applications",
       "email": "scholarships@example.org",
       "members": [
-        {"name": "Bola Sample", "emails": ["bola@example.org"], "role": "Co-chair"}
+        {"name": "Bola Sample", "emails": ["bola@example.org"], "role": "Co-chair"},
+        {"name": "Cy  nomatch", "emails": ["cy@example.org"], "role": "Member"}
       ]
     }
   ]
