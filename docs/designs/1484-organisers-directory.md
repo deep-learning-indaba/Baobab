@@ -644,3 +644,266 @@ Task 6 is checked by its CLI tests rather than in the browser. None of the scena
   1. Organisers are told about the "public website" profile level, with the direct link `/<event key>/app/profile`.
   2. The Committees doc and the Apps Script web app are retired.
 - **Dev DB cleanup:** remove the rows added during verification, and reset the seeded applicant's profile visibility.
+
+## 9. Revision 1: adding people whose account isn't known
+
+**Problem.** "Add person" needs the email the person signed up to Baobab with. The admin usually knows only their Indaba address, which is often a different email. Some organisers don't have an Indaba address yet either. The import has the same gap: anyone it can't match is skipped.
+
+**Decisions (Chris, 2026-12-11).**
+- An organiser can be added by name alone. Their account is optional.
+- People without a linked account still appear on the website: "here are our organisers".
+- The admin links accounts. People are not emailed a link or a code to claim their seat.
+- Linking is done by searching accounts by name and picking the right one from result cards.
+- Once linked, the website shows the name on the person's account.
+- The public email is optional. It is usually the Indaba address, but it can be empty or another address.
+- Emailing the linked person ("your account was linked to …") is a later feature, not part of this revision.
+
+This follows the programme's `Speaker` model (`api/app/programme/models.py`), which stores its own name and email, with an optional `linked_user_id`.
+
+This revision goes into the Part 1 PR, which hasn't been opened yet. On approval, sections 1–8 are updated to match. The places that change:
+- §1: the goal and the non-goals.
+- §3:
+  - the `Organiser` model and the error table;
+  - the payload example, the "Skipped" bullet and the import section;
+  - the frontend UX.
+- §4: option B's reasoning. B still stands: the programme code stays untouched, and the account link is now optional rather than required.
+- §7: the scenarios.
+- §8: rollout step 3.
+
+### Data model changes
+
+`Organiser` gets its own name, `indaba_email` is renamed to `email`, and the account becomes optional:
+
+```python
+class Organiser(db.Model):
+    __tablename__ = 'organiser'
+    __table_args__ = (db.UniqueConstraint('event_id', 'user_id', name='uq_organiser_event_user'),)
+
+    id = db.Column(db.Integer(), primary_key=True)
+    event_id = db.Column(db.Integer(), db.ForeignKey('event.id'), nullable=False, index=True)
+    # The name the admin typed. Shown while no usable account is linked.
+    name = db.Column(db.String(200), nullable=False)
+    # Shown on the website when show_email is on: usually the Indaba address, but any address works.
+    email = db.Column(db.String(255), nullable=True)
+    user_id = db.Column(db.Integer(), db.ForeignKey('app_user.id'), nullable=True, index=True)
+    show_email = db.Column(db.Boolean(), nullable=False, default=False)
+    gender = db.Column(db.String(20), nullable=True)  # OrganiserGender
+```
+
+- **Uniqueness:** the unique constraint stays. Postgres and SQLite both treat `NULL`s as distinct, so any number of people can be unlinked, but one account can't be linked to two people of the same event.
+- **Account status:** one rule, used by the editor payload and the public endpoint:
+  - `none`: no account is linked;
+  - `active`: a linked account that is active and not deleted;
+  - `inactive`: a linked account that is deactivated or deleted.
+- **Display name:** the account's `full_name` when the status is `active`, otherwise `Organiser.name`.
+- **Verified email:** checked only at link time. An account whose email later becomes unverified (`AppUser.update_email`) stays linked and `active`.
+- **One eligibility rule.** It lives in `api/app/forms/user_lookup.py` as `linkable_users_query(organisation_id)`: same organisation, active, not deleted, verified email. `resolve_lookup_user`, linking and the account search all use it, so they can't drift apart, and #1477 can share it.
+- **Migration:**
+  - Part 1 hasn't been pushed. The only branch containing `e4a91c5b7d20` is this one, so the migration is edited in place rather than followed by a new one.
+  - Every database that already applied it must run `flask db downgrade 7c1d4e9a2b58` before `flask db upgrade`. Otherwise Alembic thinks it is at head while the table lacks `name`.
+  - pytest won't catch a missed downgrade, because it builds tables with `create_all`.
+  - On the dev DB, the downgrade drops the organiser rows added there during testing.
+
+### API changes
+
+**`POST /organiser-committees/<id>/members`** takes exactly one of two bodies. Both, or neither, gives 400.
+- **`{organiser_id, role_id}`** adds an existing person of this event:
+  - 404 `ORGANISER_NOT_FOUND` if the person isn't on this event;
+  - 409 `ORGANISER_ALREADY_MEMBER` as before.
+- **`{name, email?, role_id}`** creates a new person:
+  - `name` is required, stripped, with whitespace collapsed, at most 200 characters.
+  - `email` follows the existing email rule. It is both the public email and the key for auto-linking.
+  - If `email` matches an eligible account (`resolve_lookup_user`):
+    - nobody on the event is linked to that account: the new person is linked to it (see question R1);
+    - someone on the event is already linked to it: 409 `ORGANISER_ACCOUNT_ALREADY_LINKED`, with that person's `organiser_id` and display name, and nothing is created.
+  - `show_email` starts false, linked or not.
+- **Response:** 201 with `{membership, organiser}`, built after the commit so `committee_ids` includes the new seat.
+- `ORGANISER_ACCOUNT_NOT_FOUND` is no longer returned here, and is removed.
+
+**`PUT /organisers/<id>`** takes these keys:
+
+| Key | Rule |
+| --- | --- |
+| `name` | Required to be non-blank when present: `null` or blank gives 400, because the column is NOT NULL. |
+| `email` | Replaces `indaba_email`. `null` clears it. |
+| `show_email`, `gender` | As before. |
+| `user_id` | An int links that account; `null` unlinks. |
+
+- **Order:** every key is validated before any change is applied.
+- **Linking checks**, run only when `user_id` actually changes to a new account:
+  - 400 `ORGANISER_ACCOUNT_NOT_ELIGIBLE` if the account fails the eligibility rule;
+  - 409 `ORGANISER_ACCOUNT_ALREADY_LINKED` if someone else on the event is linked to it. An `IntegrityError` from two links racing is caught and returned as the same 409.
+- **Unlinking** is always allowed.
+- The People card's Save sends `name`, `email`, `show_email` and `gender`, never `user_id`. Link and Unlink are their own calls to the same endpoint.
+
+**`GET /api/v1/events/<id>/organiser-account-search?q=`** (new) searches accounts for linking. It is for organiser editors only.
+- **Query:** whitespace is collapsed and the result must be at least 3 characters, else 400.
+  - If it contains `@`: an exact, case-insensitive match on the account email.
+  - Otherwise it is split into words, and every word must match the start of a word in the first or last name. Words in a name are separated by spaces or hyphens.
+    - In SQL, each word becomes `ILIKE 'w%' OR ILIKE '% w%' OR ILIKE '%-w%'` on both name columns.
+    - `\`, `%` and `_` are escaped with a backslash, and `escape='\\'` is passed to `ilike`. SQLite has no default escape character.
+- **Accounts:** only those passing the eligibility rule.
+- **Ordering**, in SQL before the limit:
+  1. an exact full-name match first (a `CASE`);
+  2. then last name, first name, id.
+- **Results:** it fetches 9 and returns at most 8, with `has_more`. The response is `{results: [{user_id, name, email, affiliation, country, linked_organiser_id}], has_more}`:
+  - `affiliation` is `AppUser.affiliation`.
+  - `country` is the residence country, loaded with `joinedload`. `MemberProfile` isn't used.
+  - `linked_organiser_id` names the person on this event who is linked to that account, if any.
+  - `email` follows question R2.
+- **Limits:**
+  - Accents aren't ignored, so "Ola" won't find "Ọlá"; searching by email covers that.
+  - The `'% w%'` patterns can't use an index. That's acceptable for an admin search run on submit, not on every keystroke.
+
+**Editor payload, `organisers`:**
+
+| Field | Meaning |
+| --- | --- |
+| `id` | Unchanged. |
+| `name` | The display name. |
+| `entered_name` | `Organiser.name`. |
+| `email` | Renamed from `indaba_email`. |
+| `show_email`, `gender`, `committee_ids` | Unchanged. |
+| `user_id`, `account_email` | `null` when not linked. |
+| `account_status` | `none`, `active` or `inactive`. |
+| `profile_public` | True only when `account_status` is `active` and the profile is public. |
+
+The list is sorted by display name.
+
+**Public endpoint:**
+- `name` is the display name.
+- `email` is `Organiser.email` when `show_email` is on.
+- `profile` is `null` unless `account_status` is `active` and the profile is public.
+- Nobody is skipped any more: people with an `inactive` account show their typed name.
+
+**Errors:**
+- Add `ORGANISER_ACCOUNT_NOT_ELIGIBLE` (400).
+- Add `ORGANISER_ACCOUNT_ALREADY_LINKED` (409). Its body carries `organiser_id` and `name`.
+- Remove `ORGANISER_ACCOUNT_NOT_FOUND`.
+
+### Import changes
+
+Re-runs are dropped. With unlinked people, a re-run is no longer needed to pick up people who sign up later; the admin links them in the editor instead.
+
+- **Only into an empty list.** The command refuses, exiting non-zero, when the event already has any people. `--dry-run` still works.
+- **Committees and roles** are still matched create-only, so committees made in the editor first are reused.
+- **Within one run**, members are matched to people in this order:
+  1. by account, when an address in `emails` resolves;
+  2. otherwise by name (stripped, case-insensitive) against every person created so far in this run, linked or not.
+  - Every match made by name is printed, so namesakes who got merged can be spotted.
+- **New people:**
+  - `name` is the member's `name`, or the account's `full_name` if that is blank.
+  - `email` is the member's `indaba_email`, if there is one.
+  - They are linked when an address resolved, and unlinked otherwise.
+- **Output:**
+  - The "Unmatched members" list becomes "Added without an account (link them in the editor)".
+  - Matches made by name are listed as well.
+- **Fixture:** add an unmatched person on two committees.
+
+### Frontend changes
+
+**"Add person"** in a committee:
+- **Name picker.** A `Creatable` lists the event's existing people, with their committees as a hint. People already on this committee are left out.
+  - Picking someone adds them.
+  - A custom `isValidNewOption` compares what's typed with each person's display name and entered name.
+    - With no match, typing offers "Add new person "…"".
+    - With a match, it offers "Add another person named "…"", so real namesakes can still be added.
+- **Email.** For a new person, an optional **Email shown on the website** field appears, with the hint "Usually their Indaba email. Leave empty if they don't have one yet."
+- **Role** picker, then **Add**.
+- **On a 409 `ORGANISER_ACCOUNT_ALREADY_LINKED`:** "That email belongs to {{name}}, who is already an organiser. Pick them from the list."
+
+**People card**, one row per person:
+- **`active`** (linked):
+  - "Shown on the website as {{name}}";
+  - a "Linked account" badge, the account email and **Unlink**.
+- **`inactive`** (linked account deactivated):
+  - an "Account deactivated" badge;
+  - an editable **Name** field (the website shows it);
+  - **Unlink**.
+- **`none`** (not linked):
+  - an editable **Name** field and a "Not linked" badge;
+  - **Find account**, which opens a search box filled in with the name. Search runs on Enter or the Search button.
+  - **Result cards** show name, email, affiliation and country, each with **Link**.
+    - A card linked to someone else on the event says who, and its Link is disabled.
+    - If `has_more` is set: "More accounts match. Add more of the name."
+  - **Confirmation** when linking an account whose name differs from the typed one (case and spacing ignored): "The website will show "{{account}}" instead of "{{typed}}"."
+- **Email** is shown on the website if ticked, and replaces "Indaba email".
+- **Unchanged:** gender, the profile badge and Save.
+- **Last seat removed:** the confirmation now says their email, gender and account link are removed too.
+
+**Messages:**
+- 409 on link: "That account is already linked to someone else on this event."
+- Too short: "Type at least 3 characters."
+- Nothing found: "No matching accounts. They may not have signed up yet."
+
+**Clean-up:**
+- Remove the strings that are no longer used ("No verified Baobab account…", "Account email", "Indaba email", "Enter an account email and choose a role.") from en and fr.
+- Change `organisersService.addMember` to take the body.
+
+### Verification changes
+
+These scenarios replace 2, 3, 5 and 7, change the wording of 4 and 9, and add 10–12. They run in order, after scenario 1.
+
+| # | Role | Steps | Expected |
+| --- | --- | --- | --- |
+| 2 | `event-admin` | Add new person "Ama Example" (no email) to Program Committee as "Lead". Add new person "Claude Guest" with email `claude-guest@baobab.test` to General Chairs as "Advisor". Add existing "Claude Guest" to Program Committee as "Advisor". Reload. | Ama is "Not linked". Claude Guest was linked automatically and is on two committees. The People card lists two people. |
+| 3 | `event-admin` | Add new person "Someone" with email `claude-guest@baobab.test`. Then, for Ama, open Find account, search "claude app" and link `claude-applicant@baobab.test`, confirming the name change. | The first add is refused with "That email belongs to Claude Guest…" and nothing is added. Ama's row then shows "Shown on the website as Claude Applicant". |
+| 4 | `event-admin` | Set the guest's website email and tick "Show on the website", set gender, Save. Fetch the public JSON. Untick, Save, fetch again. | The email is shown, then `null`. No gender in the JSON. `profile` is `null`. |
+| 5 | `event-admin` | Unlink the applicant from Ama's row. Remove Ama from Program Committee, her only seat, and read the confirmation. | After unlinking, "Ama Example" is shown again. The confirmation says her email, gender and account link go too. Afterwards she is gone from People. |
+| 7 | `event-admin` | Try to delete Program Committee while Visa team is under it. Check the delete buttons of "Advisor" and "Lead". Delete Visa team, then Program Committee. | The sub-committee message. "Advisor" (the guest's role) has delete disabled with "In use"; "Lead" is enabled, since Ama is gone. Afterwards the guest stays, because they're still on General Chairs. |
+| 9 (Part 2) | `applicant` | As in §7, but `event-admin` first adds a new person and links the applicant's account. | As in §7. |
+| 10 | `event-admin` | Add new person "Kofi Nolink" with no email. Fetch the public JSON. | Kofi appears with name "Kofi Nolink", `email: null` and `profile: null`. |
+| 11 | `event-admin` | In Find account, search "ab", then `nobody@example.org`. | "Type at least 3 characters."; then "No matching accounts…". |
+| 12 | `event-admin` | Pick "Claude Guest" in the Name picker of a committee they're already on. | They aren't offered there. |
+
+Scenarios 1, 6 and 8 are unchanged. Scenario 8 also covers the Find account panel in French and at 390 px.
+
+### Tasks
+
+- **R1. Model, migration and helpers.**
+  - Edit `models.py` and migration `e4a91c5b7d20`.
+  - Add `linkable_users_query` and `is_linkable_user` to `forms/user_lookup.py`, and make `resolve_lookup_user` use them.
+  - Change the helper to `add_organiser(event_id, user_id=None, name=None, email=None, show_email=False, gender=None)`, with `name` defaulting to the user's `full_name`, and update its 7 call sites.
+  - Add a model test: two unlinked people on one event are allowed.
+  - Check the migration round trip on a temporary Postgres.
+- **R2. API:**
+  - members (both bodies, the 409 with the existing person), `PUT /organisers` (all rules above), account search, account status, editor payload, public endpoint and errors;
+  - every place that assumes `organiser.user` exists (`api.py`: the organiser JSON, sorting, the public-profile query, the public loop).
+  - Tests:
+    - search: each eligibility rule, the minimum length, the cap and `has_more`, a name containing a literal `_` matching itself, the email form, another organisation excluded, hyphenated names, the exact-match ranking;
+    - linking: eligibility only on change, the 409 including the `IntegrityError` path, unlink, relink to another account;
+    - `account_status` and the display name for none, active and inactive accounts;
+    - the public endpoint: an unlinked person, an inactive account falling back to the typed name;
+    - the add-person body rules.
+  - Rewrite the tests whose expectations change:
+    - `test_unusable_accounts_are_404`, `test_add_member_by_email`, `test_one_organiser_across_committees…`, `test_duplicate_member_is_409`, `test_editor_payload` and the `test_update_organiser*` tests;
+    - `test_public_api.py::test_deleted_and_inactive_accounts_are_skipped`.
+- **R3. Import.**
+  - Refuse when the event already has people; match within a run; the new output; the fixture entry.
+  - Replace `test_rerun_creates_nothing` and `test_rerun_keeps_edits` with a "refuses on a non-empty event" test, and update `test_unmatched_listed_and_not_created`.
+- **R4. Page.**
+  - The Name picker, People card states, Find account, the link confirmation and the 409 messages;
+  - the last-seat text and the service signature;
+  - en and fr strings, with the obsolete ones removed.
+- **R5. Checks.**
+  - Backend tests and the build;
+  - the migration round trip on a temporary Postgres, then `flask db downgrade 7c1d4e9a2b58` and `flask db upgrade` on the dev DB, then `flask db heads`;
+  - verification scenarios 1–8 and 10–12 as revised.
+
+### Revision questions
+
+- **R1. Auto-link a new person when their email matches an account exactly?**
+  - Recommendation: yes. It saves the search, and it is how adding works today. A wrong link can't happen silently, because the email has to match exactly, and the row shows "Linked account" with Unlink.
+  - Alternative: never auto-link. That removes the 409 branch on add, and linking takes two clicks through Find account.
+- **R2. How much of the email do search results show?**
+  - The search is new reach: any organiser editor of any event in the organisation can search every eligible account. The limits cap one response, not repeated searches, and there is no rate limiting. So someone could list emails by working through 3-letter prefixes.
+  - Recommendation: mask the part before the @ (`ch•••@gmail.com`), unless the query itself is that email. The name, affiliation, country and email domain tell most namesakes apart.
+  - Alternative: show the full email, which is easier for the admin but easier to harvest.
+- **R3. Is it acceptable that the account's name can't be overridden?**
+  - Once linked, the website shows the account's name, as decided. A badly formatted account name ("ama example") can only be fixed by the person, or by unlinking.
+  - Recommendation: accept it for now. The link confirmation and the "Shown on the website as" line make it visible.
+
+### Follow-ups, out of scope
+
+- **Notify on link.** Email the person when their account is linked to an organiser seat, as Chris suggested.
+- **Speaker linking scope.** `ProgrammeRepository.find_linked_user` links speakers by email across all organisations and without checking that the email is verified. That predates this work and deserves its own issue.
