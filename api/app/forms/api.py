@@ -244,6 +244,56 @@ def _get_question_ids_for_form(form_id):
     }
 
 
+def _normalise_user_lookup_answers(form, answers, caller_id, response_id=None):
+    """Canonicalise every user-lookup answer in a save request.
+
+    The caller is the response owner, since POST and PUT only act on the
+    caller's own response. Returns `({answer index: canonical value}, None)`,
+    or `(None, error response)` when nothing may be written. Lookup attempts
+    are committed even when the save is rejected, so failed saves still count
+    against the rate limit.
+    """
+    question_types = {
+        row[0]: row[1]
+        for row in db.session.query(FormQuestion.id, FormQuestion.type).filter(
+            FormQuestion.form_id == form.id,
+            FormQuestion.is_active == True  # noqa: E712
+        ).all()
+    }
+    organisation_id = form.event.organisation_id
+    values = {}
+    details = []
+    error_response = None
+    for index, answer_data in enumerate(answers):
+        question_id = answer_data['question_id']
+        if question_types.get(question_id) != 'user-lookup':
+            continue
+        previous = None
+        if response_id is not None:
+            existing = db.session.query(FormAnswer).filter_by(
+                response_id=response_id, question_id=question_id, is_active=True
+            ).first()
+            previous = existing.value if existing else None
+        value, error = user_lookup.normalise_user_lookup_answer(
+            None, answer_data['value'], previous, caller_id, organisation_id)
+        if error == 'rate_limited':
+            error_response = ({
+                'error': 'rate_limited',
+                'message': 'Too many lookups. Please wait a while and try again.'
+            }, 429)
+            break
+        if error:
+            details.append({'question_id': question_id, 'error': error})
+        else:
+            values[index] = value
+    if error_response is None and details:
+        error_response = ({'error': 'Invalid answer', 'details': details}, 400)
+    if error_response:
+        db.session.commit()
+        return None, error_response
+    return values, None
+
+
 def _get_response_for_event(response_id, form_id, event_id):
     """Load a FormResponse, checking it belongs to a form owned by event_id.
 
@@ -974,6 +1024,11 @@ class FormResponseAPI(restful.Resource):
                         'response_id': existing_review.id
                     }, 400
 
+            lookup_values, lookup_error = _normalise_user_lookup_answers(
+                form, args.get('answers', []), user_id)
+            if lookup_error:
+                return lookup_error
+
             # Create new response
             language = form.event.resolve_language(args.get('language'))
             response = FormResponse(
@@ -988,9 +1043,9 @@ class FormResponseAPI(restful.Resource):
             # Add answers
             if 'answers' in args:
                 valid_question_ids = _get_question_ids_for_form(form_id)
-                for answer_data in args['answers']:
+                for index, answer_data in enumerate(args['answers']):
                     question_id = answer_data['question_id']
-                    value = answer_data['value']
+                    value = lookup_values.get(index, answer_data['value'])
 
                     # Only accept answers to this form's own active questions -
                     # the FK alone would happily let a caller write answers
@@ -1065,12 +1120,17 @@ class FormResponseAPI(restful.Resource):
             # would be excluded from review, with nothing telling them so.
             # Withdrawal is the explicit way to retract a submission.
 
+            lookup_values, lookup_error = _normalise_user_lookup_answers(
+                form, args.get('answers', []), user_id, response.id)
+            if lookup_error:
+                return lookup_error
+
             # Update answers
             if 'answers' in args:
                 valid_question_ids = _get_question_ids_for_form(form_id)
-                for answer_data in args['answers']:
+                for index, answer_data in enumerate(args['answers']):
                     question_id = answer_data['question_id']
-                    value = answer_data['value']
+                    value = lookup_values.get(index, answer_data['value'])
 
                     if question_id not in valid_question_ids:
                         return {
