@@ -770,3 +770,15 @@ class FormResponseTag(db.Model):
     def __init__(self, form_response_id, tag_id):
         self.form_response_id = form_response_id
         self.tag_id = tag_id
+
+
+class UserLookupAttempt(db.Model):
+    """One lookup made through a user-lookup question; counted to rate-limit lookups."""
+    __tablename__ = 'user_lookup_attempt'
+
+    id = db.Column(db.Integer(), primary_key=True)
+    user_id = db.Column(db.Integer(), db.ForeignKey('app_user.id'), nullable=False, index=True)
+    created_at = db.Column(db.DateTime(), nullable=False, default=datetime.utcnow, index=True)
+
+    def __init__(self, user_id):
+        self.user_id = user_id

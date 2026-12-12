@@ -22,6 +22,7 @@ from app.forms.review_serializers import review_status, serialize_review
 from app.forms.stats import count_unallocated_reviews
 from app.forms import system as form_system
 from app.forms import lifecycle as form_lifecycle
+from app.forms import user_lookup
 from app.forms.mixins import (
     apply_form_type_defaults, validate_form_type_constraints,
     form_admin_required, verify_form_event, is_admin_of_form,
@@ -185,6 +186,9 @@ def serialize_form(form, language='en', include_inactive=False):
         'linked_form_id': form.linked_form_id,
         'sections': sections_data
     }
+
+
+EMAIL_SHAPE = re.compile(r'^[^@\s]+@[^@\s]+\.[^@\s]+$')
 
 
 def _error(message, status):
@@ -848,6 +852,66 @@ class FormStructureAPI(restful.Resource):
             
         except Exception as e:
             LOGGER.error(f"Error updating form structure {form_id}: {str(e)}")
+            LOGGER.error(traceback.format_exc())
+            db.session.rollback()
+            return errors.DB_NOT_AVAILABLE
+
+
+class FormQuestionUserLookupAPI(restful.Resource):
+    """Confirm that an exact email belongs to an account, for a user-lookup question."""
+
+    @auth_required
+    def post(self, form_id, question_id):
+        try:
+            form = db.session.query(Form).filter_by(id=form_id).first()
+            if not form:
+                return errors.FORM_NOT_FOUND
+            question = db.session.query(FormQuestion).filter_by(
+                id=question_id, form_id=form_id, is_active=True, type='user-lookup'
+            ).first()
+            if not question:
+                return _error('Question not found', 404)
+
+            user_id = g.current_user['id']
+            if not is_admin_of_form(form):
+                if not form.is_active:
+                    return errors.FORM_NOT_FOUND
+                if not form.is_open:
+                    return errors.APPLICATIONS_CLOSED
+                if form.visibility_expression:
+                    if not VisibilityEvaluator.check_form_visibility(form, user_id, form.event_id):
+                        return _error('You do not have permission to access this form', 403)
+                access_error = form_lifecycle.check_can_respond(form, user_id, creating=False)
+                if access_error:
+                    return access_error
+
+            args = request.get_json(silent=True) or {}
+            email = args.get('email')
+            email = email.strip() if isinstance(email, str) else ''
+            if not email or len(email) > 255 or not EMAIL_SHAPE.match(email):
+                return {'error': 'invalid_email'}, 400
+
+            if user_lookup.is_rate_limited(user_id):
+                return {
+                    'error': 'rate_limited',
+                    'message': 'Too many lookups. Please wait a while and try again.'
+                }, 429
+            user_lookup.record_attempt(user_id)
+            db.session.commit()
+
+            match = user_lookup.resolve_lookup_user(email, form.event.organisation_id)
+            if match and match.id == user_id:
+                return {'error': 'self_not_allowed'}, 400
+            if not match:
+                return {'error': 'user_not_found'}, 404
+            return {
+                'user_id': match.id,
+                'firstname': match.firstname,
+                'lastname': match.lastname,
+            }, 200
+
+        except Exception as e:
+            LOGGER.error(f"Error looking up user for form {form_id}: {str(e)}")
             LOGGER.error(traceback.format_exc())
             db.session.rollback()
             return errors.DB_NOT_AVAILABLE
