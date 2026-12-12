@@ -218,7 +218,7 @@ Errors are added to `api/app/utils/errors.py`: `INVITATION_NOT_FOUND` (404), `IN
 | View invitation, accept, decline via token | Anyone holding the token (public) |
 | Set the account password via token | Token holder, only while `account_setup_required` |
 | Respond from the event home | The logged-in user the invitation belongs to |
-| Decline the user's own offer as part of declining | Token holder or the logged-in user, the same as declining the invitation (see open question 1) |
+| Decline the user's own offer as part of declining | Token holder or the logged-in user, the same as declining the invitation |
 | See status and note, reset | Event admin of the event, or system admin |
 | Add or create guests | Event admin or system admin (tightened, see Decisions) |
 
@@ -285,16 +285,12 @@ Errors are added to `api/app/utils/errors.py`: `INVITATION_NOT_FOUND` (404), `IN
 - **A declined guest with an accepted offer stays an attendee through the offer** (review): the guest and the offer are separate routes to attending, and declining one shouldn't cancel the other. This falls out of filtering only the guest side of each check.
 - **Declining asks whether to decline the offer too, defaulting to keep** (review): a mistaken click mustn't cancel an offer, and invoices are cancelled only on an explicit choice.
 - **Declining the offer from here reuses the offer-decline logic and stores the note as `rejected_reason`**: one code path for invoice cancellation, and the organisers see the same reason in both places.
+- **The invitation link can decline the guest's offer without logging in** (review, was Q1 of the second draft, option A): the token already declines the invitation and is only emailed to the guest, the choice defaults to keeping the offer, and the guest sees the warning first.
 - **Resetting an invitation doesn't reset an offer declined with it**: offers have their own reset, and an admin may want only one back.
 
 ## 5. Open questions
 
-Questions 1–3 from the first draft are answered and recorded under Decisions.
-
-1. **Can the invitation link decline the guest's offer without logging in?**
-   - A: Yes. The token already lets the holder decline the invitation, and it is only emailed to the same person. *One step, consistent with declining the invitation by token.*
-   - B: No. On the invitation page the offer option is replaced by "Log in to decline your offer as well", linking to `/<event>/offer`. *An offer has money attached (invoices are cancelled), so it keeps the login the offer page needs today.*
-   - Recommendation: **A**, since the choice defaults to keeping the offer and the guest sees the warning first. If you prefer B, only the token endpoint ignores `decline_offer` and the page text changes.
+None. All questions are answered and recorded under Decisions.
 
 ## 6. Implementation plan
 
