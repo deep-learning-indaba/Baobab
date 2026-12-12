@@ -654,7 +654,7 @@ Task 6 is checked by its CLI tests rather than in the browser. None of the scena
 
 **Problem.** "Add person" needs the email the person signed up to Baobab with. The admin usually knows only their Indaba address, which is often a different email. Some organisers don't have an Indaba address yet either. The import has the same gap: anyone it can't match is skipped.
 
-**Decisions (Chris, 2026-12-11).**
+**Decisions (2026-12-11).**
 - An organiser can be added by name alone. Their account is optional.
 - People without a linked account still appear on the website: "here are our organisers".
 - The admin links accounts. People are not emailed a link or a code to claim their seat.
@@ -905,7 +905,7 @@ Scenarios 1, 6 and 8 are unchanged. Scenario 8 also covers the Find account pane
   - Alternative: never auto-link. That removes the 409 branch on add, and linking takes two clicks through Find account.
 - **R2. How much of the email do search results show?**
   - The search is new reach: any organiser editor of any event in the organisation can search every eligible account. The limits cap one response, not repeated searches, and there is no rate limiting. So someone could list emails by working through 3-letter prefixes.
-  - Recommendation: mask the part before the @ (`ch•••@gmail.com`), unless the query itself is that email. The name, affiliation, country and email domain tell most namesakes apart.
+  - Recommendation: mask the part before the @ (`ad•••@gmail.com`), unless the query itself is that email. The name, affiliation, country and email domain tell most namesakes apart.
   - Alternative: show the full email, which is easier for the admin but easier to harvest.
 - **R3. Is it acceptable that the account's name can't be overridden?**
   - Once linked, the website shows the account's name, as decided. A badly formatted account name ("ama example") can only be fixed by the person, or by unlinking.
@@ -913,5 +913,5 @@ Scenarios 1, 6 and 8 are unchanged. Scenario 8 also covers the Find account pane
 
 ### Follow-ups, out of scope
 
-- **Notify on link.** Email the person when their account is linked to an organiser seat, as Chris suggested.
+- **Notify on link.** Email the person when their account is linked to an organiser seat.
 - **Speaker linking scope.** `ProgrammeRepository.find_linked_user` links speakers by email across all organisations and without checking that the email is verified. That predates this work and deserves its own issue.
