@@ -32,6 +32,7 @@ from .outbox import api as outbox_api
 from .outbox import history as outbox_history_api
 from .email_template import api as email_template_api
 from .documents import api as documents_api
+from .events import event_groups_api
 
 rest_api.add_resource(users_api.UserAPI, '/api/v1/user')
 rest_api.add_resource(users_api.UserCommentAPI, '/api/v1/user-comment')
@@ -195,6 +196,9 @@ rest_api.add_resource(forms_api.FormResponseDetailAdminAPI, '/api/v1/forms/<int:
 rest_api.add_resource(programme_api.SessionListAPI, '/api/v1/programme/sessions')
 rest_api.add_resource(programme_api.SessionAPI, '/api/v1/programme/sessions/<int:session_id>')
 rest_api.add_resource(programme_api.SessionMoveAPI, '/api/v1/programme/sessions/<int:session_id>/move')
+rest_api.add_resource(programme_api.SessionFavouriteAPI, '/api/v1/programme/sessions/<int:session_id>/favourite')
+rest_api.add_resource(programme_api.FavouriteListAPI, '/api/v1/programme/favourites')
+rest_api.add_resource(programme_api.ReminderPreferenceAPI, '/api/v1/programme/reminder-preferences')
 rest_api.add_resource(programme_api.SpeakerListAPI, '/api/v1/programme/speakers')
 rest_api.add_resource(programme_api.SpeakerAPI, '/api/v1/programme/speakers/<int:speaker_id>')
 rest_api.add_resource(programme_api.SessionTypeListAPI, '/api/v1/programme/session-types')
@@ -272,6 +276,8 @@ rest_api.add_resource(connections_api.ConnectionRespondAPI, '/api/v1/connection/
 rest_api.add_resource(connections_api.ConnectionWithdrawAPI, '/api/v1/connection/withdraw')
 rest_api.add_resource(connections_api.ConnectionListAPI, '/api/v1/connection/list')
 rest_api.add_resource(connections_api.ConnectionReportAPI, '/api/v1/connection/report')
+rest_api.add_resource(connections_api.ConnectionReportDismissAPI, '/api/v1/connection/report/<int:report_id>/dismiss')
+rest_api.add_resource(connections_api.ConnectionReportRemovePhotoAPI, '/api/v1/connection/report/<int:report_id>/remove-photo')
 # Discussion board routes — register static paths before <int:id> routes
 rest_api.add_resource(discussion_api.DiscussionSpaceListAPI,        '/api/v1/discussion/space')
 rest_api.add_resource(discussion_api.DiscussionSpaceAPI,            '/api/v1/discussion/space/<int:space_id>')
@@ -331,3 +337,9 @@ rest_api.add_resource(documents_api.DerivedPlaceholderListAPI,
                       '/api/v1/events/<int:event_id>/documents/placeholders')
 rest_api.add_resource(documents_api.DerivedPlaceholderAPI,
                       '/api/v1/documents/placeholders/<int:derived_placeholder_id>')
+
+rest_api.add_resource(event_groups_api.EventGroupListAPI, '/api/v1/event-groups')
+rest_api.add_resource(event_groups_api.EventGroupAPI, '/api/v1/event-groups/<int:group_id>')
+rest_api.add_resource(event_groups_api.EventGroupOrderAPI, '/api/v1/event-groups/order')
+rest_api.add_resource(event_groups_api.EventGroupEventListAPI, '/api/v1/event-groups/events')
+rest_api.add_resource(event_groups_api.EventGroupEventAPI, '/api/v1/event-groups/events/<int:event_id>')
