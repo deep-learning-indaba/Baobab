@@ -237,12 +237,7 @@ Edge cases:
 - **From review:** the lookup popup shows `Name (email)` rather than the name alone, so a respondent can tell the name belongs to the email they typed.
 - **From review (2026-12-12):** no save-time handling tied to one question type. The frontend sets the answer value from the lookup, and the server checks it on submit. This raises Q4.
 
-**Still open:**
-
-4. **Should submit also check that the stored names match the account?**
-   - A: Yes. Submit fails with `user_details_changed` if `firstname`/`lastname` differ from the account's current names, and the respondent removes and re-adds the person. A crafted client can't put a made-up name next to a real person's email, which reviewers and admins would otherwise read as given. The cost is a rare extra step when someone renames their profile between being added and the submit.
-   - B: No. Submit checks `user_id` and `email` only. The name shown is whatever the respondent's browser saved. Fewer submit failures, but a respondent who edits the request can show any name beside a real email.
-   - Recommendation: **A**. The point of the control is that the name shown is the account's name, and the failure case is rare and easy to fix.
+- **Q4: A** (maintainer approved the revised design, 2026-12-12). Submit fails with `user_details_changed` if a stored `firstname`/`lastname` differs from the account's current names, so a crafted client can't put a made-up name next to a real person's email. The respondent removes and re-adds the person.
 
 The original questions, for reference:
 
