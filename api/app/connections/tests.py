@@ -1,5 +1,7 @@
 import json
 import unittest
+from sqlalchemy import event as sa_event
+from sqlalchemy.exc import IntegrityError
 from unittest.mock import patch
 
 from app import db
@@ -321,6 +323,42 @@ class ConnectionApiTest(ApiTestCase):
         self.assertEqual(resp.status_code, 201)
         self.assertNotEqual(json.loads(resp.data)['id'], first['id'])
 
+    def _add_report_row(self, status='open', category='photo'):
+        row = ConnectionReport(event_id=self.event_id, reporter_user_id=self.user_a_id,
+                               reported_user_id=self.user_b_id, category=category, status=status)
+        db.session.add(row)
+        db.session.commit()
+
+    def test_unique_index_rejects_second_open_report(self):
+        self._add_report_row()
+        with self.assertRaises(IntegrityError):
+            self._add_report_row()
+        db.session.rollback()
+
+    def test_unique_index_allows_open_beside_dismissed(self):
+        self._add_report_row(status='dismissed')
+        self._add_report_row(status='open')
+        self._add_report_row(status='dismissed')
+        self.assertEqual(db.session.query(ConnectionReport).count(), 3)
+
+    def test_report_insert_conflict_returns_existing(self):
+        existing_id = json.loads(self._report(self.hdr_a, self.user_b_id, category='photo').data)['id']
+        real = ConnectionRepository.get_open_report
+        calls = []
+
+        def first_call_misses(*args):
+            calls.append(args)
+            if len(calls) == 1:
+                return None
+            return real(*args)
+
+        with patch.object(ConnectionRepository, 'get_open_report', side_effect=first_call_misses):
+            resp = self._report(self.hdr_a, self.user_b_id, category='photo')
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(json.loads(resp.data), {'id': existing_id, 'status': 'reported'})
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(db.session.query(ConnectionReport).count(), 1)
+
     # ── moderation queue ──────────────────────────────────────────────────────
 
     def _make_moderator(self, email, role):
@@ -374,6 +412,37 @@ class ConnectionApiTest(ApiTestCase):
         self.assertIsNone(data[0]['reported']['headline'])
         self.assertEqual(data[0]['reported']['visibility'], 'community')
         self.assertFalse(data[0]['photo_changed'])
+
+    def test_queue_query_count_is_flat(self):
+        hdr = self._make_moderator('co@test.com', 'comms-officer')
+        self._give_photo(self.user_b_id, 'a' * 32)
+
+        def count_queries():
+            statements = []
+
+            def listener(conn, cursor, statement, parameters, context, executemany):
+                statements.append(statement)
+
+            engine = db.engine
+            sa_event.listen(engine, 'before_cursor_execute', listener)
+            try:
+                resp = self._queue(hdr)
+            finally:
+                sa_event.remove(engine, 'before_cursor_execute', listener)
+            self.assertEqual(resp.status_code, 200)
+            return len(statements), len(json.loads(resp.data))
+
+        self._report(self.hdr_a, self.user_b_id, category='photo')
+        one_count, one_rows = count_queries()
+        self.assertEqual(one_rows, 1)
+
+        self._report(self.hdr_c, self.user_b_id, category='photo')
+        self._report(self.hdr_a, self.user_b_id, category='profile')
+        self._report(self.hdr_c, self.user_b_id, category='profile')
+        self._report(self.hdr_b, self.user_a_id, category='person')
+        five_count, five_rows = count_queries()
+        self.assertEqual(five_rows, 5)
+        self.assertLessEqual(five_count, one_count)
 
     def test_queue_as_event_admin(self):
         hdr = self._make_moderator('adm@test.com', 'admin')
@@ -440,6 +509,33 @@ class ConnectionApiTest(ApiTestCase):
         self.assertEqual(self._resolve('dismiss', other_hdr, rid, event_id=other_id).status_code, 404)
         self.assertEqual(self._resolve('dismiss', hdr, 99999).status_code, 404)
         self.assertEqual(db.session.query(ConnectionReport).get(rid).status, 'open')
+
+    def _assert_remove_photo_noop(self, status):
+        from app.profiles.models import MemberProfile
+        hdr = self._make_moderator('co@test.com', 'comms-officer')
+        self._give_photo(self.user_b_id, 'a' * 32)
+        rid = json.loads(self._report(self.hdr_a, self.user_b_id, category='photo').data)['id']
+        row = db.session.query(ConnectionReport).get(rid)
+        row.status = status
+        db.session.commit()
+        db.session.query(MemberProfile).filter_by(user_id=self.user_b_id).update({'photo_url': 'c' * 32})
+        db.session.commit()
+
+        with patch('app.connections.api._emit_engagement') as emit:
+            resp = self._resolve('remove-photo', hdr, rid)
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(json.loads(resp.data), {'actioned_report_ids': []})
+        emit.assert_not_called()
+        profile = db.session.query(MemberProfile).filter_by(user_id=self.user_b_id).first()
+        self.assertEqual(profile.photo_url, 'c' * 32)
+        self.assertIsNone(profile.photo_removed_at)
+        self.assertEqual(db.session.query(ConnectionReport).get(rid).status, status)
+
+    def test_remove_photo_on_dismissed_report_is_noop(self):
+        self._assert_remove_photo_noop('dismissed')
+
+    def test_remove_photo_on_actioned_report_is_noop(self):
+        self._assert_remove_photo_noop('actioned')
 
     def test_resolve_as_guest_forbidden(self):
         rid = json.loads(self._report(self.hdr_a, self.user_b_id, category='photo').data)['id']

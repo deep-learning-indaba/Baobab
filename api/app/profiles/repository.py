@@ -16,6 +16,14 @@ PROFILE_PHOTO_ERROR = 'Profile photo must be a JPEG, PNG or WebP image under 2 M
 _FILE_ID_PATTERN = re.compile(r'^[0-9a-f]{32}$')
 
 
+def _has_image_signature(header):
+    """True if the leading bytes are a JPEG, PNG or WebP signature."""
+    header = header or b''
+    return (header.startswith(b'\xff\xd8\xff')
+            or header.startswith(b'\x89PNG\r\n\x1a\n')
+            or (header[:4] == b'RIFF' and header[8:12] == b'WEBP'))
+
+
 def validate_profile_photo(file_id):
     """Returns an error message if file_id is not an acceptable profile photo, otherwise None."""
     if not _FILE_ID_PATTERN.match(file_id or ''):
@@ -28,6 +36,12 @@ def validate_profile_photo(file_id):
     if blob.content_type not in PROFILE_PHOTO_CONTENT_TYPES:
         return PROFILE_PHOTO_ERROR
     if blob.size is None or blob.size > PROFILE_PHOTO_MAX_BYTES:
+        return PROFILE_PHOTO_ERROR
+    try:
+        header = blob.download_as_bytes(start=0, end=15)
+    except Exception:  # noqa: BLE001
+        return PROFILE_PHOTO_ERROR
+    if not _has_image_signature(header):
         return PROFILE_PHOTO_ERROR
     return None
 

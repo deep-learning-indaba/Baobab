@@ -184,7 +184,10 @@ function MyProfile(props) {
       if (result.error) {
         setError(result.error);
       } else {
-        setProfile(result.data);
+        // Keep the photo fields from state: an upload may have finished while the save was in flight.
+        setProfile(function(prev) {
+          return { ...result.data, photo_url: prev.photo_url, photo_removed_at: prev.photo_removed_at };
+        });
         setSaveSuccess(true);
         setTimeout(function() { setSaveSuccess(false); }, 3000);
       }
