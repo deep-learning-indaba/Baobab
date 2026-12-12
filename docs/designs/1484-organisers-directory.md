@@ -6,7 +6,7 @@
 
 Event admins can record an event's organisers in Baobab: the event's committees (ordered, optionally nested one level), a role list they can extend from a dropdown, and who sits on which committee in which role. A person can be linked to their Baobab account, but doesn't have to be. A public, unauthenticated endpoint serves the result as JSON for the website's WordPress plugin, the same way the programme is published. Organisers choose whether their own profile details appear publicly through a new "public website" profile visibility level.
 
-The work ships as two PRs. Part 1 (Tasks 1–8) holds everything except the profile setting. Part 2 (Task 9) adds the setting once #1454, which rewrites the same profile files, has merged.
+The work ships as one PR (Tasks 1–9). The profile setting (Task 9) builds on #1454's changes to the same profile files, which merged first.
 
 **Goals**
 
@@ -39,7 +39,7 @@ The work ships as two PRs. Part 1 (Tasks 1–8) holds everything except the prof
 | Event languages | `api/app/events/models.py` L211–231 | `effective_languages`, `primary_language`, `supports_language`, `resolve_language`. |
 | Accounts | `api/app/users/models.py` `AppUser`, `users/repository.py` `get_by_email(email, organisation_id)` | `get_by_email` is case-insensitive and scoped to the organisation. Other fields used: `full_name`, `verified_email`, `active`, `is_deleted`. The legacy `user_gender` column hasn't been written since 2020 and is read only by `documents/resolver.py` L331, so it isn't reused. |
 | Profiles | `api/app/profiles/models.py` `MemberProfile`, `MemberProfileLink`; `profiles/api.py`; `profiles/repository.py` | One profile per user (not per event), with `affiliation`, `country`, `pronouns`, `photo_url`, and links by `link_type`. On `develop`, `photo_url` accepts any string (L105–106), and `set_links` (L31–38) doesn't check URLs. `visibility` is `'community'` or `'hidden'`; PUT accepts only those two (L107). Every reader filters with `!= 'hidden'` (`profiles/repository.py` L63, `profiles/api.py` L147, `connections/api.py` L35), so a third value stays visible to attendees. |
-| #1454 (unmerged, `origin/claude/feature-1433-profile-picture`) | | Makes `photo_url` a 32-hex file id. Rewrites `profiles/api.py` around L105–107 and `MyProfile.js`. Adds merge migration `2d9a64c8f135` with `down_revision = ('7c1d4e9a2b58', 'e1d5b3a9c7f2')`. Also edits `EventNav.js`, `EventHome.js` and both `translation.json` files. |
+| #1454 (merged) | | Makes `photo_url` a 32-hex file id. Rewrites `profiles/api.py` around L105–107 and `MyProfile.js`. Adds merge migration `2d9a64c8f135` with `down_revision = ('7c1d4e9a2b58', 'e1d5b3a9c7f2')`. Also edits `EventNav.js`, `EventHome.js` and both `translation.json` files. |
 | #1477 (design only, `origin/claude/feature-1476-user-lookup-question`) | | Plans `resolve_lookup_user(email, organisation_id)` in a new `api/app/forms/user_lookup.py`, tested in `api/app/forms/tests/test_user_lookup.py`. Its `verified_email` rule is still an open question there. |
 | CLI precedent | `api/app/utils/seed_agent.py`, registered by import in `api/app/__init__.py` L22; test `api/app/utils/test_seed_agent.py` | `@app.cli.command` with click options, idempotent, tested through `app.test_cli_runner()`. |
 | Errors | `api/app/utils/errors.py` | `(dict, status)` tuples under a `# Section` comment; a function when the message varies (`EVENT_GROUP_INVALID(message)`). |
@@ -266,14 +266,12 @@ Requiring a verified email stops an admin from linking an account that someone r
 - **Queries:** the payload is built with one query per table (committees with memberships and roles, organisers with users, profiles with links via `IN (...)`), so the number of queries doesn't grow with the number of people.
 - **Plugin requirements:** the plugin must send an `Origin` or `Referer` on the organisation's domain, as for the programme endpoint, and must escape every text field.
 
-### Profile visibility (Part 2)
+### Profile visibility
 
 `member_profile.visibility` gains `'public'`. It is visible to attendees, as `'community'` is, and is also included in the public organisers endpoint. The changes:
 - `PUT /api/v1/profile` accepts `'public'`.
 - Readers need no change, because they filter with `!= 'hidden'`.
-- My Profile replaces the "Show my profile to other attendees" checkbox with three choices: **Hidden**, **Other attendees**, and **Other attendees and the public website**. A hint says the website only lists organisers.
-
-These are the same lines and file #1454 rewrites, so this work is a separate PR made after #1454 merges. Until then, the public endpoint already reads `'public'` but nobody can set it, so `profile` is `null` for everyone. Part 1's tests set the value directly in the DB.
+- My Profile replaces the "Show my profile to other attendees" checkbox with three choices: **Hidden**, **Other attendees**, and **Other attendees and the public website**. The choices sit under "Who can see my profile". A hint under the third says the website lists only organisers, and which details it shows: photo, pronouns, affiliation, country and LinkedIn.
 
 ### Import
 
@@ -310,7 +308,7 @@ These are the same lines and file #1454 rewrites, so this work is a separate PR 
 | --- | --- |
 | Everything under `/api/v1/events/<event_id>/organiser…` | Event admins of the event, and site admins of the event's own organisation, through `organiser_editor_required` (see open question 1). |
 | `GET /api/v1/public/organisers/<event_key>` | Anyone. |
-| Choosing the "public website" level | Each person, for their own profile (Part 2). |
+| Choosing the "public website" level | Each person, for their own profile. |
 
 ### Frontend UX
 
@@ -387,7 +385,7 @@ These are the same lines and file #1454 rewrites, so this work is a separate PR 
 - **Public output and privacy:**
   - **Profile details are public only at the `'public'` visibility level:** people consent to the website themselves. Name and role are always public, as on today's organisers page.
   - **The public profile is limited to a file-id photo and a LinkedIn URL:** on `develop` these fields hold unchecked user input, and the issue asks only for LinkedIn.
-  - **Two PRs:** Part 2 changes only the profile files #1454 rewrites, so it waits for #1454 without blocking the rest.
+  - **One PR:** Task 9 changes the profile files #1454 rewrites. It was planned as a second PR after #1454, but #1454 merged before this PR was reviewed, so it is included.
 - **UI conventions:**
   - **Up/down buttons, not drag and drop:** no DnD library is installed, and the newer pages use buttons.
   - **`ConfirmModal`, not `window.confirm`:** the newer event-scoped admin pages use it.
@@ -412,7 +410,7 @@ These are the same lines and file #1454 rewrites, so this work is a separate PR 
 
 ## 6. Implementation plan
 
-Part 1 is Tasks 1–8 on `claude/feature-1484-organisers-directory`. Its PR says "Part of #1484". Part 2 is Task 9 on its own branch, after #1454 merges, and its PR says "Closes #1484". Branches are updated by merging `develop`, never by rebasing once a reviewer has commented.
+Tasks 1–9 are on `claude/feature-1484-organisers-directory`, pushed as `feature/1484-organisers-directory` so the agent workflow doesn't treat it as a design PR. The PR says "Closes #1484". Branches are updated by merging `develop`, never by rebasing once a reviewer has commented.
 
 ### Task 1: Models, migration and test helpers
 
@@ -430,7 +428,7 @@ Part 1 is Tasks 1–8 on `claude/feature-1484-organisers-directory`. Its PR says
   - Write the migration by hand, with `down_revision` taken from `flask db heads`:
     - `upgrade` creates the four tables with their indexes and named unique constraints
     - `downgrade` drops them in reverse order
-    - if #1454 merges first, merge `develop` and re-point `down_revision` to the new single head
+    - once `develop` gains migrations of its own, merge `develop` and add an empty merge migration joining the two heads
   - Add `ApiTestCase` helpers. Each returns the object and takes plain ids:
     - `add_organiser_committee(event_id, name, parent_id=None, email=None, show_email=True, sort_order=0)`
     - `add_organiser_role(event_id, name)`
@@ -589,9 +587,9 @@ Part 1 is Tasks 1–8 on `claude/feature-1484-organisers-directory`. Its PR says
   - `pnpm run build` passes.
 - **Verification:** scenarios 2–5, 7 and 8.
 
-### Task 9 (Part 2): "Public website" choice on My Profile
+### Task 9: "Public website" choice on My Profile
 
-- **Depends on:** Part 1 merged, and #1454 merged into `develop`
+- **Depends on:** Tasks 1–8, and #1454 merged into `develop`
 - **Files:**
   - `api/app/profiles/api.py`
   - `api/app/profiles/tests` (the module's existing test file)
@@ -599,7 +597,7 @@ Part 1 is Tasks 1–8 on `claude/feature-1484-organisers-directory`. Its PR says
   - `webapp/public/locales/{en,fr}/translation.json`
 - **Change:**
   - `PUT /api/v1/profile` accepts `'public'`.
-  - My Profile offers the three choices under "Profile visibility (Part 2)".
+  - My Profile offers the three choices under "Profile visibility".
 - **Acceptance criteria:**
   - `'public'` is saved and returned.
   - Attendee listings and connections still include `'public'` profiles.
@@ -609,7 +607,7 @@ Part 1 is Tasks 1–8 on `claude/feature-1484-organisers-directory`. Its PR says
 - **Tests:** the visibility value is accepted; the list and connection endpoints treat `'public'` as visible.
 - **Verification:** scenario 9.
 
-### Whole-feature checks (each part)
+### Whole-feature checks
 
 - The `organisers`, `programme`, `profiles`, `events` and `forms` test modules pass in the `web` container. The issue requires the existing programme tests to pass.
 - `pnpm run build` passes in `webapp/`.
@@ -632,22 +630,21 @@ These use the seeded `agent-test` event and accounts. The public endpoint is cal
 | 6 | `user` | `/agent-test` | Look for the Organisers link; open `/agent-test/organisers`; call `POST /api/v1/events/<id>/organiser-committees` with the user's token. | No link; the page shows the permission error; the API returns 403. |
 | 7 | `event-admin` | `/agent-test/organisers` | Try to delete Program Committee while Visa team is under it. Look at the delete button of the "Lead" role. Delete Visa team, then Program Committee. | A translated "Move or delete its sub-committees first." message. "Lead" has delete disabled with "In use". Then both committees are gone, and so is the guest (they had no other seat). |
 | 8 | `event-admin` | `/agent-test/organisers?lng=fr`, then 390×844 | Look over every card, and trigger the scenario 3 errors, in French and on a phone-sized screen. | No English strings; nothing clipped or overflowing. |
-| 9 (Part 2) | `applicant` | `/agent-test/app/profile` (direct URL; the applicant isn't a guest) | Re-add the applicant to a committee as `event-admin` first. As the applicant, choose "Other attendees and the public website", fill in affiliation and country, save. Fetch the public JSON. Switch back to "Other attendees". | Their `profile` shows affiliation and country (and photo, from #1454), then `null` again. The People card shows "Public profile" while it's on. |
+| 9 | `applicant` | `/agent-test/app/profile` (direct URL; the applicant isn't a guest) | Re-add the applicant to a committee as `event-admin` first. As the applicant, choose "Other attendees and the public website", fill in affiliation and country, save. Fetch the public JSON. Switch back to "Other attendees". | Their `profile` shows affiliation and country (and photo, from #1454), then `null` again. The People card shows "Public profile" while it's on. |
 
 Task 6 is checked by its CLI tests rather than in the browser. None of the scenarios depend on email delivery, Google Docs or Stripe.
 
 ## 8. Migration and rollout
 
-- **Migration:** Part 1 adds one migration (Task 1) creating `organiser_committee`, `organiser_role`, `organiser` and `organiser_membership`. There's no backfill and no change to existing tables. Part 2 adds no migration: `'public'` is a new value in an existing string column.
-- **Deploy order:** in each part, the backend can deploy before the webapp.
-- **After Part 1 deploys:**
+- **Migration:** one migration (Task 1) creates `organiser_committee`, `organiser_role`, `organiser` and `organiser_membership`, and an empty merge migration (`4a15bdd52e31`) joins it to `develop`'s head. There's no backfill and no change to existing tables. Task 9 adds no migration: `'public'` is a new value in an existing string column.
+- **Deploy order:** the backend can deploy before the webapp.
+- **After deploy:**
   1. The Apps Script's maintainer adds `exportForBaobab()` and exports the Committees doc to JSON.
   2. Someone with production access runs `flask import-organisers --event-key <Indaba 2027 event key> --file … --dry-run` and checks the people listed without an account and the name matches, then runs it without `--dry-run` on the event before anyone is added by hand.
   3. An event admin links accounts for the people added without one, through Find account.
   4. The WordPress plugin is pointed at `/api/v1/public/organisers/<event key>`, sending an `Origin` or `Referer` on the organisation's domain.
-- **After Part 2 deploys:**
-  1. Organisers are told about the "public website" profile level, with the direct link `/<event key>/app/profile`.
-  2. The Committees doc and the Apps Script web app are retired.
+  5. Organisers are told about the "public website" profile level, with the direct link `/<event key>/app/profile`.
+  6. The Committees doc and the Apps Script web app are retired.
 - **Dev DB cleanup:** remove the rows added during verification, and reset the seeded applicant's profile visibility.
 
 ## 9. Revision 1: adding people whose account isn't known
@@ -666,7 +663,7 @@ Task 6 is checked by its CLI tests rather than in the browser. None of the scena
 
 This follows the programme's `Speaker` model (`api/app/programme/models.py`), which stores its own name and email, with an optional `linked_user_id`.
 
-This revision goes into the Part 1 PR. It was approved with the recommended answers to R1–R3, and sections 1–8 have been updated to match; this section keeps the detailed rules. The places that changed:
+This revision is in the same PR. It was approved with the recommended answers to R1–R3, and sections 1–8 have been updated to match; this section keeps the detailed rules. The places that changed:
 - §1: the goal and the non-goals.
 - §3:
   - the `Organiser` model and the error table;
@@ -705,7 +702,7 @@ class Organiser(db.Model):
 - **Verified email:** checked only at link time. An account whose email later becomes unverified (`AppUser.update_email`) stays linked and `active`.
 - **One eligibility rule.** It lives in `api/app/forms/user_lookup.py` as `linkable_users_query(organisation_id)`: same organisation, active, not deleted, verified email. `resolve_lookup_user`, linking and the account search all use it, so they can't drift apart, and #1477 can share it.
 - **Migration:**
-  - Part 1 hasn't been pushed. The only branch containing `e4a91c5b7d20` is this one, so the migration is edited in place rather than followed by a new one.
+  - The branch hadn't been pushed when this revision was built, so the migration was edited in place rather than followed by a new one.
   - Every database that already applied it must run `flask db downgrade 7c1d4e9a2b58` before `flask db upgrade`. Otherwise Alembic thinks it is at head while the table lacks `name`.
   - pytest won't catch a missed downgrade, because it builds tables with `create_all`.
   - On the dev DB, the downgrade drops the organiser rows added there during testing.
@@ -859,7 +856,7 @@ These scenarios replace 2, 3, 5 and 7, change the wording of 4 and 9, and add 10
 | 4 | `event-admin` | Set the guest's website email and tick "Show on the website", set gender, Save. Fetch the public JSON. Untick, Save, fetch again. | The email is shown, then `null`. No gender in the JSON. `profile` is `null`. |
 | 5 | `event-admin` | Unlink the applicant from Ama's row. Remove Ama from Program Committee, her only seat, and read the confirmation. | After unlinking, "Ama Example" is shown again. The confirmation says her email, gender and account link go too. Afterwards she is gone from People. |
 | 7 | `event-admin` | Try to delete Program Committee while Visa team is under it. Check the delete buttons of "Advisor" and "Lead". Delete Visa team, then Program Committee. | The sub-committee message. "Advisor" (the guest's role) has delete disabled with "In use"; "Lead" is enabled, since Ama is gone. Afterwards the guest stays, because they're still on General Chairs. |
-| 9 (Part 2) | `applicant` | As in §7, but `event-admin` first adds a new person and links the applicant's account. | As in §7. |
+| 9 | `applicant` | As in §7, but `event-admin` first adds a new person and links the applicant's account. | As in §7. |
 | 10 | `event-admin` | Add new person "Kofi Nolink" with no email. Fetch the public JSON. | Kofi appears with name "Kofi Nolink", `email: null` and `profile: null`. |
 | 11 | `event-admin` | In Find account, search "ab", then `nobody@example.org`. | "Type at least 3 characters."; then "No matching accounts…". |
 | 12 | `event-admin` | Pick "Claude Guest" in the Name picker of a committee they're already on. | They aren't offered there. |
