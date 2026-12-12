@@ -26,6 +26,7 @@ export function isBlankAnswer(questionType, value) {
   if (typeof value !== 'string') return false;
   const trimmed = value.trim();
   if (trimmed === '') return true;
+  if (questionType === 'user-lookup' && trimmed === '[]') return true;
   if (questionType && BOOLEAN_TYPES.includes(questionType)) {
     return ['false', '0', 'no'].includes(trimmed.toLowerCase());
   }
@@ -96,6 +97,25 @@ export function validateAnswer(question, value, language, t) {
         });
       }
     }
+  }
+
+  if (question.type === 'user-lookup') {
+    let people = [];
+    try {
+      const parsed = JSON.parse(value);
+      if (Array.isArray(parsed)) people = parsed;
+    } catch (e) {
+      people = [];
+    }
+    const hasMin = settings.min_users !== undefined && settings.min_users !== null && settings.min_users !== '';
+    const hasMax = settings.max_users !== undefined && settings.max_users !== null && settings.max_users !== '';
+    if (hasMin && people.length < Number(settings.min_users)) {
+      return t('Please add at least {{count}} people', { count: Number(settings.min_users) });
+    }
+    if (hasMax && people.length > Number(settings.max_users)) {
+      return t('Please add no more than {{count}} people', { count: Number(settings.max_users) });
+    }
+    return null;
   }
 
   // Regex validation

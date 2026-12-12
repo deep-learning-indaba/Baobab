@@ -4,6 +4,7 @@ import MarkdownRenderer from '../../../components/MarkdownRenderer';
 
 const SectionRenderer = ({
   section,
+  formId,
   answers,
   answersDict,
   onAnswerChange,
@@ -50,6 +51,7 @@ const SectionRenderer = ({
           <QuestionRenderer
             key={question.id}
             question={question}
+            formId={formId}
             value={answersDict[question.id]}
             onChange={onAnswerChange}
             language={language}
