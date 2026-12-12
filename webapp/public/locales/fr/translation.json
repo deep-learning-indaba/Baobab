@@ -1925,5 +1925,14 @@
     "Get a notification before your favourite sessions start.": "Recevez une notification avant le début de vos sessions favorites.",
     "This browser cannot receive notifications. On iPhone, add this site to your home screen first.": "Ce navigateur ne peut pas recevoir de notifications. Sur iPhone, ajoutez d'abord ce site à votre écran d'accueil.",
     "Turn on notifications": "Activer les notifications",
-    "Turn on notifications to get reminders for your favourites.": "Activez les notifications pour recevoir des rappels pour vos favoris."
+    "Turn on notifications to get reminders for your favourites.": "Activez les notifications pour recevoir des rappels pour vos favoris.",
+    "Venue Map": "Plan du lieu",
+    "Venue map": "Plan du lieu",
+    "Upload venue map": "Téléverser le plan du lieu",
+    "View current map": "Voir le plan actuel",
+    "Replace": "Remplacer",
+    "Uploading…": "Téléversement…",
+    "PDF or image (PNG, JPEG, WebP, GIF).": "PDF ou image (PNG, JPEG, WebP, GIF).",
+    "Only PDF or image files can be uploaded here.": "Seuls les fichiers PDF ou image peuvent être téléversés ici.",
+    "The venue map must be a PDF, PNG, JPEG, WebP or GIF file.": "Le plan du lieu doit être un fichier PDF, PNG, JPEG, WebP ou GIF."
 }

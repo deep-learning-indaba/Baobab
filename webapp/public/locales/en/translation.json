@@ -1926,5 +1926,14 @@
     "Get a notification before your favourite sessions start.": "Get a notification before your favourite sessions start.",
     "This browser cannot receive notifications. On iPhone, add this site to your home screen first.": "This browser cannot receive notifications. On iPhone, add this site to your home screen first.",
     "Turn on notifications": "Turn on notifications",
-    "Turn on notifications to get reminders for your favourites.": "Turn on notifications to get reminders for your favourites."
+    "Turn on notifications to get reminders for your favourites.": "Turn on notifications to get reminders for your favourites.",
+    "Venue Map": "Venue Map",
+    "Venue map": "Venue map",
+    "Upload venue map": "Upload venue map",
+    "View current map": "View current map",
+    "Replace": "Replace",
+    "Uploading…": "Uploading…",
+    "PDF or image (PNG, JPEG, WebP, GIF).": "PDF or image (PNG, JPEG, WebP, GIF).",
+    "Only PDF or image files can be uploaded here.": "Only PDF or image files can be uploaded here.",
+    "The venue map must be a PDF, PNG, JPEG, WebP or GIF file.": "The venue map must be a PDF, PNG, JPEG, WebP or GIF file."
 }

@@ -215,3 +215,6 @@ EVENT_GROUP_NOT_FOUND = ({'message': 'No event group exists with that ID.'}, 404
 
 def EVENT_GROUP_INVALID(message):
     return {'message': message}, 400
+
+
+EVENT_VENUE_MAP_INVALID_FILE = ({'message': 'The venue map must be a PDF, PNG, JPEG, WebP or GIF file.'}, 400)
