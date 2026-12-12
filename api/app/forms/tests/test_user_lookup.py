@@ -358,6 +358,12 @@ class UserLookupSaveTest(ApiTestCase):
             self.assertEqual(self._attempts(), 1)
             self.assertEqual(self._stored(response_id), [])
 
+    def test_one_save_cannot_resolve_more_emails_than_the_limit(self):
+        with patch('app.forms.user_lookup.USER_LOOKUP_LIMIT', 1):
+            blocked = self._post([self._lookup_answer(['ada@example.com', 'alan@example.com'])])
+            self.assertEqual(blocked.status_code, 429)
+            self.assertEqual(self._attempts(), 1)
+
     def test_duplicates_collapse_to_one_entry(self):
         response_id = self._create(['ada@example.com', 'ADA@example.com', ' ada@example.com'])
         self.assertEqual([e['user_id'] for e in self._stored(response_id)], [self.ada_id])

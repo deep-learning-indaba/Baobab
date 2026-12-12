@@ -61,16 +61,17 @@ def normalise_user_lookup_answer(question, raw_value, previous_value, caller_id,
         if isinstance(entry, dict) and isinstance(entry.get('email'), str):
             stored.setdefault(entry['email'].strip().lower(), entry)
 
-    new_keys = {e.lower() for e in emails if e.lower() not in stored}
-    if new_keys and is_rate_limited(caller_id):
-        return None, 'rate_limited'
-
     resolved = {}
+    looked_up = set()
     failure = None
     for email in emails:
         key = email.lower()
-        if key in stored or key in resolved:
+        if key in stored or key in looked_up:
             continue
+        # Checked per email so one save can't resolve more emails than the limit allows.
+        if is_rate_limited(caller_id):
+            return None, 'rate_limited'
+        looked_up.add(key)
         record_attempt(caller_id)
         match = resolve_lookup_user(email, organisation_id)
         if match is None:
