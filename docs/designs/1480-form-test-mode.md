@@ -1,17 +1,19 @@
 # Test mode for forms — Design Doc
 
-2026-12-10 · Drafted by Claude for #1480
+2026-12-10 · Drafted by Claude for #1480 · Revised 2026-12-12 after review
 
 ## 1. Summary
 
-Organisers can put an application, review or registration form into **test mode**. In test mode the form stays closed to the public, but a chosen group of testers can fill it in and submit it end to end, confirmation emails included. Every response created in test mode is marked as a test response. Test responses are kept out of statistics, review assignment, offer candidates and bulk recipient lists. An organiser can delete all of a form's test responses with one action.
+Organisers can put an application, review or registration form into **test mode**. In test mode the form stays closed to the public, but a chosen group of testers can fill it in and submit it end to end, confirmation emails included. Every response created in test mode is marked as a test response. Test responses are kept out of statistics, review assignment, offer candidates and bulk recipient lists. Test reviews can be done on real applications as well as test ones, so a review form can be tested after the application form has opened and its test applications have been deleted. An organiser can delete all of a form's test responses with one action.
 
 **Goals**
 
 - A form has three states an organiser can pick from: **Closed**, **Testing (testers only)** and **Open**.
 - In Testing, testers can create, edit, submit and withdraw responses. Everyone else gets the same "closed" behaviour as today.
 - This works for the three typed forms (application, review, registration) and for generic forms, because they all share the same response endpoints.
+- Test reviews can target any submitted application, real or test, and never count towards a real application's reviews or scores.
 - Test responses are visibly marked in the admin response list and left out of everything that drives real decisions.
+- Organisers, like everyone else, can only fill in a form while it is Open or, as testers, in Testing.
 - An organiser can delete every test response of a form, with a count shown first, without emailing the testers.
 
 **Non-goals**
@@ -33,7 +35,9 @@ Organisers can put an application, review or registration form into **test mode*
 | Side effects | `lifecycle.on_submitted` / `on_withdrawn` | Queue `application-submitted` (plus every event admin for journals), `registration-received` and `withdrawal` emails. |
 | Structure | `forms/api.py` `FormStructureAPI.get` L548 | The renderer loads this. It returns `serialize_form` (includes `is_open`). Non-admins need `is_active` and visibility. |
 | Review | `forms/api.py` `FormReviewAssignmentAPI.post` L2112 | Picks random submitted, non-withdrawn applications for a reviewer by email, creates review `FormResponse`s, adds the `reviewer` role (`_ensure_reviewer_role`) and emails `reviews-assigned`. |
-| Review | `forms/reviews_api.py` `ReviewerAssignmentListAPI` L64, `ReviewerAssignmentDetailAPI` L109 | Reviewer queue and detail. Returns `is_open` of the review form. |
+| Review | `forms/api.py` `FormResponseReviewsAdminAPI` L2423 | Per-application reviewer list (`get`), assign one reviewer by email (`post`, refuses if that reviewer already has a non-withdrawn review of it) and remove an unsubmitted assignment (`delete`, looks the review up by reviewer and application with `.first()`). Used by `applicationFormResponse/ApplicationFormResponsePage.js`. |
+| Review | `forms/reviews_api.py` `ReviewerAssignmentListAPI` L64, `ReviewerAssignmentDetailAPI` L109, reviewer history ~L180 | Reviewer queue, detail and submitted-review history. Returns `is_open` of the review form. |
+| Admin access to closed forms | `applicationModel/api.py` `ApplicationFormAPI.get` L122; `FormRenderer.js` `isPreview` L496, L542; `forms/api.py` `FormStructureAPI.get` L559 | Legacy only: event admins can load the legacy application form outside the event's application dates. New system: no admin bypass for filling in. Admins get the same 403 `APPLICATIONS_CLOSED` from create, edit and submit. The editor's **Preview** renders a closed form read-only with a warning and can't submit. `FormStructureAPI.get` lets admins read inactive or tag-hidden forms, which is viewing, not responding. |
 | Delete | `forms/api.py` `FormResponseDetailAdminAPI.delete` L1700 | Event admin hard-deletes one response, cascades its reviews, unlinks other links and always queues `form-response-deleted` to the respondent. Refuses review-form responses. |
 | Queries over responses | `forms/stats.py`, `forms/review_dashboard.py`, `forms/api.py` (`_filtered_admin_response_query`, `FormResponseStatsAPI`, `FormResponseExportAPI`, `EventFormResponsesSummaryAPI`, `FormReviewSummaryAPI`), `offer/api.py` `_submitted_applicants` L441, `users/repository.py` `_application_responses` L41, `documents/recipients.py` `_user_ids_with_form_submitted` L39, `documents/eligibility.py` L44 | Places that treat responses as real applicants. Each needs a test filter (see Design). |
 | Roles | `api/app/users/models.py` L104–145, `events/models.py` `EventRole` L452 | String roles: `admin`, `reviewer`, `treasurer`, `registration-admin`, `registration-volunteer`, `programme-editor`, `comms-officer`, `form-viewer`. `_has_admin_role` lets site admins (`AppUser.is_admin`) pass every role check. |
@@ -87,7 +91,7 @@ def is_form_tester(self, event_id):
     return self._has_admin_role(event_id, 'form-tester') or self.is_event_admin(event_id)
 ```
 
-This matches how the other roles (`form-viewer`, `comms-officer`) are granted, so organisers add testers on the existing **Event Roles** page. Being a tester gives no admin rights. See open question 1 for alternatives.
+This matches how the other roles (`form-viewer`, `comms-officer`) are granted, so organisers add testers on the existing **Event Roles** page. Being a tester gives no admin rights.
 
 ### Access rules
 
@@ -127,17 +131,39 @@ A test response created in Testing **stays editable by its tester only while the
 
 `multiple_responses=False` still applies. A tester who wants to apply for real after the form opens deletes their test response first (or the organiser bulk-deletes all test responses).
 
+### Admin access to closed forms
+
+Test mode is the only way anyone, organisers included, fills in a form that isn't Open. In the new form system this needs no removal: `FormResponseAPI.post`/`put` and `FormResponseSubmitAPI.post` already return 403 to admins on a closed form, and `check_open_for` becomes the single place that decides. Two related behaviours stay as they are:
+
+- **Editor Preview** (`FormRenderer` with `isPreview`) keeps rendering a closed form read-only with its warning banner. It never submits, so it isn't a way to fill in the form. Its banner text gains a pointer to test mode: "…submissions are disabled. Switch the form to Testing to try submitting it."
+- **Legacy `ApplicationFormAPI.get`** (`applicationModel/api.py` L122) still lets event admins load a legacy application form outside the application dates. It is legacy-only and out of scope (see Non-goals), and it only loads the form; legacy response endpoints don't check dates for anyone.
+
 ### Testing reviews
 
-Reviewers can't create review responses; organisers assign them. Testing a review form therefore means assigning **test applications** to testers.
+Reviewers can't create review responses; organisers assign them. Testing a review form therefore means assigning **test reviews** to testers. A test review can be of **any submitted application, real or test**, so an organiser who built and tested the application form, deleted its test responses and opened it can still test the review form against real applications.
 
-`FormReviewAssignmentAPI.post` takes an optional `"test": true`:
+A test review is a review `FormResponse` with `is_test=True`. It is set at assignment and never changes, like any other test response.
 
-- When `test` is false (the default), candidate applications exclude `is_test=True`. Real reviewers never get a test application.
-- When `test` is true, the review form must be in Testing (400 otherwise) and the reviewer must be a tester (400 otherwise). Candidates are only test applications, and the created review responses get `is_test=True`. The `num_reviews_required` cap is not applied, so several testers can review the same test application.
-- `_ensure_reviewer_role` still runs as it does today. `_require_reviewer` in `reviews_api.py` already admits event admins, so this only adds a role for non-admin `form-tester`s. Removing test data doesn't remove that role, because the person may be a real reviewer too.
+**Bulk assignment.** `FormReviewAssignmentAPI.post` takes an optional `"test": true`:
 
-`ReviewerAssignmentListAPI` and `ReviewerAssignmentDetailAPI` add `test_access: bool` (from `has_test_access(review_form, user)`) next to `is_open`. They also add `is_test` per assignment, so the UI can label test reviews.
+- When `test` is false (the default), nothing changes for real reviewers, except that test data is ignored: candidates exclude test applications, and test reviews count neither towards `num_reviews_required` ("fully assigned") nor towards "already assigned to this reviewer". Real reviewers never get a test application, and a test review never uses up a real review slot.
+- When `test` is true:
+  - the review form must be in Testing and the reviewer must be a tester (400 otherwise);
+  - candidates are all submitted, non-withdrawn applications, **real and test**, excluding the reviewer's own and any application this reviewer already has a review of (real or test);
+  - the `num_reviews_required` cap is not applied, so several testers can review the same application;
+  - the created reviews get `is_test=True`.
+
+**Single assignment.** `FormResponseReviewsAdminAPI` (the reviewer panel on an application's admin page) takes the same flag:
+
+- `post` accepts `"test": true`, with the same Testing and tester checks. The "already assigned" check for a real assignment ignores the reviewer's test reviews; for a test assignment it counts any review by that reviewer.
+- `get` returns `is_test` per review, so test reviews are badged and their scores aren't mistaken for real ones.
+- `delete` accepts `is_test` (default false) to pick which of the reviewer's reviews to remove. A test review can be removed even after it is submitted; a real one still can't.
+
+`_ensure_reviewer_role` still runs as it does today. `_require_reviewer` in `reviews_api.py` already admits event admins, so this only adds a role for non-admin `form-tester`s. Removing test data doesn't remove that role, because the person may be a real reviewer too.
+
+A non-admin tester assigned a test review of a real application sees that applicant's answers, exactly as a reviewer does. Assignment is an explicit admin action naming the person, the same trust decision as assigning a real reviewer.
+
+`ReviewerAssignmentListAPI` and `ReviewerAssignmentDetailAPI` add `test_access: bool` (from `has_test_access(review_form, user)`) next to `is_open`. They also add `is_test` per assignment, and the reviewer history adds `is_test` per review, so the UI can label test reviews.
 
 ### Emails
 
@@ -160,9 +186,10 @@ def exclude_test(query):
 
 | Call site | Behaviour |
 | --- | --- |
-| `forms/stats.py` (`application_stats`, `count_unallocated_reviews`, `review_stats`, `registration_stats`) | Exclude. Dashboard counts are real only. |
-| `forms/review_dashboard.py` | Exclude. |
+| `forms/stats.py` (`application_stats`, `count_unallocated_reviews`, `review_stats`, `registration_stats`) | Exclude, on both the application and the review side. Dashboard counts are real only, and a test review of a real application doesn't make it look allocated. |
+| `forms/review_dashboard.py` | Exclude test reviews and test applications. A real application's scores and review count come from real reviews only. |
 | `forms/api.py` `FormReviewAssignmentAPI.get`/`post` (non-test), `FormReviewSummaryAPI`, `EventFormResponsesSummaryAPI`, `FormResponseStatsAPI` | Exclude. |
+| `forms/api.py` `FormResponseReviewsAdminAPI.get`, `reviews_api.py` reviewer queue and history | Include, with `is_test` per review. These list individual reviews, not aggregates. |
 | `offer/api.py` `_submitted_applicants` | Exclude. A tester must never appear as an offer candidate. |
 | `users/repository.py` `_application_responses` | Exclude, so reminder emails to unsubmitted applicants don't reach testers. |
 | `documents/recipients.py` `_user_ids_with_form_submitted`, `documents/eligibility.py` | Exclude. Bulk document generation goes to real respondents only. |
@@ -185,8 +212,8 @@ DELETE /api/v1/forms/<form_id>/test-responses?event_id=<id>      @event_admin_re
 ```
 
 - Deletes every `FormResponse` of the form with `is_test=True`, with their answers and tags (existing cascades).
-- If the form is an application form, it also deletes reviews linked to those responses (all of them, test or not, as the single delete does), and nulls `linked_response_id` / `parent_response_id` on other responses that point at them.
-- If the form is a review form, it deletes its test reviews.
+- If the form is an application form, it also deletes reviews linked to those responses (all of them, test or not, as the single delete does), and nulls `linked_response_id` / `parent_response_id` on other responses that point at them. Real reviews of a test application can't normally exist, since real assignment skips test applications.
+- If the form is a review form, it deletes its test reviews only. The applications they review, real or test, are untouched.
 - It sends no emails.
 - It works in any form state.
 
@@ -203,7 +230,8 @@ The deletion code is shared with `FormResponseDetailAdminAPI.delete`. Move its b
 | --- | --- |
 | Set a form to Testing / Open / Closed | Event admin (`form_admin_required`, unchanged) |
 | Respond to a form in Testing | `form-tester` role, event admin, site admin |
-| Assign test reviews | Event admin; the target reviewer must be a tester |
+| Fill in a form that isn't Open | Nobody, except testers while it is in Testing (no separate admin bypass) |
+| Assign test reviews (bulk or per application) | Event admin; the target reviewer must be a tester |
 | Bulk delete test responses | Event admin |
 | See test responses in the admin list | Event admin and `form-viewer` (unchanged list access) |
 
@@ -225,7 +253,11 @@ When Testing is selected, show a read-only **Test link** (`/<event>/forms/<id>`)
 
 **Reviews** (`ReviewQueuePage.js`, `ReviewPage.js`). Use `is_open || test_access` wherever `is_open` decides between closed and editable. Test assignments show a small **Test** badge in the queue.
 
-**Review assignment UI.** The page that calls `POST /forms/<id>/review-assignments` gets an **"Assign test applications"** checkbox. It is visible only while the review form is in Testing, and it sends `test: true`.
+**Review assignment UI.** The page that calls `POST /forms/<id>/review-assignments` (`ReviewAssignmentComponent.js`) gets an **"Assign as test reviews"** checkbox. It is visible only while the review form is in Testing, and it sends `test: true`. Its help text reads: "Test reviews can be of any application, don't count towards the required number of reviews, and can be deleted later."
+
+**Application reviewer panel** (`ApplicationFormResponsePage.js`). While the active review form is in Testing, the "Assign reviewer" input gets a **Test review** checkbox that sends `test: true`. Test reviews in the list are badged **Test**, and their remove button works even when submitted (sending `is_test: true`).
+
+**Editor preview** (`FormRenderer.js`, `isPreview`). The closed-form warning adds "Switch the form to Testing to try submitting it."
 
 **Response list** (`FormResponseListComponent.js`):
 
@@ -239,11 +271,13 @@ When Testing is selected, show a read-only **Test link** (`/<event>/forms/<id>`)
 
 ### i18n, accessibility and edge cases
 
-- New strings go in `webapp/public/locales/{en,fr}/translation.json`: the three state labels and descriptions, "Testing", "Test", "Test link", "Copy", "Form Tester", the renderer banners, the delete dialog, the open-with-tests notice, "Assign test applications", the filter labels and "{{count}} test responses" (with plurals).
+- New strings go in `webapp/public/locales/{en,fr}/translation.json`: the three state labels and descriptions, "Testing", "Test", "Test link", "Copy", "Form Tester", the renderer banners, the delete dialog, the open-with-tests notice, "Assign as test reviews" and its help text, "Test review", the extended preview warning, the filter labels and "{{count}} test responses" (with plurals).
 - The radio group uses a `<fieldset>`/`<legend>` so screen readers announce "Form status". The banner uses `role="status"`.
 - **A tester's role is removed while the form is in Testing.** Their next save returns 403, like a closed form. Their existing test responses stay flagged.
 - **A form goes from Testing back to Closed.** Testers lose access. Test responses remain until deleted.
-- **A review form is in Testing while the application form is Open.** This works. Test assignment only picks `is_test` applications, so organisers create a test application through the application form's own Testing state first. If the application form is already Open, an organiser can't create new test applications; existing ones still work. See open question 2.
+- **A review form is in Testing while the application form is Open, with no test applications left.** This works: test assignment draws from real applications too.
+- **A tester is later made a real reviewer of an application they test-reviewed.** Real assignment ignores test reviews, so they get a second, real review of it. The queue shows both, the test one badged. Bulk-deleting the review form's test responses removes the test one.
+- **A test review exists when the review form goes Open.** It stays in the tester's queue, badged, and stays excluded from the dashboard and scores. The "Opening a form with test data" notice applies to review forms too.
 - **Withdrawn test responses** are deleted by bulk delete like any other test response.
 - **Concurrency.** Bulk delete runs in one transaction. If a tester creates a response in the same instant, it either is deleted or survives intact; both are fine.
 
@@ -254,8 +288,14 @@ When Testing is selected, show a read-only **Test link** (`/<event>/forms/<id>`)
 - **The test flag is set at creation and never changes**: test data stays test data if roles change, and an organiser's real response isn't hidden.
 - **Testers bypass form-level visibility and registration eligibility, but not section or question tag rules**: otherwise registration and tag-restricted forms couldn't be tested. Section rules still show the tester what someone with their own tags would see.
 - **Confirmation emails are sent for test responses (except journal admin copies and deletion notices)**: checking the email is part of testing, and the admin copies and deletion notices would only be noise.
-- **Test reviews come from an explicit "test" assignment, not self-assignment**: it reuses the existing assignment flow and keeps real reviewers away from test data.
-- **Test reviews skip the `num_reviews_required` cap**: several organisers usually want to try the same test application.
+- **Testers are event admins plus a new `form-tester` event role** (review, was open question 1, option B): it covers non-admin testers using the Event Roles page organisers already know.
+- **Test reviews can be of real applications as well as test ones** (review, replaces open question 2): otherwise an organiser who tested the application form, deleted its test responses and opened it has nothing left to test the review form on. Test reviews are flagged instead, and excluded from every review count and score.
+- **No "Mark as test" action on existing responses** (follows from the above): with test reviews allowed on real applications it isn't needed, and it would make the test flag reversible by hand.
+- **No Apply / Register nav links for testers; they use the test link from form settings** (review, was open question 3, option A): it keeps test mode out of the public event pages.
+- **Test mode is the only way to fill in a form that isn't Open, for admins too** (review): the new form system has no admin fill-in bypass to remove; `check_open_for` becomes the single gate. Editor Preview stays because it is read-only. The legacy `ApplicationFormAPI.get` admin bypass stays because legacy forms are out of scope.
+- **Test reviews come from an explicit "test" assignment, not self-assignment**: it reuses the existing bulk and per-application assignment flows and keeps real reviewers away from test data.
+- **Test reviews skip the `num_reviews_required` cap and don't fill real review slots**: several organisers usually want to try the same application, and testing must not change who real reviewers get.
+- **A non-admin tester assigned a test review of a real application sees that application**: assignment is an explicit admin choice naming the person, the same trust decision as assigning a reviewer.
 - **Bulk delete is a hard delete, the same as the existing single delete**: the issue asks to remove test data, and soft delete would leave yet another flag to filter on.
 - **Opening a form with test responses warns but doesn't block or auto-delete**: organisers sometimes want to keep a sample, and test responses are already filtered out everywhere that matters.
 - **Testers see their own test application status on the event page**: it shows them what applicants will see, and only affects their own view.
@@ -263,21 +303,7 @@ When Testing is selected, show a read-only **Test link** (`/<event>/forms/<id>`)
 
 ## 5. Open questions
 
-1. **Who counts as a tester?**
-   - A: Event admins only. No new role or UI, but organisers can't ask a colleague without admin rights (e.g. a volunteer proof-reader, or someone checking the French translation) to test.
-   - B: A new `form-tester` event role plus event admins, managed on the existing Event Roles page. One new role string, no new tables.
-   - C: A per-form list of tester emails stored on the form. Most precise, but needs a new table and a new editor UI, and it duplicates the role system.
-   - Recommendation: **B**. It covers non-admin testers using machinery organisers already know.
-
-2. **How should testing a review form get test applications when the application form is already Open?** This happens when an event tests its review form while applications are open.
-   - A: Only applications created in test mode can be test-reviewed (as designed). Organisers create test applications before opening the application form, or temporarily switch it back to Testing.
-   - B: Also let an admin mark an existing response as a test (a "Mark as test" action in the response list), so any response, such as an organiser's dummy application, can be used.
-   - Recommendation: **A** for this change. B is easy to add later, but it makes the "set once at creation" rule reversible by hand, and a slip would hide a real applicant.
-
-3. **Should the event's own Apply / Register navigation show for testers while a form is in Testing?** Today `EventNav.js` shows those links from the event's date columns, not from the form state.
-   - A: No. Testers use the test link copied from form settings (as designed). There are no changes to the nav or event status.
-   - B: Yes. Add a "Test application form" / "Test registration form" link to the nav for testers whenever a typed form is in Testing. This needs the forms' state and the user's tester flag in the event payload (`event_info`).
-   - Recommendation: **A**. It is enough for organisers, and it keeps test mode out of the public event pages.
+None. The three questions from the first draft are answered and recorded under Decisions.
 
 ## 6. Implementation plan
 
@@ -308,7 +334,7 @@ When Testing is selected, show a read-only **Test link** (`/<event>/forms/<id>`)
   - In `lifecycle.on_submitted`, skip the journal admin copies for test responses.
 - **Acceptance criteria:**
   - With `is_open=false, test_mode=true`, a `form-tester` and an event admin can create, edit and submit, and the response has `is_test=true`. A user without the role gets 403 `APPLICATIONS_CLOSED`.
-  - With `is_open=false, test_mode=false`, testers get 403 too.
+  - With `is_open=false, test_mode=false`, testers get 403 too, and so does an event admin (create, edit and submit). There is no admin bypass.
   - With `is_open=true`, a tester's new response has `is_test=false`.
   - A tester can create a registration response in Testing without an offer or invited guest row. A normal user without one still gets 403 in Open.
   - A tester can respond to a form whose `visibility_expression` they don't satisfy, only while it is in Testing.
@@ -321,12 +347,13 @@ When Testing is selected, show a read-only **Test link** (`/<event>/forms/<id>`)
 - **Depends on:** Task 2
 - **Files:** `api/app/forms/system.py`, `api/app/forms/stats.py`, `api/app/forms/review_dashboard.py`, `api/app/forms/api.py`, `api/app/offer/api.py`, `api/app/users/repository.py`, `api/app/documents/recipients.py`, `api/app/documents/eligibility.py`, tests next to each
 - **Change:**
-  - Add `exclude_test(query)` to `forms/system.py`, and apply it at every "Exclude" call site in the §3 "Excluding test responses" table.
+  - Add `exclude_test(query)` to `forms/system.py`, and apply it at every "Exclude" call site in the §3 "Excluding test responses" table. In `stats.py` and `review_dashboard.py` this means excluding test reviews as well as test applications.
   - Add an `is_test` filter to `_filtered_admin_response_query`.
   - Make `FormResponseExportAPI` exclude test responses unless `include_test=true`, and add an "Is Test" column when they are included.
   - Add a `test` count to `FormResponseStatsAPI`, and `test_response_count` to the admin form serialisers.
 - **Acceptance criteria:**
   - With one real and one test submitted application, `application_stats` reports 1 submitted.
+  - With a real application that has one real and one test review (both submitted), `review_stats` counts 1 completed, `count_unallocated_reviews` counts only the real review as allocated, and the review dashboard shows one review and the real review's score for that application.
   - Offer candidates list only the real applicant.
   - The unsubmitted-reminder query (`get_all_with_unsubmitted_response_for`) ignores an unsubmitted test response.
   - Document recipients for "submitted form X" exclude the tester.
@@ -337,21 +364,25 @@ When Testing is selected, show a read-only **Test link** (`/<event>/forms/<id>`)
 ### Task 4: Test review assignment
 
 - **Depends on:** Task 3
-- **Files:** `api/app/forms/api.py` (`FormReviewAssignmentAPI`), `api/app/forms/reviews_api.py`, `api/app/forms/tests/test_test_mode.py`
+- **Files:** `api/app/forms/api.py` (`FormReviewAssignmentAPI`, `FormResponseReviewsAdminAPI`), `api/app/forms/reviews_api.py`, `api/app/forms/tests/test_test_mode.py`
 - **Change:**
-  - `FormReviewAssignmentAPI.post` accepts `test` (bool). When it is false, candidates exclude test applications. When it is true:
-    - require the review form to be in Testing and the reviewer to be a tester (400 with a clear message otherwise);
-    - draw candidates from test applications only;
-    - skip the `num_reviews_required` cap (keep the "not already assigned to this reviewer" and "not own response" rules);
-    - create the reviews with `is_test=True`.
-  - `ReviewerAssignmentListAPI` returns `test_access` and `is_test` per assignment. `ReviewerAssignmentDetailAPI` returns `test_access`.
+  - `FormReviewAssignmentAPI.post` accepts `test` (bool).
+    - When it is false: candidates exclude test applications, and the "fully assigned" and "already assigned to this reviewer" queries ignore test reviews.
+    - When it is true: require the review form to be in Testing and the reviewer to be a tester (400 with a clear message otherwise). Draw candidates from all submitted, non-withdrawn applications, real and test, excluding the reviewer's own and any application they already have a review of (real or test). Skip the `num_reviews_required` cap. Create the reviews with `is_test=True`.
+  - `FormResponseReviewsAdminAPI.post` accepts `test` with the same checks, creating an `is_test` review. For a real assignment, the "already assigned" check ignores test reviews; for a test one, it counts any review by that reviewer.
+  - `FormResponseReviewsAdminAPI.get` returns `is_test` per review. `delete` accepts `is_test` (default false), filters on it, and allows removing a submitted test review.
+  - `ReviewerAssignmentListAPI` returns `test_access` and `is_test` per assignment. `ReviewerAssignmentDetailAPI` returns `test_access`. The reviewer history returns `is_test` per review.
   - Review submission while the review form is in Testing works through Task 2's `check_open_for`.
 - **Acceptance criteria:**
   - Non-test assignment never assigns a test application.
-  - Test assignment to a non-tester returns 400.
+  - With `num_reviews_required=1` and a real application that has one test review, a non-test assignment can still assign it to a real reviewer.
+  - A reviewer with a test review of a real application can still be given a real review of it, through bulk and per-application assignment.
+  - Bulk test assignment draws from real applications when there are no test applications.
+  - Test assignment (bulk or per application) to a non-tester returns 400.
   - Test assignment while the review form is Open returns 400.
-  - Two testers can each be assigned the same test application even with `num_reviews_required=1`.
+  - Two testers can each be assigned the same application even with `num_reviews_required=1`.
   - A tester can submit a test review while the review form is in Testing; a non-test reviewer gets 403.
+  - A submitted test review can be removed through `FormResponseReviewsAdminAPI.delete` with `is_test=true`; a submitted real review still returns 400.
 - **Tests:** each criterion above.
 
 ### Task 5: Delete test responses
@@ -363,6 +394,7 @@ When Testing is selected, show a read-only **Test link** (`/<event>/forms/<id>`)
   - Add `FormTestResponsesAPI.delete` (`@event_admin_required`, form scoped to the event with `verify_form_event`) at `/api/v1/forms/<int:form_id>/test-responses`. It deletes every `is_test` response of the form in one transaction, queues no email, and returns `{"deleted": n}`.
 - **Acceptance criteria:**
   - Bulk delete removes only `is_test` responses, plus reviews linked to deleted application responses. It nulls `linked_response_id` on non-review responses that pointed at them, leaves real responses untouched, and queues no `form-response-deleted` email.
+  - Bulk delete on a review form removes its test reviews of real applications, and the real applications and their real reviews remain.
   - It returns 403 for a non-admin and for an admin of another event.
   - Single delete of a test response queues no email. Single delete of a test review succeeds; deleting a real review still returns 400.
 - **Tests:** each criterion above.
@@ -389,37 +421,40 @@ When Testing is selected, show a read-only **Test link** (`/<event>/forms/<id>`)
   - The role page can add a Form Tester.
   - Every new string is in both locale files.
   - `pnpm run build` passes.
-- **Verification:** scenarios 1, 5, 6, 7.
+- **Verification:** scenarios 1, 5, 6, 7, 8.
 
 ### Task 7: Respondent and reviewer UI in test mode
 
 - **Depends on:** Tasks 4, 6
-- **Files:** `webapp/src/pages/formRenderer/FormRenderer.js`, `webapp/src/pages/registration/Registration.js`, `webapp/src/pages/formReviews/ReviewQueuePage.js`, `webapp/src/pages/formReviews/ReviewPage.js`, `webapp/src/pages/reviewAssignment/components/ReviewAssignmentComponent.js`, `webapp/src/services/reviews/review.service.js` (`assignFormReviews` gains a `test` argument), `webapp/public/locales/{en,fr}/translation.json`
+- **Files:** `webapp/src/pages/formRenderer/FormRenderer.js`, `webapp/src/pages/registration/Registration.js`, `webapp/src/pages/formReviews/ReviewQueuePage.js`, `webapp/src/pages/formReviews/ReviewPage.js`, `webapp/src/pages/formReviews/ReviewHistoryPage.js`, `webapp/src/pages/reviewAssignment/components/ReviewAssignmentComponent.js`, `webapp/src/pages/applicationFormResponse/ApplicationFormResponsePage.js`, `webapp/src/services/reviews/review.service.js` (`assignFormReviews` gains a `test` argument), `webapp/src/services/formResponse/formResponse.service.js` (`assignResponseReviewer` and `removeResponseReviewer` gain a `test` / `isTest` argument), `webapp/public/locales/{en,fr}/translation.json`
 - **Change:**
-  - The renderer shows the form with the test banner when `form.test_access`.
+  - The renderer shows the form with the test banner when `form.test_access`. The preview warning adds the pointer to Testing.
   - `Registration.js` redirects new-system events to the form without the date check.
-  - The review queue and review page treat `is_open || test_access` as open and badge test assignments.
-  - The assignment page has the "Assign test applications" checkbox while the review form is in Testing.
+  - The review queue, review page and review history treat `is_open || test_access` as open (queue and page) and badge test reviews.
+  - The bulk assignment page has the "Assign as test reviews" checkbox while the review form is in Testing.
+  - The application reviewer panel has the **Test review** checkbox while the review form is in Testing, badges test reviews and lets them be removed when submitted.
 - **Acceptance criteria:**
   - A tester sees the banner and can submit. A normal user sees the closed message.
-  - A tester can complete a test review.
+  - A tester can complete a test review of a real application, and it is badged in their queue and on the application's reviewer panel.
   - `pnpm run build` passes.
-- **Verification:** scenarios 2, 3, 4.
+- **Verification:** scenarios 2, 3, 4, 9, 10.
 
 ## 7. Verification scenarios
 
-The seed's `agent-test` application form is Open. Scenarios that need Testing switch it as the first step and switch it back to Open at the end. Scenario 4 also needs the `form-tester` role, which scenario 1 grants to `claude-user@baobab.test`. Remove it at the end.
+The seed's `agent-test` application form is Open. Scenarios that need Testing switch it as the first step and switch it back to Open at the end. Scenario 4 also needs the `form-tester` role, which scenario 1 grants to `claude-user@baobab.test`. Remove it at the end. Scenarios 4 and 9 change the review form's state; note it first and restore it at the end. Scenario 9 relies on the seed's `reviewer` review of the `applicant` response (`seed_agent.py` L180).
 
 | # | Role | Start at | Steps | Expected |
 | --- | --- | --- | --- | --- |
 | 1 | `event-admin` | `/agent-test/eventRoleAdmin` | Add role **Form Tester** for `claude-user@baobab.test`. Go to Form config, edit the application form, choose **Testing**, save. | The role appears in the list. The form card shows an amber **Testing** badge. Settings show the test link. |
 | 2 | `event-admin` | test link `/agent-test/forms/<application_form_id>` | Fill in the form and submit. | The amber test-mode banner shows; submission succeeds; a confirmation email is queued (outbox row, **email delivery only partly checkable**). |
 | 3 | `applicant` (no tester role) | same link | Open the form. | "This form is currently closed for submissions." There are no inputs. A direct API create returns 403. |
-| 4 | `user` (now Form Tester) | same link | Fill in and submit, then as `event-admin` set the review form to **Testing**, open `/agent-test/reviewAssignment`, tick **Assign test applications**, assign 1 to `claude-user@baobab.test`. As `user`, open the review queue and submit the review. | The tester can apply. The test review is assigned and badged **Test** in the queue, and is editable and submits. The `reviewer` seed account's queue doesn't contain test applications. |
+| 4 | `user` (now Form Tester) | same link | Fill in and submit, then as `event-admin` set the review form to **Testing**, open `/agent-test/reviewAssignment`, tick **Assign as test reviews**, assign 2 to `claude-user@baobab.test`. As `user`, open the review queue and submit one review. | The tester can apply. Both test reviews are assigned (the seeded real application and the `event-admin` test application from scenario 2 are both candidates) and badged **Test** in the queue, and are editable and submit. The `reviewer` seed account's queue doesn't contain test applications. |
 | 5 | `event-admin` | `/agent-test/form-responses/<application_form_id>` | Filter **Tests only**, then **All**. Check the dashboard (`/agent-test/eventStats`). | Test rows are badged **Test**. The filter works. Dashboard submitted count matches the real responses only. |
 | 6 | `event-admin` | form settings | Choose **Open**. | The notice "This form still has N test responses…" appears with a delete link. |
 | 7 | `event-admin` | response list | Click **Delete test responses**, confirm. | The dialog shows the correct count. After confirming, test rows (and test reviews) are gone; the `applicant` seed response remains; no deletion email queued. |
 | 8 | `user` (Form Tester, not admin) | `/agent-test/form-responses/<application_form_id>` and `/agent-test/forms/<application_form_id>/edit` | Open both URLs; call `DELETE /api/v1/forms/<id>/test-responses?event_id=<id>` from the session. | No access to the list, editor or state change; bulk delete returns 403. Being a tester grants no admin rights. |
+| 9 | `event-admin` | `/agent-test/form-responses/<application_form_id>`, open the seeded `applicant` response | With the application form **Open** and no test applications left (after scenario 7), and the review form in **Testing**: in the reviewer panel tick **Test review** and assign `event-admin`'s own email (admins are testers). Submit that review from the admin's review queue. Check the reviewer panel and the review dashboard (`/agent-test/reviewDashboard`). Then delete the review form's test responses from its response list. | The test review is badged **Test** on the panel. The dashboard's completed count and the application's score are unchanged by it. After deletion, this and scenario 4's test reviews are gone, and the `applicant` response and the seeded `reviewer` review remain. |
+| 10 | `event-admin` | application form settings | Set the form to **Closed**. Open `/agent-test/forms/<application_form_id>` directly. Then open the editor **Preview**. | The direct link shows "This form is currently closed for submissions." with no inputs, for the admin too. Preview shows the form read-only with the warning mentioning Testing, and no submit button. |
 
 ## 8. Migration and rollout
 
