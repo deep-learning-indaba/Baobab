@@ -11,7 +11,7 @@ The new form system gets a **User lookup** question type (`user-lookup`). The pe
 - Form creators can add a `user-lookup` question to any new-system form (application, review, registration, generic), with optional minimum and maximum counts.
 - Respondents enter emails one at a time, see the matching account's name, and add or remove people.
 - The server resolves and checks every selected person, both when a draft is saved and when the response is submitted. The client can't plant arbitrary user ids or names in an answer.
-- Answers display as names (with emails, subject to open question 3) everywhere answers are shown: response detail, the review panel, the pre-submit summary, confirmation emails and CSV/Sheet export.
+- Answers display as names with emails everywhere answers are shown: response detail, the review panel, the pre-submit summary, confirmation emails and CSV/Sheet export.
 - The lookup endpoint is scoped to one question the caller is allowed to answer, and it is rate-limited per user.
 
 **Non-goals**
@@ -139,9 +139,9 @@ Re-checking at submit catches accounts deleted after they were added.
 
 **Display**
 
-- `lifecycle.display_value` covers confirmation emails and `review_serializers`. For `user-lookup` it returns `'\n'.join('Firstname Lastname <email>')`, or names only, depending on Q3.
+- `lifecycle.display_value` covers confirmation emails and `review_serializers`. For `user-lookup` it returns `'\n'.join('Firstname Lastname <email>')`.
 - Export: `_build_export_columns` adds `'type': question.type` to each column. `_build_export_row` formats `user-lookup` columns as `'Ada Lovelace <ada@example.org> ; Alan Turing <alan@example.org>'`. Admins always get the email in exports.
-- `serialize_response` is unchanged: it returns the stored JSON value, and the frontend formats it. Under Q3 option B, the reviewer serialisers strip `email` from the JSON before returning it.
+- `serialize_response` is unchanged: it returns the stored JSON value, and the frontend formats it. Reviewers get the same value as admins (Q3 A), so there is no reviewer-specific stripping.
 
 ### Permissions
 
@@ -150,7 +150,7 @@ Re-checking at submit catches accounts deleted after they were added.
 | Respondent who can respond to the form | ✅ (rate-limited) | Names + emails in their own response (they typed them) |
 | Event admin / form admin | ✅ (preview) | Names + emails (detail, export) |
 | Read-only form-response viewer | ❌ | As admins |
-| Reviewer of a linked application | ✅ only on their review form's own `user-lookup` questions | Q3 |
+| Reviewer of a linked application | ✅ only on their review form's own `user-lookup` questions | Names + emails (Q3 A) |
 | Anyone else, unauthenticated, wrong organisation | ❌ 401/403/404 | ❌ |
 
 ### Frontend UX
@@ -170,7 +170,7 @@ Re-checking at submit catches accounts deleted after they were added.
 │ │ name@example.org                 │          │  ← email input (placeholder from question)
 │ └──────────────────────────────────┘          │
 │  ┌──────────────────────────────┐             │
-│  │ 👤 Ada Lovelace     ⏎ Add    │             │  ← popup once a match is found
+│  │ 👤 Ada Lovelace (ada@example.org)  ⏎ Add │  │  ← popup once a match is found
 │  └──────────────────────────────┘             │
 │ 2 of 3 people added                           │
 └───────────────────────────────────────────────┘
@@ -179,7 +179,7 @@ Re-checking at submit catches accounts deleted after they were added.
 - The lookup fires **only** for a complete, email-shaped value. It is debounced by 600 ms after typing stops, and also fires immediately on Enter. It never fires on partial text, so the popup can't act as autocomplete.
 - States:
   - *looking up*: spinner;
-  - *found*: popup with the name, where click or Enter adds the chip and clears the input;
+  - *found*: popup with `Name (email)`, where the email is the trimmed text the respondent typed (the lookup response doesn't echo it). This makes it clear the name belongs to that address even when the two look unrelated. Click or Enter adds the chip and clears the input;
   - *not found*: inline "No Baobab account was found with that email address.";
   - *self*: "You can't add yourself.";
   - *already added*: "This person has already been added." (checked on the client before any request);
@@ -195,7 +195,7 @@ Re-checking at submit catches accounts deleted after they were added.
 **Read-only display.**
 
 - `formatAnswerForDisplay`: parses the JSON and joins `Firstname Lastname` with ", ". It is used by the pre-submit summary.
-- `ResponseAnswers.AnswerValue`: a `user-lookup` branch renders one line per person, `Ada Lovelace (ada@example.org)`, or the name only if `email` is absent (Q3 B).
+- `ResponseAnswers.AnswerValue`: a `user-lookup` branch renders one line per person, `Ada Lovelace (ada@example.org)` (the name only if a malformed entry has no `email`).
 
 **Service.** `formServices.lookupUser(formId, questionId, email)` → `{ user, error, status }`.
 
@@ -229,6 +229,15 @@ Edge cases:
 
 ## 5. Open questions
 
+**Resolved by the maintainer on PR #1477:**
+
+- **Q1: A.** Only verified, active, non-deleted accounts match. An unverified account is not a valid account. If unverified people need to be named, that calls for a free-text email field, not this control.
+- **Q2: A.** A `user_lookup_attempt` table, 60 lookups per user per hour.
+- **Q3: A.** Everyone who can see the answer sees name + email. There is no "reveal email" toggle.
+- **From review:** the lookup popup shows `Name (email)` rather than the name alone, so a respondent can tell the name belongs to the email they typed.
+
+The original questions, for reference:
+
 1. **Which accounts count as valid matches: verified only, or any non-deleted account?**
    - A: Only `verified_email = True`, `active`, `is_deleted = False`. Anyone can sign up with another person's email and pick the name shown, so an unverified account's name is attacker-controlled. The downside: someone who signed up but never clicked the verification link can't be added until they do.
    - B: Any active, non-deleted account, verified or not. Fewer "not found" surprises, but the name in the popup can't be trusted.
@@ -243,7 +252,7 @@ Edge cases:
 3. **Should reviewers (and other non-admin viewers of a response) see the selected people's email addresses, or only their names?**
    - A: Everyone who can see the answer sees name + email. Simplest: the stored value is shown as is.
    - B: Respondent and event admins see name + email. Reviewers see names only: `review_serializers` and the reviewer response endpoints strip `email` from `user-lookup` values before returning them. This is more private, at the cost of one extra serialisation step on the reviewer paths.
-   - Recommendation: **B**. Reviewers need to know *who* was named, not how to contact them, and the issue is explicit about not leaking contact details. If you choose A, Task 4 becomes simpler.
+   - Recommendation: **B**. Reviewers need to know *who* was named, not how to contact them, and the issue is explicit about not leaking contact details. If you choose A, Task 3 becomes simpler.
 
 ## 6. Implementation plan
 
@@ -293,14 +302,16 @@ Edge cases:
 - **Depends on:** Task 2
 - **Files:** `api/app/forms/lifecycle.py` (`display_value`), `api/app/forms/review_serializers.py`, `api/app/forms/api.py` (`_build_export_columns`, `_build_export_row`), tests in `test_user_lookup.py` / `test_response_export.py`
 - **Change:**
-  - `display_value` renders `user-lookup` per Q3 (default for B: names only for reviewer serialisers, `Name <email>` for confirmation emails).
+  - `display_value` renders `user-lookup` as one `Firstname Lastname <email>` line per person. This covers confirmation emails and `review_serializers`.
   - Export columns carry `type`, and `user-lookup` cells are `Name <email> ; Name <email>`.
-  - Under Q3 B, the reviewer-facing serialisers (`review_serializers._review_answers`, and any reviewer endpoint in `reviews_api.py` that returns raw answer values of the linked application) strip `email` from `user-lookup` JSON values.
+  - A stored value that isn't a JSON list (e.g. after a type change) falls back to the raw string in both, rather than raising.
+  - No reviewer-specific stripping (Q3 A).
 - **Acceptance criteria:**
   - CSV export of a response with two people shows `Ada Lovelace <ada@…> ; Alan Turing <alan@…>` in that question's column.
   - `answer_sections` (confirmation email) lists the people one per line.
-  - Under Q3 B, a reviewer fetching their assigned review's linked application sees no `email` key in `user-lookup` values, while the admin detail endpoint still does.
-- **Tests:** an export test, an `answer_sections` test, and a reviewer serialiser test.
+  - `review_serializers` output for a `user-lookup` answer shows `Name <email>` lines.
+  - A malformed stored value displays raw in `display_value` and export without raising.
+- **Tests:** an export test, an `answer_sections` test, a review serialiser test, and a malformed-value test.
 
 ### Task 4: Editor support
 
@@ -328,7 +339,7 @@ Edge cases:
   - Add `user-lookup` branches to `formatAnswerForDisplay` and `ResponseAnswers.AnswerValue`.
 - **Acceptance criteria:**
   - Typing a partial email makes no network request.
-  - A complete email for a seeded account shows the name popup, and Enter adds a chip.
+  - A complete email for a seeded account shows the `Name (email)` popup, and Enter adds a chip.
   - An unknown email shows the not-found message.
   - At `max_users`, the input is hidden.
   - Draft save and reload restores the chips.
@@ -349,7 +360,7 @@ Data the seed doesn't provide: before scenario 2, the event admin adds a section
 | 4 | `user` | same form | Type `nobody@baobab.test`. Then type `claude-user@baobab.test` (self). Then re-add an existing chip's email. | The not-found message, then "You can't add yourself.", then "already added". No chip is added. |
 | 5 | `user` | same form | Add one person, save the draft, reload the page | The chip is restored from the server. Submit succeeds and the confirmation/summary shows the person's name. |
 | 6 | `event-admin` | `/agent-test/form-responses/<formId>/<responseId>` for scenario 5's response; then the export button | View the response, download the CSV | The detail page shows `Name (email)`. The CSV column has `Name <email>`. |
-| 7 | `reviewer` | Assigned review for a response that has a User Lookup answer (needs the response from 5 assigned to the reviewer, or the answer added to the seeded applicant's response) | Open the review | Names are shown. Under Q3 B no email is shown. |
+| 7 | `reviewer` | Assigned review for a response that has a User Lookup answer (needs the response from 5 assigned to the reviewer, or the answer added to the seeded applicant's response) | Open the review | Each person is shown with name and email. |
 | 8 | `user`, permission | API, through the browser console with the user's token | `POST /api/v1/forms/<id>/questions/<shortTextQuestionId>/user-lookup`; then POST to a user-lookup question on a form the user can't see (e.g. a form with a visibility expression excluding them) | 404 for the non-lookup question. 403/404 for the hidden form. No names are returned. |
 
 None of these depend on email delivery, Google Docs or Stripe. Scenario 5's confirmation *email* content is covered by the Task 3 unit test, not by the browser run.
