@@ -242,6 +242,38 @@ const QuestionSettingsEditor = ({ type, settings, onChange, languages, t, includ
     );
   }
 
+  if (type === 'user-lookup') {
+    const error = minMaxError('min_users', 'max_users');
+    return (
+      <Wrapper title={t('User Lookup Settings')}>
+        <div className="flex gap-4">
+          <div className="flex-1">
+            <NumberField
+              label={t('Minimum Number of People')}
+              value={current.min_users}
+              onChange={(v) => handleChange('min_users', v)}
+              min="1"
+              placeholder={t('No minimum')}
+            />
+          </div>
+          <div className="flex-1">
+            <NumberField
+              label={t('Maximum Number of People')}
+              value={current.max_users}
+              onChange={(v) => handleChange('max_users', v)}
+              min="1"
+              placeholder={t('No maximum')}
+            />
+          </div>
+        </div>
+        {error && <p className="text-error text-xs mb-1">{error}</p>}
+        <span className="text-xs text-muted-foreground block">
+          {t('Leave maximum blank for no limit.')}
+        </span>
+      </Wrapper>
+    );
+  }
+
   return null;
 };
 

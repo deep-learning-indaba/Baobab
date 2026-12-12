@@ -152,7 +152,8 @@ export function validateForm(sections, languages, formName = {}, t) {
       const rangeChecks = [
         ['min_value', 'max_value', translate('minimum value must not exceed the maximum')],
         ['min_words', 'max_words', translate('minimum words must not exceed the maximum')],
-        ['min_referrals', 'max_referrals', translate('minimum referrals must not exceed the maximum')]
+        ['min_referrals', 'max_referrals', translate('minimum referrals must not exceed the maximum')],
+        ['min_users', 'max_users', translate('minimum number of people must not exceed the maximum')]
       ];
       rangeChecks.forEach(([minKey, maxKey, detail]) => {
         const min = settings[minKey];

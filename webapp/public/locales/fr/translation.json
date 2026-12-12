@@ -1962,5 +1962,11 @@
     "Uploading…": "Téléversement…",
     "PDF or image (PNG, JPEG, WebP, GIF).": "PDF ou image (PNG, JPEG, WebP, GIF).",
     "Only PDF or image files can be uploaded here.": "Seuls les fichiers PDF ou image peuvent être téléversés ici.",
-    "The venue map must be a PDF, PNG, JPEG, WebP or GIF file.": "Le plan du lieu doit être un fichier PDF, PNG, JPEG, WebP ou GIF."
+    "The venue map must be a PDF, PNG, JPEG, WebP or GIF file.": "Le plan du lieu doit être un fichier PDF, PNG, JPEG, WebP ou GIF.",
+    "User Lookup": "Recherche d'utilisateurs",
+    "User Lookup Settings": "Paramètres de recherche d'utilisateurs",
+    "Minimum Number of People": "Nombre minimal de personnes",
+    "Maximum Number of People": "Nombre maximal de personnes",
+    "Leave maximum blank for no limit.": "Laissez le maximum vide pour ne pas fixer de limite.",
+    "minimum number of people must not exceed the maximum": "le nombre minimal de personnes ne doit pas dépasser le maximum"
 }

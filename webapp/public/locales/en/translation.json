@@ -1963,5 +1963,11 @@
     "Uploading…": "Uploading…",
     "PDF or image (PNG, JPEG, WebP, GIF).": "PDF or image (PNG, JPEG, WebP, GIF).",
     "Only PDF or image files can be uploaded here.": "Only PDF or image files can be uploaded here.",
-    "The venue map must be a PDF, PNG, JPEG, WebP or GIF file.": "The venue map must be a PDF, PNG, JPEG, WebP or GIF file."
+    "The venue map must be a PDF, PNG, JPEG, WebP or GIF file.": "The venue map must be a PDF, PNG, JPEG, WebP or GIF file.",
+    "User Lookup": "User Lookup",
+    "User Lookup Settings": "User Lookup Settings",
+    "Minimum Number of People": "Minimum Number of People",
+    "Maximum Number of People": "Maximum Number of People",
+    "Leave maximum blank for no limit.": "Leave maximum blank for no limit.",
+    "minimum number of people must not exceed the maximum": "minimum number of people must not exceed the maximum"
 }
