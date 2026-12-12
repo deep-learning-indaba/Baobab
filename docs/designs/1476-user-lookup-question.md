@@ -1,6 +1,6 @@
 # User lookup question — Design Doc
 
-2026-12-08 · Drafted by Claude for #1476
+2026-12-08 · Drafted by Claude for #1476 · Revised 2026-12-12 (answers are stored as sent; checks moved to submit)
 
 ## 1. Summary
 
@@ -10,7 +10,7 @@ The new form system gets a **User lookup** question type (`user-lookup`). The pe
 
 - Form creators can add a `user-lookup` question to any new-system form (application, review, registration, generic), with optional minimum and maximum counts.
 - Respondents enter emails one at a time, see the matching account's name, and add or remove people.
-- The server resolves and checks every selected person, both when a draft is saved and when the response is submitted. The client can't plant arbitrary user ids or names in an answer.
+- The frontend builds the answer from the lookup results, and drafts save it as sent, like every other question type. On submit the server checks every selected person against their account, so a submitted answer can't name an account that doesn't match.
 - Answers display as names with emails everywhere answers are shown: response detail, the review panel, the pre-submit summary, confirmation emails and CSV/Sheet export.
 - The lookup endpoint is scoped to one question the caller is allowed to answer, and it is rate-limited per user.
 
@@ -58,7 +58,7 @@ The new form system gets a **User lookup** question type (`user-lookup`). The pe
 
 Both settings are optional integers ≥ 1, with `min_users ≤ max_users`. If `max_users` is absent, there's no limit. "At least one" comes from `is_required`, so `min_users` only matters above 1.
 
-**Answer value**: a JSON array, written only by the server (see Save normalisation):
+**Answer value**: a JSON array, built by the renderer from the lookup results and saved as sent:
 
 ```json
 [
@@ -67,7 +67,7 @@ Both settings are optional integers ≥ 1, with `min_users ≤ max_users`. If `m
 ]
 ```
 
-Names are a snapshot taken when the person is added. This means every display path (emails, export, review serialiser, frontend) can render the answer without another query, as `multi-file` does. `user_id` is the stable key for any future feature.
+`email` is the trimmed address the respondent typed, and the names come from the lookup response. Names are a snapshot taken when the person is added. This means every display path (emails, export, review serialiser, frontend) can render the answer without another query, as `multi-file` does. `user_id` is the stable key for any future feature.
 
 `answer_is_blank` treats `'[]'` as blank for `user-lookup`. Add `JSON_LIST_QUESTION_TYPES = ('user-lookup',)` beside `BOOLEAN_QUESTION_TYPES`.
 
@@ -115,27 +115,24 @@ The checks run in this order:
 
 The 200 response doesn't echo the email (the client already has it) and contains no other profile fields: no title, affiliation or country.
 
-**Save normalisation** (`FormResponseAPI.post` and `.put`). For every answer whose question is `user-lookup`, a new helper `normalise_user_lookup_answer(question, raw_value, previous_value, caller_id, organisation_id)` in `forms/user_lookup.py` does the following:
+**Save.** `FormResponseAPI.post` and `.put` have no `user-lookup` handling. They store the value as sent, like every other type. The lookup endpoint is the only code that turns an email into a name, so a crafted save can't reveal anything: whatever the client writes is what it reads back. A crafted value can still name the wrong person or carry a made-up name, and submit validation catches that.
 
-- Parses `raw_value` as a JSON list. Only `email` is read from each entry; client-supplied `user_id`/names are ignored. An empty string or `[]` stores `'[]'`.
-- Takes entries whose email (case-insensitive) is already in `previous_value` from the stored answer as they are, with no lookup and no rate-limit cost. This keeps autosave cheap.
-- Resolves each new email with `resolve_lookup_user` and records a `UserLookupAttempt`. It applies the same rate limit (429) and the same self rule as the lookup endpoint. Without this, the save + GET endpoints would bypass the lookup endpoint's limits.
-- Drops duplicate `user_id`s.
-- Rejects the whole request with `400 {'error': 'Invalid answer', 'details': [{'question_id', 'error': 'user_not_found'|'self_not_allowed'}]}` if any new email doesn't resolve. The renderer only adds resolved people, so this only fires for a tampered client or an account deleted between lookup and save.
-- Stores the canonical JSON with server-side `user_id`, `email`, `firstname` and `lastname`.
+`max_users` and the other checks below aren't enforced at save time, so a draft can sit over the limit after an admin lowers it.
 
-`max_users` is **not** enforced at save time, so that a draft can sit over the limit after an admin lowers it. Submit enforces it.
-
-**Submit validation** (`FormAnswer.validate`): a new `user-lookup` branch adds three `ValidationError` members.
+**Submit validation** (`FormAnswer.validate`, which already branches per type): the `user-lookup` branch adds five `ValidationError` members. It loads all the answer's accounts in one query.
 
 | Check | Error |
 | --- | --- |
-| Value is not a JSON list of objects with integer `user_id` | `invalid_user` |
-| Any `user_id` is no longer an active, verified, non-deleted user of the organisation | `invalid_user` |
+| Value is not a JSON list of objects, each with an integer `user_id` and a string `email` | `invalid_user` |
+| The same `user_id` appears twice | `invalid_user` |
+| Any `user_id` is not an active, verified, non-deleted user of the event's organisation | `invalid_user` |
+| An entry's `email` doesn't equal its account's email (case-insensitive, trimmed) | `invalid_user` |
+| An entry's `firstname`/`lastname` don't equal the account's current names (Q4) | `user_details_changed` |
+| Any `user_id` is the response's own `user_id` | `self_not_allowed` |
 | `len < settings.min_users` | `too_few_users` |
 | `len > settings.max_users` | `too_many_users` |
 
-Re-checking at submit catches accounts deleted after they were added.
+These checks also catch accounts deleted or changed after they were added. Submit returns only the error code, never the account's real details, so it doesn't leak names either. It is not rate-limited: each check answers yes/no for an id, email and name the caller already supplies, and the lookup endpoint is a cheaper way to ask.
 
 **Display**
 
@@ -185,12 +182,12 @@ Re-checking at submit catches accounts deleted after they were added.
   - *already added*: "This person has already been added." (checked on the client before any request);
   - *rate limited*: "Too many lookups. Please wait a while and try again."
 - When `max_users` is reached, the input is hidden and replaced by "Maximum number of people reached". It comes back when a chip is removed.
-- The value passed to `onChange` is the JSON string of `[{user_id, email, firstname, lastname}]`, so autosave works unchanged. The server replaces it with its own canonical copy.
+- The value passed to `onChange` is the JSON string of `[{user_id, email, firstname, lastname}]`, built from the typed email and the lookup response, so autosave works unchanged and stores exactly this value.
 - Disabled/read-only mode shows the chips without the ✕ buttons or the input.
 - The popup is a `role="listbox"` with one `role="option"`. The input has `aria-expanded`/`aria-controls`, and status messages are in an `aria-live="polite"` region.
 - No new library. react-select 2.3 has no workable async multi-select, and this control's behaviour (exact match only, a single result) is simpler to build directly.
 
-**Client validation.** `validateAnswer` adds `too_few_users`/`too_many_users` checks, and `SERVER_ERROR_MESSAGES` maps `too_few_users`, `too_many_users`, `invalid_user`, `user_not_found` and `self_not_allowed`.
+**Client validation.** `validateAnswer` adds `too_few_users`/`too_many_users` checks, and `SERVER_ERROR_MESSAGES` maps `too_few_users`, `too_many_users`, `invalid_user`, `user_details_changed` and `self_not_allowed`.
 
 **Read-only display.**
 
@@ -201,20 +198,23 @@ Re-checking at submit catches accounts deleted after they were added.
 
 ### i18n, accessibility and edge cases
 
-New `en`/`fr` keys: "User Lookup", "User Lookup Settings", "Minimum Number of People", "Maximum Number of People", "Leave maximum blank for no limit.", "Enter an email address", "No Baobab account was found with that email address.", "You can't add yourself.", "This person has already been added.", "Too many lookups. Please wait a while and try again.", "Maximum number of people reached", "{{count}} of {{max}} people added", "Remove {{name}}", "Add", "Please add at least {{count}} people", "Please add no more than {{count}} people", "One of the selected people no longer has an account".
+New `en`/`fr` keys: "User Lookup", "User Lookup Settings", "Minimum Number of People", "Maximum Number of People", "Leave maximum blank for no limit.", "Enter an email address", "No Baobab account was found with that email address.", "You can't add yourself.", "This person has already been added.", "Too many lookups. Please wait a while and try again.", "Maximum number of people reached", "{{count}} of {{max}} people added", "Remove {{name}}", "Add", "Please add at least {{count}} people", "Please add no more than {{count}} people", "One of the selected people no longer has an account", "One of the selected people has changed their name. Remove them and add them again.".
 
 Edge cases:
 
 - An admin changes a question's type to or from `user-lookup` after answers exist. Old values become unparseable and display raw. This is the same as for any type change today, and submit validation reports `invalid_user`.
 - A person is deleted after being added. Drafts still show the snapshot name, and submit fails with `invalid_user` so the respondent removes them. Already-submitted responses keep the snapshot.
-- A user changes their email after being added. The snapshot keeps the old email. `user_id` stays correct.
+- A user changes their email or name after being added to a draft. Submit fails (`invalid_user` or `user_details_changed`) and the respondent removes and re-adds them. After submission, the snapshot keeps the old details and `user_id` stays correct.
 - Multi-language forms: names aren't translated, and the setting is per question, not per language.
 
 ## 4. Decisions
 
 - **New question type `user-lookup` rather than a setting on `short-text`**: it needs its own value shape, renderer and validation, and it matches how `multi-file` and `country` are modelled.
-- **The answer stores a server-written snapshot `[{user_id, email, firstname, lastname}]`**: every display path (emails, export, review, frontend) works without extra joins, and `user_id` keeps a stable link for later features.
-- **Emails are re-resolved on save, and client-supplied ids/names are ignored**: otherwise a crafted save followed by a GET of the response would reveal any user's name by id, bypassing the lookup endpoint.
+- **The answer stores a snapshot `[{user_id, email, firstname, lastname}]`**: every display path (emails, export, review, frontend) works without extra joins, and `user_id` keeps a stable link for later features.
+- **Save stores `user-lookup` answers as sent, with no type-specific save logic** (maintainer, PR #1477): the frontend already has the id, email and names from the lookup. Nothing on the save path turns an id or email into a name, so this opens no way round the lookup endpoint.
+- **Every selected person is checked against their account on submit** (id, organisation, status, email, names, not self, no duplicates): this is where a crafted or stale draft is caught, inside the per-type `FormAnswer.validate` that already exists.
+- **Duplicates are rejected on submit rather than collapsed**: validation doesn't rewrite answers, and the renderer never produces duplicates.
+- **The rate limit applies to the lookup endpoint only**: it is the only place a name can be learned.
 - **Exact, case-insensitive, whitespace-trimmed email match only, with a single uniform "not found"**: this is what the issue requires, and it avoids revealing *why* an account didn't match.
 - **Lookup scoped to a specific `user-lookup` question the caller can respond to (or admin)**: it can't be used as a general "who owns this email" oracle by anyone with an account.
 - **POST, not GET, for the lookup**: emails stay out of URLs and request logs.
@@ -235,6 +235,14 @@ Edge cases:
 - **Q2: A.** A `user_lookup_attempt` table, 60 lookups per user per hour.
 - **Q3: A.** Everyone who can see the answer sees name + email. There is no "reveal email" toggle.
 - **From review:** the lookup popup shows `Name (email)` rather than the name alone, so a respondent can tell the name belongs to the email they typed.
+- **From review (2026-12-12):** no save-time handling tied to one question type. The frontend sets the answer value from the lookup, and the server checks it on submit. This raises Q4.
+
+**Still open:**
+
+4. **Should submit also check that the stored names match the account?**
+   - A: Yes. Submit fails with `user_details_changed` if `firstname`/`lastname` differ from the account's current names, and the respondent removes and re-adds the person. A crafted client can't put a made-up name next to a real person's email, which reviewers and admins would otherwise read as given. The cost is a rare extra step when someone renames their profile between being added and the submit.
+   - B: No. Submit checks `user_id` and `email` only. The name shown is whatever the respondent's browser saved. Fewer submit failures, but a respondent who edits the request can show any name beside a real email.
+   - Recommendation: **A**. The point of the control is that the name shown is the account's name, and the failure case is rare and easy to fix.
 
 The original questions, for reference:
 
@@ -255,6 +263,8 @@ The original questions, for reference:
    - Recommendation: **B**. Reviewers need to know *who* was named, not how to contact them, and the issue is explicit about not leaking contact details. If you choose A, Task 3 becomes simpler.
 
 ## 6. Implementation plan
+
+Tasks 1–5 are implemented on this branch. Task 2's code follows the earlier design, which rewrote `user-lookup` answers on save. Task 6 brings it in line with the revised §3.
 
 ### Task 1: Lookup resolver, rate-limit table and lookup endpoint
 
@@ -279,23 +289,21 @@ The original questions, for reference:
   - `flask db upgrade` applies the migration on the dev DB.
 - **Tests:** a test for each acceptance bullet above in `test_user_lookup.py`. Patch `USER_LOOKUP_LIMIT` to 2 for the rate-limit test. Capture ids in `setUp()` (see CLAUDE.md on `DetachedInstanceError`).
 
-### Task 2: Save normalisation and submit validation
+### Task 2: Submit validation
 
 - **Depends on:** Task 1
-- **Files:** `api/app/forms/models.py` (`ValidationError`, `JSON_LIST_QUESTION_TYPES`, `answer_is_blank`, `FormAnswer.validate`), `api/app/forms/user_lookup.py`, `api/app/forms/api.py` (`FormResponseAPI.post`/`.put`), tests in `test_user_lookup.py` and `test_answer_validation.py`
+- **Files:** `api/app/forms/models.py` (`ValidationError`, `JSON_LIST_QUESTION_TYPES`, `answer_is_blank`, `FormAnswer.validate`), tests in `test_user_lookup.py` and `test_answer_validation.py`
 - **Change:**
-  - Add `normalise_user_lookup_answer(...)` as described in §3 "Save normalisation", and call it from POST/PUT for `user-lookup` answers before storing. On any unresolved new email, return a 400 with `details`.
-  - Add `INVALID_USER`, `TOO_FEW_USERS` and `TOO_MANY_USERS` to `ValidationError`, and a `user-lookup` branch in `FormAnswer.validate` (table in §3).
+  - Add `INVALID_USER`, `USER_DETAILS_CHANGED`, `SELF_NOT_ALLOWED`, `TOO_FEW_USERS` and `TOO_MANY_USERS` to `ValidationError`, and a `user-lookup` branch in `FormAnswer.validate` that applies the table in §3 "Submit validation".
   - Treat `'[]'` as blank for `user-lookup` in `answer_is_blank`.
+  - No change to `FormResponseAPI.post`/`.put`.
 - **Acceptance criteria:**
-  - Saving `[{"email": "ADA@x.org", "user_id": 999, "firstname": "Fake"}]` stores the real `user_id`, names and email as recorded on the matched account. The forged id and name are gone.
-  - Saving an email that matches no account returns 400, and nothing is stored for that question.
-  - Re-saving an unchanged answer writes no new `user_lookup_attempt` rows. Adding one new email writes exactly one.
-  - Saves are rejected with 429 once the caller is over the limit, but only when the save contains new emails.
-  - Duplicate people are collapsed to one entry.
-  - Submit fails with `too_many_users` when the count exceeds `max_users`, and with `too_few_users` below `min_users`. A required question with `'[]'` fails with `required`, and an optional one with `'[]'` passes.
-  - Submit fails with `invalid_user` if a selected account was deleted after saving.
-- **Tests:** each criterion above. Also check that other question types' save behaviour is unchanged (an existing `test_api.py` run stays green).
+  - A draft saved with any JSON value for a `user-lookup` question stores it unchanged and writes no `user_lookup_attempt` rows.
+  - Submit passes for entries whose `user_id`, email (any case) and names match valid accounts, within the min/max bounds.
+  - Submit fails with `invalid_user` for: an unparseable value; an entry with no integer `user_id`; a duplicate `user_id`; an unknown, deleted, inactive, unverified or other-organisation account; an email that isn't that account's email.
+  - Submit fails with `user_details_changed` when a name differs from the account's current name (Q4 A), and with `self_not_allowed` when an entry is the respondent.
+  - Submit fails with `too_many_users` above `max_users` and `too_few_users` below `min_users`. A required question with `'[]'` fails with `required`, and an optional one with `'[]'` passes.
+- **Tests:** each criterion above.
 
 ### Task 3: Display in emails, review serialisers and export
 
@@ -348,6 +356,22 @@ The original questions, for reference:
   - `pnpm run build` passes.
 - **Verification:** scenarios 2–6.
 
+### Task 6: Remove save-time normalisation
+
+- **Depends on:** Tasks 1–5 (already on the branch)
+- **Files:** `api/app/forms/api.py`, `api/app/forms/user_lookup.py`, `api/app/forms/models.py`, `api/app/forms/tests/test_user_lookup.py`, `webapp/src/pages/formRenderer/FormRenderer.js`, `webapp/public/locales/{en,fr}/translation.json`
+- **Change:**
+  - Delete `_normalise_user_lookup_answers` and its calls in `FormResponseAPI.post`/`.put`, so both store `answer_data['value']` as they do for every other type. Delete `normalise_user_lookup_answer` from `user_lookup.py`. Keep `resolve_lookup_user`, `is_rate_limited`, `record_attempt` and `format_user_lookup_entries`.
+  - Extend `FormAnswer._validate_user_lookup` to the revised Task 2 rules: string `email` required, duplicates rejected, email must match the account, names must match (`user_details_changed`), the respondent (`self.response.user_id`) rejected with `self_not_allowed`. Add the two new `ValidationError` members.
+  - Frontend: check `FormUserLookup` builds each entry from the trimmed typed email and the lookup's `user_id`/`firstname`/`lastname` (it should already). Map `user_details_changed` and `self_not_allowed` in `SERVER_ERROR_MESSAGES`, and drop the `user_not_found` mapping if nothing but the lookup endpoint returns it. Add the new message to `en`/`fr`.
+- **Acceptance criteria:**
+  - No `user-lookup` code remains on the save path: `grep -n user_lookup api/app/forms/api.py` shows only the lookup endpoint and the export/display helpers.
+  - The save tests in `test_user_lookup.py` that expect rewriting, 400s, attempt rows or 429s on save are replaced by one test that a save stores the value unchanged and writes no attempts.
+  - Task 2's acceptance criteria all pass.
+  - `pnpm run build` passes.
+- **Tests:** the Task 2 tests; the full `app/forms` module stays green.
+- **Verification:** scenarios 3, 5 and 9.
+
 ## 7. Verification scenarios
 
 Data the seed doesn't provide: before scenario 2, the event admin adds a section to the `agent-test` application form (or a new generic form) with a **User Lookup** question, settings `min_users = 1`, `max_users = 2`, and required. Scenario 1 creates it.
@@ -362,6 +386,7 @@ Data the seed doesn't provide: before scenario 2, the event admin adds a section
 | 6 | `event-admin` | `/agent-test/form-responses/<formId>/<responseId>` for scenario 5's response; then the export button | View the response, download the CSV | The detail page shows `Name (email)`. The CSV column has `Name <email>`. |
 | 7 | `reviewer` | Assigned review for a response that has a User Lookup answer (needs the response from 5 assigned to the reviewer, or the answer added to the seeded applicant's response) | Open the review | Each person is shown with name and email. |
 | 8 | `user`, permission | API, through the browser console with the user's token | `POST /api/v1/forms/<id>/questions/<shortTextQuestionId>/user-lookup`; then POST to a user-lookup question on a form the user can't see (e.g. a form with a visibility expression excluding them) | 404 for the non-lookup question. 403/404 for the hidden form. No names are returned. |
+| 9 | `user`, negative | Same form, browser console with the user's token | Save a draft whose user-lookup value is `[{"user_id": <reviewer id>, "email": "claude-reviewer@baobab.test", "firstname": "Fake", "lastname": "Name"}]` through `PUT /api/v1/forms/<id>/responses` (the draft's `response_id` in the body), then submit from the UI | The save succeeds and stores the value as sent. Submit fails, and the field shows the translated "changed their name" message. |
 
 None of these depend on email delivery, Google Docs or Stripe. Scenario 5's confirmation *email* content is covered by the Task 3 unit test, not by the browser run.
 
