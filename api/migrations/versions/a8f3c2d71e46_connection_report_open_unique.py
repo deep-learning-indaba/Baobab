@@ -1,14 +1,14 @@
 """Allow at most one open connection_report per reporter, reported user, event and category.
 
 Revision ID: a8f3c2d71e46
-Revises: 2d9a64c8f135
-Create Date: 2026-11-20 10:00:00.000000
+Revises: cff19cf88290
+Create Date: 2026-12-12 13:40:00.000000
 
 """
 
 # revision identifiers, used by Alembic.
 revision = 'a8f3c2d71e46'
-down_revision = '2d9a64c8f135'
+down_revision = 'cff19cf88290'
 
 from alembic import op
 import sqlalchemy as sa
