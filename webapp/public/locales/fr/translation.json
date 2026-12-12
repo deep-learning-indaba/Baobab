@@ -1011,7 +1011,6 @@
     "Show advanced options": "Afficher les options avancées",
     "Show all countries": "Afficher tous les pays",
     "Show attendees who are already checked-in": "Afficher les participants déjà enregistrés",
-    "Show my profile to other attendees": "Montrer mon profil aux autres participants",
     "Show this item only when a single question meets a condition": "Afficher cet élément uniquement lorsqu'une seule question remplit une condition",
     "Show this when": "Afficher ceci lorsque",
     "Sign In": "Connexion",
@@ -2030,5 +2029,10 @@
     "Uploading…": "Téléversement…",
     "PDF or image (PNG, JPEG, WebP, GIF).": "PDF ou image (PNG, JPEG, WebP, GIF).",
     "Only PDF or image files can be uploaded here.": "Seuls les fichiers PDF ou image peuvent être téléversés ici.",
-    "The venue map must be a PDF, PNG, JPEG, WebP or GIF file.": "Le plan du lieu doit être un fichier PDF, PNG, JPEG, WebP ou GIF."
+    "The venue map must be a PDF, PNG, JPEG, WebP or GIF file.": "Le plan du lieu doit être un fichier PDF, PNG, JPEG, WebP ou GIF.",
+    "Who can see my profile": "Qui peut voir mon profil",
+    "Hidden": "Masqué",
+    "Other attendees": "Les autres participants",
+    "Other attendees and the public website": "Les autres participants et le site web public",
+    "The public website lists only organisers. It shows your photo, pronouns, affiliation, country and LinkedIn.": "Le site web public ne liste que les organisateurs. Il affiche votre photo, vos pronoms, votre affiliation, votre pays et votre LinkedIn."
 }

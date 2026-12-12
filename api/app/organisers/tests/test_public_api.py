@@ -108,6 +108,20 @@ class PublicOrganisersApiTest(OrganiserApiTestBase):
             'linkedin': None})
         self.assertEqual([m['profile'] for m in members[1:]], [None, None, None])
 
+    def test_profile_follows_the_choice_saved_on_my_profile(self):
+        self.person('p@x.com', self.committee(), self.role())
+        header = dict(self.get_auth_header_for('p@x.com'), **{'Content-Type': 'application/json'})
+
+        def save(visibility):
+            body = {'visibility': visibility, 'affiliation': 'Uni', 'country': 'Ghana'}
+            response = self.app.put('/api/v1/profile', data=json.dumps(body), headers=header)
+            self.assertEqual(response.status_code, 200)
+
+        save('public')
+        self.assertEqual(self.members()[0]['profile']['affiliation'], 'Uni')
+        save('community')
+        self.assertIsNone(self.members()[0]['profile'])
+
     def test_photo_url_only_for_file_ids(self):
         committee_id = self.committee()
         role_id = self.role()

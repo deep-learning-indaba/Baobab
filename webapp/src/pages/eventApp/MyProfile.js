@@ -416,18 +416,43 @@ function MyProfile(props) {
           </div>
         </div>
 
-        <div className="flex items-center gap-3">
-          <input
-            id="visibility-toggle"
-            type="checkbox"
-            className="rounded"
-            checked={visibility === 'community'}
-            onChange={function(e) { setVisibility(e.target.checked ? 'community' : 'hidden'); }}
-          />
-          <label htmlFor="visibility-toggle" className="text-sm text-foreground">
-            {t('Show my profile to other attendees')}
+        <fieldset className="space-y-2">
+          <legend className="block text-sm font-medium text-foreground mb-1">{t('Who can see my profile')}</legend>
+          <label className="flex items-center gap-2 text-sm text-foreground">
+            <input
+              type="radio"
+              name="profile-visibility"
+              checked={visibility === 'hidden'}
+              onChange={function() { setVisibility('hidden'); }}
+            />
+            {t('Hidden')}
           </label>
-        </div>
+          <label className="flex items-center gap-2 text-sm text-foreground">
+            <input
+              type="radio"
+              name="profile-visibility"
+              checked={visibility === 'community'}
+              onChange={function() { setVisibility('community'); }}
+            />
+            {t('Other attendees')}
+          </label>
+          <label className="flex items-start gap-2 text-sm text-foreground">
+            <input
+              type="radio"
+              name="profile-visibility"
+              className="mt-1"
+              checked={visibility === 'public'}
+              onChange={function() { setVisibility('public'); }}
+              aria-describedby="profile-visibility-public-hint"
+            />
+            <span>
+              {t('Other attendees and the public website')}
+              <span id="profile-visibility-public-hint" className="block text-foreground/60">
+                {t('The public website lists only organisers. It shows your photo, pronouns, affiliation, country and LinkedIn.')}
+              </span>
+            </span>
+          </label>
+        </fieldset>
       </div>
 
       {error && <div className="alert alert-danger">{error}</div>}

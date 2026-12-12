@@ -117,6 +117,23 @@ class ProfileAPITest(ApiTestCase):
         data = json.loads(response.data)
         self.assertEqual(data['visibility'], 'hidden')
 
+    def test_update_visibility_to_public_and_back(self):
+        self.seed_static_data()
+        header = self.get_auth_header_for('guest@test.com')
+        for visibility in ('public', 'community'):
+            response = self._put_profile({'visibility': visibility})
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(json.loads(response.data)['visibility'], visibility)
+            response = self.app.get('/api/v1/profile?event_id={}'.format(self.event_id), headers=header)
+            self.assertEqual(json.loads(response.data)['visibility'], visibility)
+
+    def test_unknown_visibility_is_ignored(self):
+        self.seed_static_data()
+        self._put_profile({'visibility': 'public'})
+        response = self._put_profile({'visibility': 'everyone'})
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(json.loads(response.data)['visibility'], 'public')
+
     PHOTO_ID = 'a' * 32
 
     def _put_profile(self, payload):
@@ -302,6 +319,31 @@ class ProfileAPITest(ApiTestCase):
         user_ids = [p['user_id'] for p in data]
         self.assertIn(self.guest_id, user_ids)
         self.assertNotIn(second_guest_id, user_ids)
+
+    def test_public_profiles_are_visible_to_attendees(self):
+        self.seed_static_data()
+        second_guest_id = self.add_user('guest2@test.com', 'Second', 'Guest').id
+        db.session.add(Offer(
+            user_id=second_guest_id,
+            event_id=self.event_id,
+            offer_date=datetime.now(),
+            expiry_date=datetime.now() + timedelta(days=15),
+            payment_required=False,
+            candidate_response=True,
+        ))
+        db.session.add(MemberProfile(user_id=second_guest_id, visibility='public', headline='Hi'))
+        db.session.commit()
+
+        header = self.get_auth_header_for('guest@test.com')
+        response = self.app.get('/api/v1/profile/list?event_id={}'.format(self.event_id), headers=header)
+        self.assertIn(second_guest_id, [p['user_id'] for p in json.loads(response.data)])
+        response = self.app.get(
+            '/api/v1/profile/view?event_id={}&user_id={}'.format(self.event_id, second_guest_id),
+            headers=header,
+        )
+        data = json.loads(response.data)
+        self.assertEqual(data['headline'], 'Hi')
+        self.assertFalse(data.get('hidden', False))
 
     def test_view_another_profile(self):
         self.seed_static_data()

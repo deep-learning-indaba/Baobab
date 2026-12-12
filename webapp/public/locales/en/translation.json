@@ -1012,7 +1012,6 @@
     "Show advanced options": "Show advanced options",
     "Show all countries": "Show all countries",
     "Show attendees who are already checked-in": "Show attendees who are already checked-in",
-    "Show my profile to other attendees": "Show my profile to other attendees",
     "Show this item only when a single question meets a condition": "Show this item only when a single question meets a condition",
     "Show this when": "Show this when",
     "Sign In": "Sign In",
@@ -2031,5 +2030,10 @@
     "Uploading…": "Uploading…",
     "PDF or image (PNG, JPEG, WebP, GIF).": "PDF or image (PNG, JPEG, WebP, GIF).",
     "Only PDF or image files can be uploaded here.": "Only PDF or image files can be uploaded here.",
-    "The venue map must be a PDF, PNG, JPEG, WebP or GIF file.": "The venue map must be a PDF, PNG, JPEG, WebP or GIF file."
+    "The venue map must be a PDF, PNG, JPEG, WebP or GIF file.": "The venue map must be a PDF, PNG, JPEG, WebP or GIF file.",
+    "Who can see my profile": "Who can see my profile",
+    "Hidden": "Hidden",
+    "Other attendees": "Other attendees",
+    "Other attendees and the public website": "Other attendees and the public website",
+    "The public website lists only organisers. It shows your photo, pronouns, affiliation, country and LinkedIn.": "The public website lists only organisers. It shows your photo, pronouns, affiliation, country and LinkedIn."
 }

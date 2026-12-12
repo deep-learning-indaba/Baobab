@@ -121,7 +121,7 @@ class ProfileAPI(restful.Resource):
         elif photo_url:
             profile.photo_url = photo_url
             profile.photo_removed_at = None
-        if args['visibility'] in ('community', 'hidden'):
+        if args['visibility'] in ('hidden', 'community', 'public'):
             profile.visibility = args['visibility']
 
         db.session.commit()
