@@ -180,7 +180,7 @@ export function hasChoiceOptions(type) {
 
 export function hasPlaceholder(type) {
   if (!type) return false;
-  return ['short-text', 'long-text', 'markdown', 'numeric', 'combobox', 'multi-file', 'country'].includes(type);
+  return ['short-text', 'long-text', 'markdown', 'numeric', 'combobox', 'multi-file', 'country', 'user-lookup'].includes(type);
 }
 
 export function hasValidation(type) {
@@ -190,7 +190,7 @@ export function hasValidation(type) {
 
 export function hasTypeSettings(type) {
   if (!type) return false;
-  return ['file', 'multi-file', 'numeric', 'radio', 'short-text', 'long-text', 'markdown'].includes(type);
+  return ['file', 'multi-file', 'numeric', 'radio', 'short-text', 'long-text', 'markdown', 'user-lookup'].includes(type);
 }
 
 export function isDisplayOnly(type) {
@@ -207,7 +207,8 @@ const SETTINGS_KEYS_BY_TYPE = {
   'long-text': ['min_words', 'max_words'],
   markdown: ['min_words', 'max_words'],
   reference: ['min_referrals', 'max_referrals'],
-  country: ['countryOptions']
+  country: ['countryOptions'],
+  'user-lookup': ['min_users', 'max_users']
 };
 
 /**

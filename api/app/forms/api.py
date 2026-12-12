@@ -22,6 +22,7 @@ from app.forms.review_serializers import review_status, serialize_review
 from app.forms.stats import count_unallocated_reviews
 from app.forms import system as form_system
 from app.forms import lifecycle as form_lifecycle
+from app.forms import user_lookup
 from app.forms.mixins import (
     apply_form_type_defaults, validate_form_type_constraints,
     form_admin_required, verify_form_event, is_admin_of_form,
@@ -187,6 +188,9 @@ def serialize_form(form, language='en', include_inactive=False):
     }
 
 
+EMAIL_SHAPE = re.compile(r'^[^@\s]+@[^@\s]+\.[^@\s]+$')
+
+
 def _error(message, status):
     """Build an error response carrying both conventional keys.
 
@@ -238,6 +242,56 @@ def _get_question_ids_for_form(form_id):
             FormQuestion.is_active == True  # noqa: E712
         ).all()
     }
+
+
+def _normalise_user_lookup_answers(form, answers, caller_id, response_id=None):
+    """Canonicalise every user-lookup answer in a save request.
+
+    The caller is the response owner, since POST and PUT only act on the
+    caller's own response. Returns `({answer index: canonical value}, None)`,
+    or `(None, error response)` when nothing may be written. Lookup attempts
+    are committed even when the save is rejected, so failed saves still count
+    against the rate limit.
+    """
+    question_types = {
+        row[0]: row[1]
+        for row in db.session.query(FormQuestion.id, FormQuestion.type).filter(
+            FormQuestion.form_id == form.id,
+            FormQuestion.is_active == True  # noqa: E712
+        ).all()
+    }
+    organisation_id = form.event.organisation_id
+    values = {}
+    details = []
+    error_response = None
+    for index, answer_data in enumerate(answers):
+        question_id = answer_data['question_id']
+        if question_types.get(question_id) != 'user-lookup':
+            continue
+        previous = None
+        if response_id is not None:
+            existing = db.session.query(FormAnswer).filter_by(
+                response_id=response_id, question_id=question_id, is_active=True
+            ).first()
+            previous = existing.value if existing else None
+        value, error = user_lookup.normalise_user_lookup_answer(
+            None, answer_data['value'], previous, caller_id, organisation_id)
+        if error == 'rate_limited':
+            error_response = ({
+                'error': 'rate_limited',
+                'message': 'Too many lookups. Please wait a while and try again.'
+            }, 429)
+            break
+        if error:
+            details.append({'question_id': question_id, 'error': error})
+        else:
+            values[index] = value
+    if error_response is None and details:
+        error_response = ({'error': 'Invalid answer', 'details': details}, 400)
+    if error_response:
+        db.session.commit()
+        return None, error_response
+    return values, None
 
 
 def _get_response_for_event(response_id, form_id, event_id):
@@ -853,6 +907,66 @@ class FormStructureAPI(restful.Resource):
             return errors.DB_NOT_AVAILABLE
 
 
+class FormQuestionUserLookupAPI(restful.Resource):
+    """Confirm that an exact email belongs to an account, for a user-lookup question."""
+
+    @auth_required
+    def post(self, form_id, question_id):
+        try:
+            form = db.session.query(Form).filter_by(id=form_id).first()
+            if not form:
+                return errors.FORM_NOT_FOUND
+            question = db.session.query(FormQuestion).filter_by(
+                id=question_id, form_id=form_id, is_active=True, type='user-lookup'
+            ).first()
+            if not question:
+                return _error('Question not found', 404)
+
+            user_id = g.current_user['id']
+            if not is_admin_of_form(form):
+                if not form.is_active:
+                    return errors.FORM_NOT_FOUND
+                if not form.is_open:
+                    return errors.APPLICATIONS_CLOSED
+                if form.visibility_expression:
+                    if not VisibilityEvaluator.check_form_visibility(form, user_id, form.event_id):
+                        return _error('You do not have permission to access this form', 403)
+                access_error = form_lifecycle.check_can_respond(form, user_id, creating=False)
+                if access_error:
+                    return access_error
+
+            args = request.get_json(silent=True) or {}
+            email = args.get('email')
+            email = email.strip() if isinstance(email, str) else ''
+            if not email or len(email) > 255 or not EMAIL_SHAPE.match(email):
+                return {'error': 'invalid_email'}, 400
+
+            if user_lookup.is_rate_limited(user_id):
+                return {
+                    'error': 'rate_limited',
+                    'message': 'Too many lookups. Please wait a while and try again.'
+                }, 429
+            user_lookup.record_attempt(user_id)
+            db.session.commit()
+
+            match = user_lookup.resolve_lookup_user(email, form.event.organisation_id)
+            if match and match.id == user_id:
+                return {'error': 'self_not_allowed'}, 400
+            if not match:
+                return {'error': 'user_not_found'}, 404
+            return {
+                'user_id': match.id,
+                'firstname': match.firstname,
+                'lastname': match.lastname,
+            }, 200
+
+        except Exception as e:
+            LOGGER.error(f"Error looking up user for form {form_id}: {str(e)}")
+            LOGGER.error(traceback.format_exc())
+            db.session.rollback()
+            return errors.DB_NOT_AVAILABLE
+
+
 class FormResponseAPI(restful.Resource):
     """Form response management"""
     
@@ -910,6 +1024,11 @@ class FormResponseAPI(restful.Resource):
                         'response_id': existing_review.id
                     }, 400
 
+            lookup_values, lookup_error = _normalise_user_lookup_answers(
+                form, args.get('answers', []), user_id)
+            if lookup_error:
+                return lookup_error
+
             # Create new response
             language = form.event.resolve_language(args.get('language'))
             response = FormResponse(
@@ -924,9 +1043,9 @@ class FormResponseAPI(restful.Resource):
             # Add answers
             if 'answers' in args:
                 valid_question_ids = _get_question_ids_for_form(form_id)
-                for answer_data in args['answers']:
+                for index, answer_data in enumerate(args['answers']):
                     question_id = answer_data['question_id']
-                    value = answer_data['value']
+                    value = lookup_values.get(index, answer_data['value'])
 
                     # Only accept answers to this form's own active questions -
                     # the FK alone would happily let a caller write answers
@@ -1001,12 +1120,17 @@ class FormResponseAPI(restful.Resource):
             # would be excluded from review, with nothing telling them so.
             # Withdrawal is the explicit way to retract a submission.
 
+            lookup_values, lookup_error = _normalise_user_lookup_answers(
+                form, args.get('answers', []), user_id, response.id)
+            if lookup_error:
+                return lookup_error
+
             # Update answers
             if 'answers' in args:
                 valid_question_ids = _get_question_ids_for_form(form_id)
-                for answer_data in args['answers']:
+                for index, answer_data in enumerate(args['answers']):
                     question_id = answer_data['question_id']
-                    value = answer_data['value']
+                    value = lookup_values.get(index, answer_data['value'])
 
                     if question_id not in valid_question_ids:
                         return {
@@ -1422,7 +1546,7 @@ def _form_name(form, language):
 
 
 def _build_export_columns(form, language):
-    """Ordered [{question_id, header, options}] for every active,
+    """Ordered [{question_id, header, type, options}] for every active,
     answerable question on `form`, used as the CSV/Sheet columns."""
     questions = [
         question
@@ -1450,7 +1574,8 @@ def _build_export_columns(form, language):
         if translation and translation.options:
             for option in translation.options:
                 options_by_value[option.get('value')] = option.get('label', option.get('value'))
-        columns.append({'question_id': question.id, 'header': header, 'options': options_by_value})
+        columns.append({'question_id': question.id, 'header': header,
+                        'type': question.type, 'options': options_by_value})
     return columns
 
 
@@ -1479,7 +1604,11 @@ def _build_export_row(response, user, columns, answers_by_response):
     ]
     answers = answers_by_response.get(response.id, {})
     for column in columns:
-        row.append(_format_export_answer(answers.get(column['question_id']), column['options']))
+        value = answers.get(column['question_id'])
+        if column.get('type') == 'user-lookup' and value is not None:
+            row.append(user_lookup.format_user_lookup_entries(value, ' ; '))
+        else:
+            row.append(_format_export_answer(value, column['options']))
     return row
 
 

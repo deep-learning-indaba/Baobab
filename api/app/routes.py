@@ -186,6 +186,8 @@ rest_api.add_resource(profiles_api.ProfileViewAPI, '/api/v1/profile/view')
 rest_api.add_resource(profiles_api.ProfileListAPI, '/api/v1/profile/list')
 rest_api.add_resource(profiles_api.ProfileInterestsAPI, '/api/v1/profile/interests')
 rest_api.add_resource(profiles_api.ConsentAPI, '/api/v1/consent')
+rest_api.add_resource(forms_api.FormQuestionUserLookupAPI,
+    '/api/v1/forms/<int:form_id>/questions/<int:question_id>/user-lookup')
 rest_api.add_resource(forms_api.FormResponseSubmitAPI, '/api/v1/forms/<int:form_id>/responses/<int:response_id>/submit')
 rest_api.add_resource(forms_api.FormResponseWithdrawAPI, '/api/v1/forms/<int:form_id>/responses/<int:response_id>/withdraw')
 rest_api.add_resource(forms_api.FormResponseListAdminAPI, '/api/v1/forms/<int:form_id>/responses/admin')

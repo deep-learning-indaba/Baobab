@@ -1,6 +1,7 @@
 from datetime import datetime
 from sqlalchemy import select
 from sqlalchemy.orm import column_property
+import json
 import re
 import enum
 from typing import Tuple, Optional
@@ -210,6 +211,9 @@ class ValidationError(str, enum.Enum):
     NOT_A_NUMBER = 'not_a_number'
     TOO_FEW_WORDS = 'too_few_words'
     TOO_MANY_WORDS = 'too_many_words'
+    INVALID_USER = 'invalid_user'
+    TOO_FEW_USERS = 'too_few_users'
+    TOO_MANY_USERS = 'too_many_users'
 
 
 # Multi-value answers (checkboxes, multi-select) are stored as a single Text
@@ -218,6 +222,9 @@ MULTI_VALUE_SEPARATOR = ' ; '
 
 # Types whose stored value is a boolean-ish string rather than free text.
 BOOLEAN_QUESTION_TYPES = ('single-checkbox',)
+
+# Types whose stored value is a JSON list; an empty list is no answer.
+JSON_LIST_QUESTION_TYPES = ('user-lookup',)
 
 # Types that render no input at all, so they can never carry an answer and
 # must never be treated as required.
@@ -240,6 +247,8 @@ def answer_is_blank(question_type, value):
         return True
     if question_type in BOOLEAN_QUESTION_TYPES:
         return stripped.lower() in ('false', '0', 'no')
+    if question_type in JSON_LIST_QUESTION_TYPES:
+        return stripped == '[]'
     return False
 
 
@@ -725,6 +734,9 @@ class FormAnswer(db.Model):
                 if max_words is not None and words > int(max_words):
                     return False, ValidationError.TOO_MANY_WORDS
 
+        if question.type == 'user-lookup':
+            return self._validate_user_lookup(question, settings)
+
         if not translation:
             LOGGER.warning(f"No translation found for question {question.id} in language {language}")
             return True, None
@@ -750,6 +762,43 @@ class FormAnswer(db.Model):
 
         return True, None
 
+    def _validate_user_lookup(self, question, settings) -> Tuple[bool, Optional[ValidationError]]:
+        from app.users.models import AppUser
+
+        try:
+            entries = json.loads(self.value)
+        except (TypeError, ValueError):
+            return False, ValidationError.INVALID_USER
+        if not isinstance(entries, list):
+            return False, ValidationError.INVALID_USER
+
+        user_ids = set()
+        for entry in entries:
+            user_id = entry.get('user_id') if isinstance(entry, dict) else None
+            if not isinstance(user_id, int) or isinstance(user_id, bool):
+                return False, ValidationError.INVALID_USER
+            user_ids.add(user_id)
+
+        if user_ids:
+            organisation_id = question.form.event.organisation_id
+            valid_count = db.session.query(AppUser).filter(
+                AppUser.id.in_(user_ids),
+                AppUser.organisation_id == organisation_id,
+                AppUser.active == True,  # noqa: E712
+                AppUser.is_deleted == False,  # noqa: E712
+                AppUser.verified_email == True  # noqa: E712
+            ).count()
+            if valid_count != len(user_ids):
+                return False, ValidationError.INVALID_USER
+
+        min_users = settings.get('min_users')
+        max_users = settings.get('max_users')
+        if min_users is not None and len(entries) < int(min_users):
+            return False, ValidationError.TOO_FEW_USERS
+        if max_users is not None and len(entries) > int(max_users):
+            return False, ValidationError.TOO_MANY_USERS
+        return True, None
+
 
 class FormResponseTag(db.Model):
     """Tag applied to a FormResponse (application response)."""
@@ -770,3 +819,15 @@ class FormResponseTag(db.Model):
     def __init__(self, form_response_id, tag_id):
         self.form_response_id = form_response_id
         self.tag_id = tag_id
+
+
+class UserLookupAttempt(db.Model):
+    """One lookup made through a user-lookup question; counted to rate-limit lookups."""
+    __tablename__ = 'user_lookup_attempt'
+
+    id = db.Column(db.Integer(), primary_key=True)
+    user_id = db.Column(db.Integer(), db.ForeignKey('app_user.id'), nullable=False, index=True)
+    created_at = db.Column(db.DateTime(), nullable=False, default=datetime.utcnow, index=True)
+
+    def __init__(self, user_id):
+        self.user_id = user_id

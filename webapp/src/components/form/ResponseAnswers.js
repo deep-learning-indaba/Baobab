@@ -48,6 +48,29 @@ export function AnswerValue({ question, answer, language, emptyText }) {
     return <span className="text-muted-foreground italic">{t('No files uploaded')}</span>;
   }
 
+  if (type === 'user-lookup') {
+    let people = null;
+    try { people = JSON.parse(value); } catch (_) { people = null; }
+    if (Array.isArray(people)) {
+      const lines = people
+        .filter(p => p && typeof p === 'object')
+        .map(p => {
+          const name = [p.firstname, p.lastname].filter(Boolean).join(' ');
+          if (!p.email) return name;
+          return name ? `${name} (${p.email})` : p.email;
+        })
+        .filter(Boolean);
+      if (lines.length > 0) {
+        return (
+          <div className="space-y-1">
+            {lines.map((line, index) => <div key={index}>{line}</div>)}
+          </div>
+        );
+      }
+      return <span className="text-muted-foreground italic">{emptyText || t('No answer provided.')}</span>;
+    }
+  }
+
   // Option labels rather than stored values, Yes/No for checkboxes.
   const formatted = formatAnswerForDisplay(question, value, language, t);
   if (formatted !== null && formatted !== value) {
