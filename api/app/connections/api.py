@@ -3,6 +3,7 @@ from datetime import datetime
 from flask import g, request
 import flask_restful as restful
 from flask_restful import reqparse
+from sqlalchemy.exc import IntegrityError
 
 from app import db, LOGGER
 from app.engagement.models import EngagementEvent
@@ -15,6 +16,8 @@ from app.attendance.repository import AttendanceRepository, QRTokenRepository
 from app.profiles.repository import ProfileRepository
 from app.invitedGuest.repository import InvitedGuestRepository
 from app.users.repository import UserRepository
+from app.users.models import AppUser
+from app.profiles.models import MemberProfile
 from app.events.repository import EventRepository
 
 
@@ -302,7 +305,17 @@ class ConnectionReportAPI(restful.Resource):
             return errors.FORBIDDEN
 
         reports = ConnectionRepository.list_open_reports(event_id)
-        return [_serialize_report(r) for r in reports], 200
+        user_ids = set()
+        for r in reports:
+            user_ids.add(r.reporter_user_id)
+            user_ids.add(r.reported_user_id)
+        users = {}
+        profiles = {}
+        if user_ids:
+            users = {u.id: u for u in db.session.query(AppUser).filter(AppUser.id.in_(user_ids)).all()}
+            profiles = {p.user_id: p for p in db.session.query(MemberProfile).filter(
+                MemberProfile.user_id.in_(user_ids)).all()}
+        return [_serialize_report(r, users, profiles) for r in reports], 200
 
     @auth_required
     def post(self):
@@ -337,10 +350,19 @@ class ConnectionReportAPI(restful.Resource):
             return {'id': existing.id, 'status': 'reported'}, 200
 
         profile = ProfileRepository.get(reported_id)
-        report = ConnectionRepository.create_report(
-            event_id, me_id, reported_id, reason, category=category,
-            reported_photo_url=profile.photo_url if profile else None)
-        report_id = report.id
+        photo_snapshot = profile.photo_url if profile else None
+        try:
+            report = ConnectionRepository.create_report(
+                event_id, me_id, reported_id, reason, category=category,
+                reported_photo_url=photo_snapshot)
+            report_id = report.id
+        except IntegrityError:
+            # A concurrent request inserted the open report first.
+            db.session.rollback()
+            existing = ConnectionRepository.get_open_report(event_id, me_id, reported_id, category)
+            if existing is None:
+                raise
+            return {'id': existing.id, 'status': 'reported'}, 200
 
         event = EventRepository.get_by_id(event_id)
         if event:
@@ -350,15 +372,11 @@ class ConnectionReportAPI(restful.Resource):
         return {'id': report_id, 'status': 'reported'}, 201
 
 
-def _report_user(user_id):
-    user = UserRepository.get_by_id(user_id)
-    profile = ProfileRepository.get(user_id)
-    return user, profile
-
-
-def _serialize_report(report):
-    reporter, reporter_profile = _report_user(report.reporter_user_id)
-    reported, reported_profile = _report_user(report.reported_user_id)
+def _serialize_report(report, users, profiles):
+    reporter = users.get(report.reporter_user_id)
+    reporter_profile = profiles.get(report.reporter_user_id)
+    reported = users.get(report.reported_user_id)
+    reported_profile = profiles.get(report.reported_user_id)
     current_photo = reported_profile.photo_url if reported_profile else None
     return {
         'report_id': report.id,
@@ -423,6 +441,9 @@ class ConnectionReportRemovePhotoAPI(restful.Resource):
         report, error = _moderated_report(event_id, report_id)
         if error:
             return error
+
+        if report.status != 'open':
+            return {'actioned_report_ids': []}, 200
 
         reported_id = report.reported_user_id
         profile = ProfileRepository.get(reported_id)

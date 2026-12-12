@@ -47,4 +47,11 @@ class ConnectionReport(db.Model):
     resolved_by_user_id = db.Column(db.Integer(), db.ForeignKey('app_user.id'), nullable=True)
     resolved_at = db.Column(db.DateTime(), nullable=True)
 
-    __table_args__ = (db.Index('ix_connection_report_event_status', 'event_id', 'status'),)
+    __table_args__ = (
+        db.Index('ix_connection_report_event_status', 'event_id', 'status'),
+        # At most one open report per reporter, reported user, event and category.
+        db.Index('uq_connection_report_open', 'event_id', 'reporter_user_id',
+                 'reported_user_id', 'category', unique=True,
+                 postgresql_where=db.text("status = 'open'"),
+                 sqlite_where=db.text("status = 'open'")),
+    )

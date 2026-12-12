@@ -138,11 +138,13 @@ class ProfileAPITest(ApiTestCase):
         profile.photo_removed_at = removed_at
         db.session.commit()
 
-    def _put_with_blob(self, payload, content_type='image/jpeg', size=1000):
+    def _put_with_blob(self, payload, content_type='image/jpeg', size=1000,
+                       header=b'\xff\xd8\xff\xe0' + b'\x00' * 12):
         with mock.patch('app.profiles.repository.storage.get_storage_bucket') as mock_bucket:
             blob = mock_bucket.return_value.blob.return_value
             blob.content_type = content_type
             blob.size = size
+            blob.download_as_bytes.return_value = header
             return self._put_profile(payload)
 
     def test_put_valid_photo_stores_and_returns_it(self):
@@ -168,6 +170,35 @@ class ProfileAPITest(ApiTestCase):
         self.assertEqual(self._stored_photo(), 'b' * 32)
         profile = db.session.query(MemberProfile).filter_by(user_id=self.guest_id).first()
         self.assertIsNone(profile.headline)
+
+    def test_put_photo_pdf_bytes_under_image_type_rejected(self):
+        self.seed_static_data()
+        self._set_photo('b' * 32)
+        response = self._put_with_blob({'photo_url': self.PHOTO_ID, 'headline': 'Changed'},
+                                       header=b'%PDF-1.7\n' + b'\x00' * 7)
+        self._assert_photo_rejected(response)
+
+    def test_put_photo_png_signature_accepted(self):
+        self.seed_static_data()
+        response = self._put_with_blob({'photo_url': self.PHOTO_ID}, content_type='image/png',
+                                       header=b'\x89PNG\r\n\x1a\n' + b'\x00' * 8)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(self._stored_photo(), self.PHOTO_ID)
+
+    def test_put_photo_webp_signature_accepted(self):
+        self.seed_static_data()
+        response = self._put_with_blob({'photo_url': self.PHOTO_ID}, content_type='image/webp',
+                                       header=b'RIFF\x10\x00\x00\x00WEBPVP8 ')
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(self._stored_photo(), self.PHOTO_ID)
+
+    def test_put_photo_riff_without_webp_rejected(self):
+        self.seed_static_data()
+        self._set_photo('b' * 32)
+        response = self._put_with_blob({'photo_url': self.PHOTO_ID, 'headline': 'Changed'},
+                                       content_type='image/webp',
+                                       header=b'RIFF\x10\x00\x00\x00WAVEfmt ')
+        self._assert_photo_rejected(response)
 
     def test_put_photo_url_rejected(self):
         self.seed_static_data()
