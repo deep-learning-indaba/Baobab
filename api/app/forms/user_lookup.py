@@ -36,6 +36,20 @@ def _parse_entries(value):
     return value if isinstance(value, list) else None
 
 
+def format_user_lookup_entries(value, separator):
+    """Each stored person as `Firstname Lastname <email>`, joined by `separator`.
+    A value that isn't a JSON list of people is returned unchanged."""
+    entries = _parse_entries(value)
+    if entries is None or not all(isinstance(e, dict) for e in entries):
+        return value
+    people = []
+    for entry in entries:
+        name = ' '.join(p for p in (entry.get('firstname'), entry.get('lastname')) if p)
+        email = entry.get('email') or ''
+        people.append('{} <{}>'.format(name, email) if name else email)
+    return separator.join(people)
+
+
 def normalise_user_lookup_answer(question, raw_value, previous_value, caller_id, organisation_id):
     """Rebuild a user-lookup answer from the emails in `raw_value`.
 

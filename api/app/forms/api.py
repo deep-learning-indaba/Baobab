@@ -1546,7 +1546,7 @@ def _form_name(form, language):
 
 
 def _build_export_columns(form, language):
-    """Ordered [{question_id, header, options}] for every active,
+    """Ordered [{question_id, header, type, options}] for every active,
     answerable question on `form`, used as the CSV/Sheet columns."""
     questions = [
         question
@@ -1574,7 +1574,8 @@ def _build_export_columns(form, language):
         if translation and translation.options:
             for option in translation.options:
                 options_by_value[option.get('value')] = option.get('label', option.get('value'))
-        columns.append({'question_id': question.id, 'header': header, 'options': options_by_value})
+        columns.append({'question_id': question.id, 'header': header,
+                        'type': question.type, 'options': options_by_value})
     return columns
 
 
@@ -1603,7 +1604,11 @@ def _build_export_row(response, user, columns, answers_by_response):
     ]
     answers = answers_by_response.get(response.id, {})
     for column in columns:
-        row.append(_format_export_answer(answers.get(column['question_id']), column['options']))
+        value = answers.get(column['question_id'])
+        if column.get('type') == 'user-lookup' and value is not None:
+            row.append(user_lookup.format_user_lookup_entries(value, ' ; '))
+        else:
+            row.append(_format_export_answer(value, column['options']))
     return row
 
 

@@ -426,3 +426,102 @@ class UserLookupSaveTest(ApiTestCase):
         answer.value = '[{"user_id": "x"}]'
         db.session.commit()
         self.assertEqual(self._error_of(self._submit(response_id)), 'invalid_user')
+
+
+class UserLookupDisplayTest(ApiTestCase):
+    """How stored user-lookup answers render in emails, review views and exports."""
+
+    PEOPLE = [
+        {'user_id': 1, 'email': 'ada@example.org', 'firstname': 'Ada', 'lastname': 'Lovelace'},
+        {'user_id': 2, 'email': 'alan@example.org', 'firstname': 'Alan', 'lastname': 'Turing'},
+    ]
+
+    def setUp(self):
+        super().setUp()
+        self.event_id = self.add_event(key='LOOKUPDISP', uses_new_forms=True).id
+        self.admin_id = self.add_user('admin@example.com', 'Event', 'Admin', password='pw').id
+        self.add_event_role('admin', self.admin_id, self.event_id)
+        self.applicant_id = self.add_user('applicant@example.com', 'App', 'Licant', password='pw').id
+        self.admin_headers = self.get_auth_header_for('admin@example.com', 'pw')
+
+        form = Form(event_id=self.event_id, created_by_user_id=self.admin_id, is_open=True)
+        db.session.add(form)
+        db.session.flush()
+        section = FormSection(form_id=form.id, order=1)
+        db.session.add(section)
+        db.session.flush()
+        db.session.add(FormSectionTranslation(
+            form_section_id=section.id, language='en', name='Section'))
+        question = FormQuestion(form_id=form.id, section_id=section.id, order=1,
+                                question_type='user-lookup', is_required=False)
+        db.session.add(question)
+        db.session.flush()
+        db.session.add(FormQuestionTranslation(
+            form_question_id=question.id, language='en', headline='Collaborators'))
+        db.session.commit()
+        self.form_id = form.id
+        self.question_id = question.id
+
+    def _response(self, value):
+        response = FormResponse(form_id=self.form_id, user_id=self.applicant_id)
+        response.is_submitted = True
+        db.session.add(response)
+        db.session.flush()
+        db.session.add(FormAnswer(
+            response_id=response.id, question_id=self.question_id, value=value))
+        db.session.commit()
+        return response.id
+
+    def _display(self, value):
+        from app.forms.lifecycle import display_value
+        question = db.session.query(FormQuestion).get(self.question_id)
+        translation = db.session.query(FormQuestionTranslation).filter_by(
+            form_question_id=self.question_id).first()
+        return display_value(question, translation, value)
+
+    def _export_cell(self):
+        resp = self.app.get(
+            '/api/v1/forms/{}/responses/export?event_id={}&format=csv'.format(
+                self.form_id, self.event_id), headers=self.admin_headers)
+        self.assertEqual(resp.status_code, 200)
+        import csv
+        import io
+        rows = list(csv.reader(io.StringIO(resp.data.decode('utf-8'))))
+        return dict(zip(rows[0], rows[1]))['Collaborators']
+
+    def test_csv_export_joins_people_with_semicolons(self):
+        self._response(json.dumps(self.PEOPLE))
+        self.assertEqual(
+            self._export_cell(),
+            'Ada Lovelace <ada@example.org> ; Alan Turing <alan@example.org>')
+
+    def test_csv_export_empty_list_is_blank(self):
+        self._response('[]')
+        self.assertEqual(self._export_cell(), '')
+
+    def test_csv_export_malformed_value_is_raw(self):
+        self._response('not json')
+        self.assertEqual(self._export_cell(), 'not json')
+
+    def test_answer_sections_list_people_one_per_line(self):
+        from app.forms.lifecycle import answer_sections
+        response = db.session.query(FormResponse).get(self._response(json.dumps(self.PEOPLE)))
+        sections = answer_sections(response, 'en')
+        self.assertEqual(
+            sections[0]['answers'][0]['answer'],
+            'Ada Lovelace <ada@example.org>\nAlan Turing <alan@example.org>')
+
+    def test_review_serialiser_shows_name_and_email_lines(self):
+        from app.forms.review_serializers import _review_answers
+        response = db.session.query(FormResponse).get(self._response(json.dumps(self.PEOPLE)))
+        answers = _review_answers(response, 'en')
+        self.assertEqual(
+            answers[0]['display_value'],
+            'Ada Lovelace <ada@example.org>\nAlan Turing <alan@example.org>')
+
+    def test_display_value_malformed_falls_back_to_raw(self):
+        for raw in ('not json', '{"a": 1}', '["x"]'):
+            self.assertEqual(self._display(raw), raw)
+
+    def test_display_value_empty_list_is_blank(self):
+        self.assertEqual(self._display('[]'), '')
