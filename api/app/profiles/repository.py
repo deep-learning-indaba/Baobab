@@ -28,7 +28,8 @@ def validate_profile_photo(file_id):
     """Returns an error message if file_id is not an acceptable profile photo, otherwise None."""
     if not _FILE_ID_PATTERN.match(file_id or ''):
         return PROFILE_PHOTO_ERROR
-    blob = storage.get_storage_bucket().blob(file_id)
+    bucket = storage.get_storage_bucket()
+    blob = bucket.blob(file_id)
     try:
         blob.reload()
     except NotFound:
@@ -37,8 +38,11 @@ def validate_profile_photo(file_id):
         return PROFILE_PHOTO_ERROR
     if blob.size is None or blob.size > PROFILE_PHOTO_MAX_BYTES:
         return PROFILE_PHOTO_ERROR
+    # Download through a fresh Blob: reload() populates media_link, which the
+    # download then prefers over the configured endpoint, and the local storage
+    # emulator's media_link isn't reachable from the API container.
     try:
-        header = blob.download_as_bytes(start=0, end=15)
+        header = bucket.blob(file_id).download_as_bytes(start=0, end=15)
     except Exception:  # noqa: BLE001
         return PROFILE_PHOTO_ERROR
     if not _has_image_signature(header):
