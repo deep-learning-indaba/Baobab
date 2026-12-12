@@ -17,6 +17,10 @@ export var programmeService = {
   addSessionType: addSessionType,
   listTracks: listTracks,
   addTrack: addTrack,
+  listFavourites: listFavourites,
+  addFavourite: addFavourite,
+  removeFavourite: removeFavourite,
+  setReminderMinutes: setReminderMinutes,
 };
 
 function listSessions(eventId) {
@@ -188,5 +192,76 @@ function addTrack(payload) {
     })
     .catch(function(error) {
       return { data: null, error: extractErrorMessage(error) };
+    });
+}
+
+function listFavourites(eventId) {
+  return axios
+    .get(baseUrl + '/api/v1/programme/favourites?event_id=' + eventId, {
+      headers: authHeader(),
+    })
+    .then(function(response) {
+      return { data: response.data, error: '', statusCode: response.status };
+    })
+    .catch(function(error) {
+      return {
+        data: null,
+        error: extractErrorMessage(error),
+        statusCode: error && error.response ? error.response.status : null,
+      };
+    });
+}
+
+function addFavourite(sessionId) {
+  return axios
+    .put(baseUrl + '/api/v1/programme/sessions/' + sessionId + '/favourite', null, {
+      headers: authHeader(),
+    })
+    .then(function(response) {
+      return { data: response.data, error: '', statusCode: response.status };
+    })
+    .catch(function(error) {
+      return {
+        data: null,
+        error: extractErrorMessage(error),
+        statusCode: error && error.response ? error.response.status : null,
+      };
+    });
+}
+
+function removeFavourite(sessionId) {
+  return axios
+    .delete(baseUrl + '/api/v1/programme/sessions/' + sessionId + '/favourite', {
+      headers: authHeader(),
+    })
+    .then(function(response) {
+      return { data: response.data, error: '', statusCode: response.status };
+    })
+    .catch(function(error) {
+      return {
+        data: null,
+        error: extractErrorMessage(error),
+        statusCode: error && error.response ? error.response.status : null,
+      };
+    });
+}
+
+function setReminderMinutes(eventId, minutes) {
+  return axios
+    .put(baseUrl + '/api/v1/programme/reminder-preferences', {
+      event_id: eventId,
+      reminder_minutes: minutes,
+    }, {
+      headers: authHeader(),
+    })
+    .then(function(response) {
+      return { data: response.data, error: '', statusCode: response.status };
+    })
+    .catch(function(error) {
+      return {
+        data: null,
+        error: extractErrorMessage(error),
+        statusCode: error && error.response ? error.response.status : null,
+      };
     });
 }

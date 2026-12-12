@@ -50,6 +50,7 @@ import { EventAppProgramme, ProgrammeEditor, EventAppAnnouncements, Announcement
 import EventDashboard from '../eventDashboard';
 import ResourceLinksAdmin from '../resourceLinks';
 import { getEventLanguages } from '../../utils/eventLanguages';
+import { getFileURL } from '../../utils/files';
 import EventLanguageNotice from '../../components/EventLanguageNotice';
 
 function iconCls(icon) {
@@ -273,6 +274,9 @@ class EventInfo extends Component {
             <QuickTile to={`/${eventKey}/app/scan`}            icon="fas fa-qrcode"       label={t('Scan Badge')} />
             <QuickTile to={`/${eventKey}/event-app/programme`} icon="fas fa-calendar-alt" label={t('Programme')} />
             <QuickTile to={`/${eventKey}/event-app/discussion`} icon="fas fa-comments"      label={t('Discussion')} />
+            {event.venue_map_file_id && (
+              <QuickTile to={getFileURL(event.venue_map_file_id, 'inline')} icon="fas fa-map-marked-alt" label={t('Venue map')} external />
+            )}
             {appContentLoaded && links.map(link => {
               const cls = iconCls(link.icon);
               const isEmoji = link.icon && !cls;
