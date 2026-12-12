@@ -50,69 +50,6 @@ def format_user_lookup_entries(value, separator):
     return separator.join(people)
 
 
-def normalise_user_lookup_answer(question, raw_value, previous_value, caller_id, organisation_id):
-    """Rebuild a user-lookup answer from the emails in `raw_value`.
-
-    Only each entry's email is read; ids and names are taken from the matched
-    accounts. Emails already present in `previous_value` keep their stored
-    entry at no lookup cost. Returns `(canonical_json, None)` or
-    `(None, error_code)` with error_code one of 'invalid_user', 'user_not_found',
-    'self_not_allowed' or 'rate_limited'. Attempts are added to the session;
-    the caller commits them.
-    """
-    entries = _parse_entries(raw_value)
-    if entries is None:
-        return None, 'invalid_user'
-    emails = []
-    for entry in entries:
-        email = entry.get('email') if isinstance(entry, dict) else None
-        if not isinstance(email, str) or not email.strip():
-            return None, 'invalid_user'
-        emails.append(email.strip())
-
-    stored = {}
-    for entry in _parse_entries(previous_value) or []:
-        if isinstance(entry, dict) and isinstance(entry.get('email'), str):
-            stored.setdefault(entry['email'].strip().lower(), entry)
-
-    resolved = {}
-    looked_up = set()
-    failure = None
-    for email in emails:
-        key = email.lower()
-        if key in stored or key in looked_up:
-            continue
-        # Checked per email so one save can't resolve more emails than the limit allows.
-        if is_rate_limited(caller_id):
-            return None, 'rate_limited'
-        looked_up.add(key)
-        record_attempt(caller_id)
-        match = resolve_lookup_user(email, organisation_id)
-        if match is None:
-            failure = failure or 'user_not_found'
-        elif match.id == caller_id:
-            failure = failure or 'self_not_allowed'
-        else:
-            resolved[key] = {
-                'user_id': match.id,
-                'email': match.email,
-                'firstname': match.firstname,
-                'lastname': match.lastname,
-            }
-    if failure:
-        return None, failure
-
-    result = []
-    seen_ids = set()
-    for email in emails:
-        entry = stored.get(email.lower()) or resolved[email.lower()]
-        if entry.get('user_id') in seen_ids:
-            continue
-        seen_ids.add(entry.get('user_id'))
-        result.append(entry)
-    return json.dumps(result), None
-
-
 def is_rate_limited(user_id):
     cutoff = datetime.utcnow() - timedelta(seconds=USER_LOOKUP_WINDOW_SECONDS)
     count = (db.session.query(func.count(UserLookupAttempt.id))

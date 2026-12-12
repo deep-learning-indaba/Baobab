@@ -212,6 +212,8 @@ class ValidationError(str, enum.Enum):
     TOO_FEW_WORDS = 'too_few_words'
     TOO_MANY_WORDS = 'too_many_words'
     INVALID_USER = 'invalid_user'
+    USER_DETAILS_CHANGED = 'user_details_changed'
+    SELF_NOT_ALLOWED = 'self_not_allowed'
     TOO_FEW_USERS = 'too_few_users'
     TOO_MANY_USERS = 'too_many_users'
 
@@ -772,24 +774,39 @@ class FormAnswer(db.Model):
         if not isinstance(entries, list):
             return False, ValidationError.INVALID_USER
 
-        user_ids = set()
+        entry_by_id = {}
         for entry in entries:
             user_id = entry.get('user_id') if isinstance(entry, dict) else None
             if not isinstance(user_id, int) or isinstance(user_id, bool):
                 return False, ValidationError.INVALID_USER
-            user_ids.add(user_id)
-
-        if user_ids:
-            organisation_id = question.form.event.organisation_id
-            valid_count = db.session.query(AppUser).filter(
-                AppUser.id.in_(user_ids),
-                AppUser.organisation_id == organisation_id,
-                AppUser.active == True,  # noqa: E712
-                AppUser.is_deleted == False,  # noqa: E712
-                AppUser.verified_email == True  # noqa: E712
-            ).count()
-            if valid_count != len(user_ids):
+            if user_id in entry_by_id or not isinstance(entry.get('email'), str):
                 return False, ValidationError.INVALID_USER
+            entry_by_id[user_id] = entry
+
+        if entry_by_id:
+            accounts = {
+                account.id: account
+                for account in db.session.query(AppUser).filter(
+                    AppUser.id.in_(entry_by_id),
+                    AppUser.organisation_id == question.form.event.organisation_id,
+                    AppUser.active == True,  # noqa: E712
+                    AppUser.is_deleted == False,  # noqa: E712
+                    AppUser.verified_email == True  # noqa: E712
+                ).all()
+            }
+            for user_id, entry in entry_by_id.items():
+                account = accounts.get(user_id)
+                if account is None or (
+                    entry['email'].strip().lower() != (account.email or '').strip().lower()
+                ):
+                    return False, ValidationError.INVALID_USER
+            for user_id, entry in entry_by_id.items():
+                account = accounts[user_id]
+                if (entry.get('firstname') != account.firstname
+                        or entry.get('lastname') != account.lastname):
+                    return False, ValidationError.USER_DETAILS_CHANGED
+            if self.response.user_id in entry_by_id:
+                return False, ValidationError.SELF_NOT_ALLOWED
 
         min_users = settings.get('min_users')
         max_users = settings.get('max_users')

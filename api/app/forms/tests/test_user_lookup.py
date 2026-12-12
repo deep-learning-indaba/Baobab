@@ -200,7 +200,7 @@ class UserLookupApiTest(ApiTestCase):
 
 
 class UserLookupSaveTest(ApiTestCase):
-    """Save normalisation (POST/PUT response) and submit validation."""
+    """Saving stores the value as sent; submit validation checks it."""
 
     def setUp(self):
         super().setUp()
@@ -211,7 +211,7 @@ class UserLookupSaveTest(ApiTestCase):
         self.ada_id = self.add_user('Ada@Example.com', 'Ada', 'Lovelace', password='pw').id
         self.alan_id = self.add_user('alan@example.com', 'Alan', 'Turing', password='pw').id
         self.headers = self.get_auth_header_for('caller@example.com', 'pw')
-        self.form_id, self.question_id, self.text_question_id = self._make_form()
+        self.form_id, self.question_id = self._make_form()
 
     def _make_form(self, is_required=False, settings=None):
         form = Form(event_id=self.event_id, created_by_user_id=self.admin_id,
@@ -223,209 +223,169 @@ class UserLookupSaveTest(ApiTestCase):
         db.session.flush()
         db.session.add(FormSectionTranslation(
             form_section_id=section.id, language='en', name='Section'))
-        ids = []
-        for order, (qtype, required, qsettings) in enumerate(
-                [('user-lookup', is_required, settings), ('short-text', False, None)], start=1):
-            question = FormQuestion(form_id=form.id, section_id=section.id, order=order,
-                                    question_type=qtype, is_required=required,
-                                    settings=qsettings)
-            db.session.add(question)
-            db.session.flush()
-            db.session.add(FormQuestionTranslation(
-                form_question_id=question.id, language='en', headline='Q%d' % order))
-            ids.append(question.id)
+        question = FormQuestion(form_id=form.id, section_id=section.id, order=1,
+                                question_type='user-lookup', is_required=is_required,
+                                settings=settings)
+        db.session.add(question)
+        db.session.flush()
+        db.session.add(FormQuestionTranslation(
+            form_question_id=question.id, language='en', headline='Q1'))
         db.session.commit()
-        return form.id, ids[0], ids[1]
+        return form.id, question.id
 
-    def _post(self, answers):
+    def _person(self, user_id, email, firstname, lastname):
+        return {'user_id': user_id, 'email': email,
+                'firstname': firstname, 'lastname': lastname}
+
+    def _ada(self, **overrides):
+        return dict(self._person(self.ada_id, 'ada@example.com', 'Ada', 'Lovelace'),
+                    **overrides)
+
+    def _alan(self):
+        return self._person(self.alan_id, 'alan@example.com', 'Alan', 'Turing')
+
+    def _post(self, raw):
+        value = raw if isinstance(raw, str) else json.dumps(raw)
         return self.app.post(
             '/api/v1/forms/{}/response'.format(self.form_id),
-            data=json.dumps({'language': 'en', 'answers': answers}),
+            data=json.dumps({'language': 'en', 'answers': [
+                {'question_id': self.question_id, 'value': value}]}),
             content_type='application/json', headers=self.headers)
 
-    def _put(self, response_id, answers):
+    def _put(self, response_id, raw):
         return self.app.put(
             '/api/v1/forms/{}/response'.format(self.form_id),
-            data=json.dumps({'response_id': response_id, 'answers': answers}),
+            data=json.dumps({'response_id': response_id, 'answers': [
+                {'question_id': self.question_id, 'value': raw}]}),
             content_type='application/json', headers=self.headers)
 
-    def _submit(self, response_id):
+    def _submit_with(self, raw):
+        """Save `raw` as a draft, then submit it."""
+        response = self._post(raw)
+        self.assertEqual(response.status_code, 201)
+        response_id = json.loads(response.data)['id']
         return self.app.post(
             '/api/v1/forms/{}/responses/{}/submit'.format(self.form_id, response_id),
             data=json.dumps({}), content_type='application/json', headers=self.headers)
 
-    def _lookup_answer(self, emails):
-        return {'question_id': self.question_id,
-                'value': json.dumps([{'email': e} for e in emails])}
-
-    def _stored(self, response_id):
-        answer = db.session.query(FormAnswer).filter_by(
-            response_id=response_id, question_id=self.question_id).first()
-        return json.loads(answer.value) if answer else None
-
-    def _attempts(self):
-        return db.session.query(UserLookupAttempt).filter_by(user_id=self.caller_id).count()
-
-    def _create(self, emails):
-        response = self._post([self._lookup_answer(emails)])
-        self.assertEqual(response.status_code, 201)
-        return json.loads(response.data)['id']
-
     def _error_of(self, response):
         return json.loads(response.data)['details'][0]['error']
 
-    def test_post_stores_server_side_identity_not_client_values(self):
-        raw = [{'email': 'ADA@example.com', 'user_id': 999, 'firstname': 'Fake'}]
-        response = self._post([{'question_id': self.question_id, 'value': json.dumps(raw)}])
-        self.assertEqual(response.status_code, 201)
-        response_id = json.loads(response.data)['id']
-        self.assertEqual(self._stored(response_id), [{
-            'user_id': self.ada_id, 'email': 'Ada@Example.com',
-            'firstname': 'Ada', 'lastname': 'Lovelace'}])
+    def _assert_submit_error(self, raw, code):
+        result = self._submit_with(raw)
+        self.assertEqual(result.status_code, 400, raw)
+        self.assertEqual(self._error_of(result), code, raw)
+        # Each case is its own submission.
+        db.session.query(FormAnswer).delete()
+        db.session.query(FormResponse).delete()
+        db.session.commit()
 
-    def test_put_stores_server_side_identity(self):
-        response_id = self._create([])
-        raw = [{'email': ' alan@example.com ', 'user_id': 1, 'lastname': 'Fake'}]
-        response = self._put(response_id, [
-            {'question_id': self.question_id, 'value': json.dumps(raw)}])
-        self.assertEqual(response.status_code, 200)
-        stored = self._stored(response_id)
-        self.assertEqual(stored[0]['user_id'], self.alan_id)
-        self.assertEqual(stored[0]['lastname'], 'Turing')
+    def test_save_stores_value_unchanged_and_writes_no_attempts(self):
+        raws = ['not json', '[{"email": "nobody@example.com", "user_id": 999}]',
+                json.dumps([self._person(self.caller_id, 'caller@example.com', 'x', 'y')]),
+                '']
+        for raw in raws:
+            response = self._post(raw)
+            self.assertEqual(response.status_code, 201, raw)
+            response_id = json.loads(response.data)['id']
+            answer = db.session.query(FormAnswer).filter_by(
+                response_id=response_id, question_id=self.question_id).first()
+            self.assertEqual(answer.value, raw)
 
-    def test_empty_values_store_empty_list(self):
-        for raw in ('', '[]'):
-            response = self._post([{'question_id': self.question_id, 'value': raw}])
-            self.assertEqual(response.status_code, 201)
-            self.assertEqual(self._stored(json.loads(response.data)['id']), [])
+            updated = self._put(response_id, raw + ' ')
+            self.assertEqual(updated.status_code, 200)
+            answer = db.session.query(FormAnswer).filter_by(
+                response_id=response_id, question_id=self.question_id).first()
+            self.assertEqual(answer.value, raw + ' ')
             db.session.query(FormAnswer).delete()
             db.session.query(FormResponse).delete()
             db.session.commit()
+        self.assertEqual(db.session.query(UserLookupAttempt).count(), 0)
 
-    def test_unknown_email_returns_400_and_stores_nothing_on_post(self):
-        response = self._post([
-            self._lookup_answer(['nobody@example.com']),
-            {'question_id': self.text_question_id, 'value': 'hello'}])
-        self.assertEqual(response.status_code, 400)
-        self.assertEqual(json.loads(response.data)['details'], [
-            {'question_id': self.question_id, 'error': 'user_not_found'}])
-        self.assertEqual(db.session.query(FormResponse).count(), 0)
-        self.assertEqual(db.session.query(FormAnswer).count(), 0)
+    def test_submit_passes_for_matching_entries_any_email_case(self):
+        entries = [self._ada(email=' ADA@EXAMPLE.COM '), self._alan()]
+        self.assertEqual(self._submit_with(entries).status_code, 200)
 
-    def test_unknown_email_returns_400_and_stores_nothing_on_put(self):
-        response_id = self._create(['ada@example.com'])
-        response = self._put(response_id, [
-            {'question_id': self.text_question_id, 'value': 'changed'},
-            self._lookup_answer(['ada@example.com', 'nobody@example.com'])])
-        self.assertEqual(response.status_code, 400)
-        self.assertEqual([e['user_id'] for e in self._stored(response_id)], [self.ada_id])
-        self.assertIsNone(db.session.query(FormAnswer).filter_by(
-            response_id=response_id, question_id=self.text_question_id).first())
-
-    def test_self_email_rejected(self):
-        response = self._post([self._lookup_answer(['caller@example.com'])])
-        self.assertEqual(response.status_code, 400)
-        self.assertEqual(self._error_of(response), 'self_not_allowed')
-
-    def test_malformed_values_return_400_invalid_user(self):
+    def test_submit_invalid_user_for_unparseable_or_malformed_value(self):
         for raw in ('not json', '{"email": "ada@example.com"}', '[1]',
-                    '[{"user_id": 3}]', '[{"email": 5}]'):
-            response = self._post([{'question_id': self.question_id, 'value': raw}])
-            self.assertEqual(response.status_code, 400, raw)
-            self.assertEqual(self._error_of(response), 'invalid_user')
+                    '[{"user_id": "x", "email": "a@b.c"}]',
+                    '[{"user_id": true, "email": "a@b.c"}]'):
+            self._assert_submit_error(raw, 'invalid_user')
 
-    def test_resave_unchanged_writes_no_attempts_and_new_email_writes_one(self):
-        response_id = self._create(['ada@example.com'])
-        self.assertEqual(self._attempts(), 1)
-        self.assertEqual(self._put(response_id, [
-            self._lookup_answer(['ADA@example.com'])]).status_code, 200)
-        self.assertEqual(self._attempts(), 1)
-        self.assertEqual(self._put(response_id, [
-            self._lookup_answer(['ada@example.com', 'alan@example.com'])]).status_code, 200)
-        self.assertEqual(self._attempts(), 2)
-        self.assertEqual(len(self._stored(response_id)), 2)
+    def test_submit_invalid_user_for_missing_or_non_string_email(self):
+        entry = self._ada()
+        del entry['email']
+        self._assert_submit_error([entry], 'invalid_user')
+        self._assert_submit_error([self._ada(email=5)], 'invalid_user')
+        self._assert_submit_error([self._ada(email=None)], 'invalid_user')
 
-    def test_rate_limited_only_when_save_has_new_emails(self):
-        with patch('app.forms.user_lookup.USER_LOOKUP_LIMIT', 1):
-            response_id = self._create(['ada@example.com'])
-            unchanged = self._put(response_id, [self._lookup_answer(['ada@example.com'])])
-            self.assertEqual(unchanged.status_code, 200)
-            removal = self._put(response_id, [self._lookup_answer([])])
-            self.assertEqual(removal.status_code, 200)
-            blocked = self._put(response_id, [self._lookup_answer(['alan@example.com'])])
-            self.assertEqual(blocked.status_code, 429)
-            self.assertEqual(json.loads(blocked.data)['error'], 'rate_limited')
-            self.assertEqual(self._attempts(), 1)
-            self.assertEqual(self._stored(response_id), [])
+    def test_submit_invalid_user_for_duplicate_user_id(self):
+        self._assert_submit_error([self._ada(), self._ada(email='ADA@example.com')],
+                                  'invalid_user')
 
-    def test_one_save_cannot_resolve_more_emails_than_the_limit(self):
-        with patch('app.forms.user_lookup.USER_LOOKUP_LIMIT', 1):
-            blocked = self._post([self._lookup_answer(['ada@example.com', 'alan@example.com'])])
-            self.assertEqual(blocked.status_code, 429)
-            self.assertEqual(self._attempts(), 1)
+    def test_submit_invalid_user_for_unknown_account(self):
+        self._assert_submit_error([self._ada(user_id=99999)], 'invalid_user')
 
-    def test_duplicates_collapse_to_one_entry(self):
-        response_id = self._create(['ada@example.com', 'ADA@example.com', ' ada@example.com'])
-        self.assertEqual([e['user_id'] for e in self._stored(response_id)], [self.ada_id])
-        self.assertEqual(self._attempts(), 1)
+    def test_submit_invalid_user_for_ineligible_accounts(self):
+        deleted = self.add_user('deleted@example.com', 'De', 'Leted', password='pw')
+        inactive = self.add_user('inactive@example.com', 'In', 'Active', password='pw')
+        unverified = self.add_user('unverified@example.com', 'Un', 'Verified', password='pw')
+        org2 = self.add_organisation(name='Other Org', system_name='Other', domain='org')
+        other = self.add_user('other@example.com', 'Ot', 'Her', password='pw',
+                              organisation_id=org2.id)
+        deleted.delete()
+        inactive.deactivate()
+        unverified.verified_email = False
+        db.session.commit()
+        people = [self._person(u.id, u.email, u.firstname, u.lastname)
+                  for u in (deleted, inactive, unverified, other)]
+        for person in people:
+            self._assert_submit_error([person], 'invalid_user')
 
-    def test_other_question_types_are_stored_unchanged(self):
-        response = self._post([{'question_id': self.text_question_id,
-                                'value': '[{"email": "x"}]'}])
-        self.assertEqual(response.status_code, 201)
-        answer = db.session.query(FormAnswer).filter_by(
-            question_id=self.text_question_id).first()
-        self.assertEqual(answer.value, '[{"email": "x"}]')
+    def test_submit_invalid_user_for_email_not_the_accounts(self):
+        self._assert_submit_error([self._ada(email='alan@example.com')], 'invalid_user')
 
-    def test_submit_fails_too_few_users(self):
-        self.form_id, self.question_id, _ = self._make_form(
-            settings={'min_users': 2, 'max_users': 3})
-        response_id = self._create(['ada@example.com'])
-        result = self._submit(response_id)
+    def test_submit_user_details_changed_when_name_differs(self):
+        self._assert_submit_error([self._ada(firstname='Augusta')], 'user_details_changed')
+        self._assert_submit_error([self._ada(lastname='King')], 'user_details_changed')
+        entry = self._ada()
+        del entry['lastname']
+        self._assert_submit_error([entry], 'user_details_changed')
+
+    def test_submit_user_details_changed_after_account_rename(self):
+        response = self._post([self._ada()])
+        response_id = json.loads(response.data)['id']
+        db.session.query(AppUser).get(self.ada_id).firstname = 'Augusta'
+        db.session.commit()
+        result = self.app.post(
+            '/api/v1/forms/{}/responses/{}/submit'.format(self.form_id, response_id),
+            data=json.dumps({}), content_type='application/json', headers=self.headers)
         self.assertEqual(result.status_code, 400)
-        self.assertEqual(self._error_of(result), 'too_few_users')
+        self.assertEqual(self._error_of(result), 'user_details_changed')
 
-    def test_submit_passes_within_bounds(self):
-        self.form_id, self.question_id, _ = self._make_form(
+    def test_submit_self_not_allowed(self):
+        me = self._person(self.caller_id, 'caller@example.com', 'Caller', 'User')
+        self._assert_submit_error([me], 'self_not_allowed')
+
+    def test_submit_too_many_and_too_few_users(self):
+        self.form_id, self.question_id = self._make_form(
             settings={'min_users': 2, 'max_users': 2})
-        response_id = self._create(['ada@example.com', 'alan@example.com'])
-        self.assertEqual(self._submit(response_id).status_code, 200)
-
-    def test_submit_fails_too_many_when_max_lowered_after_save(self):
-        response_id = self._create(['ada@example.com', 'alan@example.com'])
-        question = db.session.query(FormQuestion).get(self.question_id)
-        question.settings = {'max_users': 1}
+        self._assert_submit_error([self._ada()], 'too_few_users')
+        self.assertEqual(self._submit_with([self._ada(), self._alan()]).status_code, 200)
+        db.session.query(FormAnswer).delete()
+        db.session.query(FormResponse).delete()
         db.session.commit()
-        result = self._submit(response_id)
-        self.assertEqual(result.status_code, 400)
-        self.assertEqual(self._error_of(result), 'too_many_users')
+        self.form_id, self.question_id = self._make_form(settings={'max_users': 1})
+        self._assert_submit_error([self._ada(), self._alan()], 'too_many_users')
 
-    def test_submit_optional_empty_passes(self):
-        response_id = self._create([])
-        self.assertEqual(self._submit(response_id).status_code, 200)
-
-    def test_submit_required_empty_fails(self):
-        self.form_id, self.question_id, _ = self._make_form(is_required=True)
-        response_id = self._create([])
-        result = self._submit(response_id)
-        self.assertEqual(result.status_code, 400)
-        self.assertEqual(self._error_of(result), 'required')
-
-    def test_submit_fails_invalid_user_when_account_deleted_after_save(self):
-        response_id = self._create(['ada@example.com'])
-        db.session.query(AppUser).get(self.ada_id).delete()
+    def test_submit_required_empty_fails_and_optional_empty_passes(self):
+        self.assertEqual(self._submit_with('[]').status_code, 200)
+        db.session.query(FormAnswer).delete()
+        db.session.query(FormResponse).delete()
         db.session.commit()
-        result = self._submit(response_id)
-        self.assertEqual(result.status_code, 400)
-        self.assertEqual(self._error_of(result), 'invalid_user')
+        self.form_id, self.question_id = self._make_form(is_required=True)
+        self._assert_submit_error('[]', 'required')
 
-    def test_submit_fails_invalid_user_for_unparseable_value(self):
-        response_id = self._create([])
-        answer = db.session.query(FormAnswer).filter_by(
-            response_id=response_id, question_id=self.question_id).first()
-        answer.value = '[{"user_id": "x"}]'
-        db.session.commit()
-        self.assertEqual(self._error_of(self._submit(response_id)), 'invalid_user')
 
 
 class UserLookupDisplayTest(ApiTestCase):

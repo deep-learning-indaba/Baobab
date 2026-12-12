@@ -24,9 +24,8 @@ const SERVER_ERROR_MESSAGES = {
   too_few_users: 'Please add more people',
   too_many_users: 'Please add fewer people',
   invalid_user: 'One of the selected people no longer has an account',
-  user_not_found: 'No Baobab account was found with that email address.',
-  self_not_allowed: "You can't add yourself.",
-  rate_limited: 'Too many lookups. Please wait a while and try again.'
+  user_details_changed: 'One of the selected people has changed their name. Remove them and add them again.',
+  self_not_allowed: "You can't add yourself."
 };
 
 function translateServerValidationError(code, t) {

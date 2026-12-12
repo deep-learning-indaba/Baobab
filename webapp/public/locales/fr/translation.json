@@ -1984,5 +1984,6 @@
     "Please add no more than {{count}} people": "Veuillez ajouter au plus {{count}} personne(s)",
     "Please add more people": "Veuillez ajouter davantage de personnes",
     "Please add fewer people": "Veuillez ajouter moins de personnes",
-    "One of the selected people no longer has an account": "L'une des personnes sélectionnées n'a plus de compte"
+    "One of the selected people no longer has an account": "L'une des personnes sélectionnées n'a plus de compte",
+    "One of the selected people has changed their name. Remove them and add them again.": "L'une des personnes sélectionnées a changé de nom. Retirez-la et ajoutez-la à nouveau."
 }
