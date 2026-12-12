@@ -1911,5 +1911,14 @@
     "Unsuccessful": "Non retenu(e)",
     "Resubmission encouraged": "Nouvelle soumission encouragée",
     "Application in progress": "Candidature en cours",
-    "Your application has been submitted.": "Votre candidature a été soumise."
+    "Your application has been submitted.": "Votre candidature a été soumise.",
+    "Venue Map": "Plan du lieu",
+    "Venue map": "Plan du lieu",
+    "Upload venue map": "Téléverser le plan du lieu",
+    "View current map": "Voir le plan actuel",
+    "Replace": "Remplacer",
+    "Uploading…": "Téléversement…",
+    "PDF or image (PNG, JPEG, WebP, GIF).": "PDF ou image (PNG, JPEG, WebP, GIF).",
+    "Only PDF or image files can be uploaded here.": "Seuls les fichiers PDF ou image peuvent être téléversés ici.",
+    "The venue map must be a PDF, PNG, JPEG, WebP or GIF file.": "Le plan du lieu doit être un fichier PDF, PNG, JPEG, WebP ou GIF."
 }
