@@ -1,0 +1,34 @@
+{
+  "committees": [
+    {
+      "name": {"en": "Applications"},
+      "heading": {"en": "Committees", "fr": "Comités"},
+      "parent": null,
+      "email": "applications@example.org",
+      "members": [
+        {"name": "Ada Example", "emails": ["ada@example.org", "ada@work.example.org"],
+         "indaba_email": "ada@indaba.example.org", "role": "Chair", "gender": "female"},
+        {"name": "Bola Sample", "emails": ["bola@example.org"], "role": "member", "gender": "male"},
+        {"name": "Cy Nomatch", "emails": ["cy@example.org"], "role": "Member"}
+      ]
+    },
+    {
+      "name": {"en": "Sponsorship"},
+      "parent": null,
+      "members": [
+        {"name": "Ada Example", "emails": ["ada@example.org"], "role": "CHAIR", "gender": "other"},
+        {"name": "Dayo Second", "emails": ["dayo-old@example.org", "dayo@example.org"],
+         "role": "Member", "gender": "unknown-value"}
+      ]
+    },
+    {
+      "name": {"en": "Scholarships"},
+      "parent": "applications",
+      "email": "scholarships@example.org",
+      "members": [
+        {"name": "Bola Sample", "emails": ["bola@example.org"], "role": "Co-chair"},
+        {"name": "Cy  nomatch", "emails": ["cy@example.org"], "role": "Member"}
+      ]
+    }
+  ]
+}

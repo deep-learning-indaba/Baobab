@@ -217,5 +217,25 @@ EVENT_GROUP_NOT_FOUND = ({'message': 'No event group exists with that ID.'}, 404
 def EVENT_GROUP_INVALID(message):
     return {'message': message}, 400
 
-
 EVENT_VENUE_MAP_INVALID_FILE = ({'message': 'The venue map must be a PDF, PNG, JPEG, WebP or GIF file.'}, 400)
+
+
+# Organisers
+ORGANISER_COMMITTEE_NOT_FOUND = ({'message': 'No committee exists with that ID.'}, 404)
+ORGANISER_ROLE_NOT_FOUND = ({'message': 'No organiser role exists with that ID.'}, 404)
+ORGANISER_NOT_FOUND = ({'message': 'No organiser exists with that ID.'}, 404)
+ORGANISER_MEMBERSHIP_NOT_FOUND = ({'message': 'No committee membership exists with that ID.'}, 404)
+ORGANISER_ALREADY_MEMBER = ({'message': 'This person is already a member of that committee.'}, 409)
+ORGANISER_ACCOUNT_NOT_ELIGIBLE = ({'message': 'That account cannot be linked: it must belong to this '
+                                  'organisation, be active and have a verified email.'}, 400)
+ORGANISER_ROLE_IN_USE = ({'message': 'This role is assigned to at least one committee member.'}, 409)
+ORGANISER_COMMITTEE_HAS_SUBCOMMITTEES = ({'message': 'Remove or move the sub-committees first.'}, 409)
+
+
+def ORGANISER_ACCOUNT_ALREADY_LINKED(organiser_id, name):
+    return {'message': 'That account is already linked to someone else on this event.',
+            'organiser_id': organiser_id, 'name': name}, 409
+
+
+def ORGANISERS_INVALID(message):
+    return {'message': message}, 400
