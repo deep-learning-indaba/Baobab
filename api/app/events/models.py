@@ -78,6 +78,9 @@ class Event(db.Model):
         db.ForeignKey('event_group.id', name='event_event_group_id_fkey', ondelete='SET NULL'),
         nullable=True, index=True)
 
+    # Blob id (in the default storage bucket) of the venue map file.
+    venue_map_file_id = db.Column(db.String(64), nullable=True)
+
     organisation = db.relationship('Organisation', foreign_keys=[organisation_id])
     event_group = db.relationship('EventGroup', back_populates='events', foreign_keys=[event_group_id])
     survey_form = db.relationship('Form', foreign_keys=[survey_form_id])

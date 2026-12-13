@@ -46,7 +46,7 @@ There is no frontend unit-test suite. Verify frontend changes with `pnpm run bui
 
 ## Automated workflow
 
-Skills for working from GitHub issues: `fix-bug`, `design-feature`, `implement-feature`, `verify-feature`, in `.claude/skills/`. Subagents are in `.claude/agents/`. The shared rules (labels, branches, budgets, headless behaviour, safety) are in `.claude/agent-workflow.md`. GitHub runs them from `.github/workflows/claude-agent.yml`.
+Skills for working from GitHub issues: `fix-bug`, `small-change`, `design-feature`, `implement-feature`, `verify-feature`, in `.claude/skills/`. Subagents are in `.claude/agents/`. The shared rules (labels, branches, budgets, headless behaviour, safety) are in `.claude/agent-workflow.md`. GitHub runs them from `.github/workflows/claude-agent.yml`.
 
 Supporting scripts in `scripts/agent/`:
 

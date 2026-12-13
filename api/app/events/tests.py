@@ -2655,3 +2655,112 @@ class ApplicationWindowTest(ApiTestCase):
             self.assertEqual(event['application_window'], window, key)
             self.assertEqual(event['application_open_iso'], opens.isoformat() if opens else None, key)
             self.assertEqual(event['application_close_iso'], closes.isoformat() if closes else None, key)
+
+
+class EventVenueMapTest(EventPayloadTestCase):
+    """The venue map file id on GET/POST/PUT /api/v1/event and GET /api/v1/event-by-key."""
+
+    FILE_ID = 'a' * 32
+    OTHER_FILE_ID = 'b' * 32
+
+    def setUp(self):
+        super().setUp()
+        self.seed_static_data()
+        self.bucket_patch = mock.patch('app.events.api.storage.get_storage_bucket')
+        self.bucket = self.bucket_patch.start().return_value
+        self.addCleanup(self.bucket_patch.stop)
+        self.blobs = {}
+        self.bucket.blob.side_effect = self._blob
+
+        self.guest_email = self.add_user('guest@org.com').email
+        guest_id = AppUser.query.filter_by(email=self.guest_email).one().id
+        self.add_invited_guest(guest_id, self.english_event_id)
+        self.applicant_email = self.add_user('applicant@org.com').email
+
+    def _blob(self, file_id):
+        blob = mock.Mock()
+        if file_id in self.blobs:
+            blob.content_type = self.blobs[file_id]
+        else:
+            from google.cloud.exceptions import NotFound
+            blob.reload.side_effect = NotFound('missing')
+        return blob
+
+    def _payload(self, **extra):
+        payload = self._event_payload('ENONLY', {'en': 'E'}, {'en': 'D'},
+                                      languages=['en'], event_id=self.english_event_id)
+        payload.update(extra)
+        return payload
+
+    def _get(self, email):
+        return json.loads(self.app.get(
+            'api/v1/event', headers=self.get_auth_header_for(email),
+            query_string={'id': self.english_event_id}).data)
+
+    def _by_key(self, email):
+        response = self.app.get(
+            'api/v1/event-by-key', headers=self.get_auth_header_for(email),
+            query_string={'event_key': 'ENONLY', 'language': 'en'})
+        self.assertEqual(response.status_code, 200)
+        return json.loads(response.data)
+
+    def _store(self, content_type='application/pdf'):
+        self.blobs[self.FILE_ID] = content_type
+        response = self._put(self._payload(venue_map_file_id=self.FILE_ID))
+        self.assertEqual(response.status_code, 200)
+
+    def test_put_valid_file_stored_and_visible_to_admin_only(self):
+        for content_type in ('application/pdf', 'image/png'):
+            self._store(content_type)
+            self.assertEqual(self._get(self.admin_email)['venue_map_file_id'], self.FILE_ID)
+            self.assertIsNone(self._get(self.user_email)['venue_map_file_id'])
+
+    def test_put_without_key_keeps_value(self):
+        self._store()
+        response = self._put(self._payload())
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(json.loads(response.data)['venue_map_file_id'], self.FILE_ID)
+
+    def test_put_null_or_empty_clears_value(self):
+        for cleared in (None, ''):
+            self._store()
+            response = self._put(self._payload(venue_map_file_id=cleared))
+            self.assertEqual(response.status_code, 200)
+            self.assertIsNone(json.loads(response.data)['venue_map_file_id'])
+
+    def test_put_invalid_file_rejected_and_value_unchanged(self):
+        self._store()
+        self.blobs[self.OTHER_FILE_ID] = 'image/svg+xml'
+        self.blobs['c' * 32] = 'text/html'
+        for bad in ('not-hex', 'A' * 32, 'd' * 32, self.OTHER_FILE_ID, 'c' * 32, 123):
+            response = self._put(self._payload(venue_map_file_id=bad, url='changed.com'))
+            self.assertEqual(response.status_code, 400, bad)
+            self.assertEqual(json.loads(response.data)['message'],
+                             'The venue map must be a PDF, PNG, JPEG, WebP or GIF file.')
+        self.assertEqual(self._get(self.admin_email)['venue_map_file_id'], self.FILE_ID)
+        self.assertNotEqual(self._get(self.admin_email)['url'], 'changed.com')
+
+    def test_put_non_admin_forbidden(self):
+        self.blobs[self.FILE_ID] = 'application/pdf'
+        response = self.app.put(
+            'api/v1/event', headers=self.get_auth_header_for(self.user_email),
+            data=json.dumps(self._payload(venue_map_file_id=self.FILE_ID)),
+            content_type='application/json')
+        self.assertEqual(response.status_code, 403)
+
+    def test_post_validates_and_stores(self):
+        self.blobs[self.FILE_ID] = 'image/png'
+        response = self._post(self._event_payload(
+            'newmap', {'en': 'E'}, {'en': 'D'}, languages=['en']) | {'venue_map_file_id': self.FILE_ID})
+        self.assertEqual(response.status_code, 201)
+        self.assertEqual(json.loads(response.data)['venue_map_file_id'], self.FILE_ID)
+
+        response = self._post(self._event_payload(
+            'newmap2', {'en': 'E'}, {'en': 'D'}, languages=['en']) | {'venue_map_file_id': 'd' * 32})
+        self.assertEqual(response.status_code, 400)
+
+    def test_event_by_key_visibility(self):
+        self._store()
+        self.assertEqual(self._by_key(self.guest_email)['venue_map_file_id'], self.FILE_ID)
+        self.assertEqual(self._by_key(self.admin_email)['venue_map_file_id'], self.FILE_ID)
+        self.assertIsNone(self._by_key(self.applicant_email)['venue_map_file_id'])
