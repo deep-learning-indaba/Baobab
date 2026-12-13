@@ -1107,6 +1107,14 @@ class FormResponseAPI(restful.Resource):
                         )
                         db.session.add(new_answer)
 
+            if response.is_submitted and 'answers' in args:
+                db.session.flush()
+                db.session.expire(response, ['answers'])
+                validation_errors = FormResponseSubmitAPI.validate_response(form, response)
+                if validation_errors:
+                    db.session.rollback()
+                    return {'error': 'Validation failed', 'details': validation_errors}, 400
+
             db.session.commit()
             return serialize_response(response), 200
             
@@ -1197,6 +1205,34 @@ class FormResponseSubmitAPI(restful.Resource):
             if access_error:
                 return access_error
 
+            validation_errors = self.validate_response(form, response)
+            if validation_errors:
+                return {
+                    'error': 'Validation failed',
+                    'details': validation_errors
+                }, 400
+
+            # Submitting and withdrawing are mutually exclusive: resubmitting a
+            # withdrawn response puts it back in the running.
+            response.is_submitted = True
+            response.submitted_timestamp = datetime.now()
+            response.is_withdrawn = False
+            response.withdrawn_timestamp = None
+            db.session.commit()
+
+            form_lifecycle.on_submitted(response)
+
+            return serialize_response(response), 200
+
+        except Exception as e:
+            LOGGER.error(f"Error submitting response {response_id}: {str(e)}")
+            LOGGER.error(traceback.format_exc())
+            db.session.rollback()
+            return errors.DB_NOT_AVAILABLE
+
+    @staticmethod
+    def validate_response(form, response):
+        with db.session.no_autoflush:
             # Server-side validation (backup to client validation)
             # Build answers dictionary for dependency evaluation
             answers_dict = {}
@@ -1325,29 +1361,7 @@ class FormResponseSubmitAPI(restful.Resource):
                         'error': error.value if error else 'unknown'
                     })
             
-            if validation_errors:
-                return {
-                    'error': 'Validation failed',
-                    'details': validation_errors
-                }, 400
-            
-            # Submitting and withdrawing are mutually exclusive: resubmitting a
-            # withdrawn response puts it back in the running.
-            response.is_submitted = True
-            response.submitted_timestamp = datetime.now()
-            response.is_withdrawn = False
-            response.withdrawn_timestamp = None
-            db.session.commit()
-
-            form_lifecycle.on_submitted(response)
-
-            return serialize_response(response), 200
-            
-        except Exception as e:
-            LOGGER.error(f"Error submitting response {response_id}: {str(e)}")
-            LOGGER.error(traceback.format_exc())
-            db.session.rollback()
-            return errors.DB_NOT_AVAILABLE
+            return validation_errors
 
 
 class FormResponseWithdrawAPI(restful.Resource):

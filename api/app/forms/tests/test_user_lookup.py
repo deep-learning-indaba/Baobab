@@ -332,6 +332,31 @@ class UserLookupSaveTest(ApiTestCase):
         entries = [self._ada(email=' ADA@EXAMPLE.COM '), self._alan()]
         self.assertEqual(self._submit_with(entries).status_code, 200)
 
+    def test_submitted_edits_validate_and_preserve_original_on_failure(self):
+        created = self._post([self._ada()])
+        response_id = json.loads(created.data)['id']
+        submitted = self.app.post(
+            '/api/v1/forms/{}/responses/{}/submit'.format(self.form_id, response_id),
+            data=json.dumps({}), content_type='application/json', headers=self.headers)
+        self.assertEqual(submitted.status_code, 200)
+
+        for entry, error in ((self._ada(firstname='Made up'), 'user_details_changed'),
+                             (self._ada(user_id=99999), 'invalid_user')):
+            result = self._put(response_id, json.dumps([entry]))
+            self.assertEqual(result.status_code, 400)
+            self.assertEqual(self._error_of(result), error)
+            saved = db.session.query(FormAnswer).filter_by(
+                response_id=response_id, question_id=self.question_id).one()
+            self.assertEqual(json.loads(saved.value), [self._ada()])
+            self.assertTrue(db.session.query(FormResponse).get(response_id).is_submitted)
+
+        result = self._put(response_id, json.dumps([self._alan()]))
+        self.assertEqual(result.status_code, 200)
+        self.assertTrue(json.loads(result.data)['is_submitted'])
+        saved = db.session.query(FormAnswer).filter_by(
+            response_id=response_id, question_id=self.question_id).one()
+        self.assertEqual(json.loads(saved.value), [self._alan()])
+
     def test_submit_invalid_user_for_unparseable_or_malformed_value(self):
         for raw in ('not json', '{"email": "ada@example.com"}', '[1]',
                     '[{"user_id": "x", "email": "a@b.c"}]',
