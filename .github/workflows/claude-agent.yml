@@ -3,7 +3,8 @@
 #   1. "Request changes" review from a maintainer on a design PR -> /design-feature <issue> revise
 #   2. claude:approved                                    -> /implement-feature <issue>
 #   3. claude:bug                                         -> /fix-bug <issue>
-#   4. claude:design                                      -> /design-feature <issue>
+#   4. claude:change                                      -> /small-change <issue>
+#   5. claude:design                                      -> /design-feature <issue>
 # skipping issues that are in progress, blocked or waiting for review.
 #
 # Every trigger just wakes the picker: the work queue is read from labels and PR
@@ -124,6 +125,8 @@ jobs:
             task=implement
           elif issue=$(oldest "claude:bug" '["claude:in-progress","claude:blocked","claude:pr-review"]') && [ -n "$issue" ]; then
             task=fix-bug
+          elif issue=$(oldest "claude:change" '["claude:in-progress","claude:blocked","claude:pr-review"]') && [ -n "$issue" ]; then
+            task=change
           elif issue=$(oldest "claude:design" '["claude:in-progress","claude:blocked","claude:design-review","claude:approved","claude:pr-review"]') && [ -n "$issue" ]; then
             task=design
           fi
@@ -135,6 +138,7 @@ jobs:
 
           case "$task" in
             fix-bug)   out prompt "/fix-bug $issue";              out model claude-sonnet-5-5; out max_turns 150; out timeout 120; out needs_env true ;;
+            change)    out prompt "/small-change $issue";         out model claude-sonnet-5-5; out max_turns 150; out timeout 120; out needs_env true ;;
             design)    out prompt "/design-feature $issue";       out model claude-opus-5-5;   out max_turns 120; out timeout 60;  out needs_env false ;;
             revise)    out prompt "/design-feature $issue revise"; out model claude-opus-5-5;  out max_turns 80;  out timeout 45;  out needs_env false ;;
             implement) out prompt "/implement-feature $issue";    out model claude-opus-5-5;   out max_turns 400; out timeout 300; out needs_env true ;;
