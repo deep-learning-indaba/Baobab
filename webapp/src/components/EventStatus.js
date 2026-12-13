@@ -589,9 +589,9 @@ class EventStatus extends Component {
           show={this.state.declineVisible}
           onClose={() => this.setState({ declineVisible: false })}
           onConfirm={({ note, declineOffer }) => this.respond("reject", { note, declineOffer })}
-          offerStatus={status.has_open_offer ? "pending" : null}
+          offerStatus={status.open_offer_status || null}
           eventName={event.name}
-          registrationWithdrawn={registered && !status.has_open_offer}
+          registrationWithdrawn={registered && status.open_offer_status !== "accepted"}
           busy={this.state.busy}
         />
       </div>

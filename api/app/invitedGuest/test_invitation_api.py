@@ -713,6 +713,12 @@ class EventStatusOpenOfferTest(InvitationTestCase):
                                 headers=self.get_auth_header_for('guest@test.com'))
         self.assertEqual(response.status_code, 200)
         self.assertTrue(json.loads(response.data)['status']['has_open_offer'])
+        self.assertEqual(json.loads(response.data)['status']['open_offer_status'], 'accepted')
+
+    def test_open_offer_status_pending(self):
+        from app.events.status import get_event_status
+        self.add_offer(self.guest_id, self.event_id, candidate_response=None)
+        self.assertEqual(get_event_status(self.event_id, self.guest_id).open_offer_status, 'pending')
 
 
 class LegacyImplicitAcceptTest(ApiTestCase):

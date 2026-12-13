@@ -20,7 +20,7 @@ class EventStatus():
                  registration_status=None,
                  survey_status=None,
                  invited_guest_status=None,
-                 has_open_offer=False):
+                 open_offer_status=None):
         if invited_guest is None and registration_status is not None and offer_status is None:
             raise ValueError('Non-invited guest must have an offer to have a registration status')
 
@@ -29,7 +29,9 @@ class EventStatus():
 
         self.invited_guest=invited_guest
         self.invited_guest_status = invited_guest_status
-        self.has_open_offer = has_open_offer
+        # 'pending' or 'accepted' when the user holds an offer they could still decline, else None.
+        self.open_offer_status = open_offer_status
+        self.has_open_offer = open_offer_status is not None
         self.application_status = application_status
         self.registration_status=registration_status
         self.offer_status=offer_status
@@ -102,6 +104,13 @@ def _new_registration_status(event_id, user_id, invited_guest=None, offer=None):
     return 'Not Confirmed'
 
 
+def _open_offer_status(event_id, user_id):
+    offer = offer_repository.get_open_for_user_and_event(user_id, event_id)
+    if offer is None:
+        return None
+    return 'accepted' if offer.candidate_response else 'pending'
+
+
 def get_event_status(event_id, user_id):
     survey_status = _get_survey_status(event_id, user_id)
     uses_new_forms = form_system.event_uses_new_forms(event_id)
@@ -119,7 +128,7 @@ def get_event_status(event_id, user_id):
                            registration_status=registration_status,
                            survey_status=survey_status,
                            invited_guest_status=invited_guest_status,
-                           has_open_offer=offer_repository.get_open_for_user_and_event(user_id, event_id) is not None)
+                           open_offer_status=_open_offer_status(event_id, user_id))
 
     # A declined guest carries on through the application and offer path.
     if uses_new_forms:
@@ -161,4 +170,4 @@ def get_event_status(event_id, user_id):
                        registration_status=registration_status,
                        survey_status=survey_status,
                        invited_guest_status=invited_guest_status,
-                       has_open_offer=offer_repository.get_open_for_user_and_event(user_id, event_id) is not None)
+                       open_offer_status=_open_offer_status(event_id, user_id))

@@ -71,6 +71,7 @@ def status_info(status):
         'invited_guest': status.invited_guest,
         'invited_guest_status': status.invited_guest_status,
         'has_open_offer': status.has_open_offer,
+        'open_offer_status': status.open_offer_status,
         'application_status': status.application_status,
         'registration_status': status.registration_status,
         'offer_status': status.offer_status,
