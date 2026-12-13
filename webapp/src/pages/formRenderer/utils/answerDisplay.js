@@ -64,6 +64,21 @@ export function formatAnswerForDisplay(question, value, language, t) {
     return value;
   }
 
+  if (type === 'user-lookup') {
+    try {
+      const parsed = JSON.parse(value);
+      if (Array.isArray(parsed)) {
+        return parsed
+          .map(p => p && [p.firstname, p.lastname].filter(Boolean).join(' '))
+          .filter(Boolean)
+          .join(', ');
+      }
+    } catch (e) {
+      // not JSON - fall through and show the raw value
+    }
+    return value;
+  }
+
   if (type === 'date') {
     const parsed = new Date(value);
     return Number.isNaN(parsed.getTime()) ? value : parsed.toLocaleDateString();
