@@ -884,6 +884,12 @@ class FormQuestionUserLookupAPI(restful.Resource):
                 if form.visibility_expression:
                     if not VisibilityEvaluator.check_form_visibility(form, user_id, form.event_id):
                         return _error('You do not have permission to access this form', 403)
+                if form.form_type == form_system.REVIEW:
+                    assignment = db.session.query(FormResponse).filter_by(
+                        form_id=form_id, user_id=user_id, is_withdrawn=False
+                    ).first()
+                    if assignment is None:
+                        return errors.FORBIDDEN
                 access_error = form_lifecycle.check_can_respond(form, user_id, creating=False)
                 if access_error:
                     return access_error
