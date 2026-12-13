@@ -2005,5 +2005,11 @@
     "You have accepted.": "You have accepted.",
     "Continue to registration": "Continue to registration",
     "Accept and continue": "Accept and continue",
-    "Passwords do not match.": "Passwords do not match."
+    "Passwords do not match.": "Passwords do not match.",
+    "You have been invited as a {{role}}.": "You have been invited as a {{role}}.",
+    "You declined your invitation to this event.": "You declined your invitation to this event.",
+    "Reset invitation": "Reset invitation",
+    "Filter by response": "Filter by response",
+    "Invitation reset for {{guestName}}": "Invitation reset for {{guestName}}",
+    "reset_invitation_confirmation": "Reset the invitation for {{guestName}}? A new invitation email will be sent."
 }

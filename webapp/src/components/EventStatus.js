@@ -1,12 +1,16 @@
 import React, { Component } from "react";
 import { withRouter } from "react-router";
 import { withTranslation } from "react-i18next";
+import DeclineInvitationModal from "./DeclineInvitationModal";
+import { invitedGuestServices } from "../services/invitedGuests/invitedGuests.service";
 
 // Calls and awards are applied to, not attended.
 const isAttendable = (event) =>
   event.event_type !== "CALL" && event.event_type !== "AWARD";
 
 class EventStatus extends Component {
+  state = { declineVisible: false, busy: false, error: "" };
+
   unknownStatus = (status_name, status) => {
     return {
       title: "ERROR",
@@ -404,6 +408,37 @@ class EventStatus extends Component {
     }
   };
 
+  pendingInvitationStatus = (event) => {
+    return {
+      title: this.props.t("Invited Guest"),
+      titleClass: "text-success",
+      longText: this.props.t("You have been invited as a {{role}}.", {
+        role: event.status.invited_guest,
+      }),
+      pendingInvitation: true,
+    };
+  };
+
+  declinedInvitationStatus = (event) => {
+    return {
+      title: this.props.t("Declined"),
+      titleClass: "text-danger",
+      longText: this.props.t("You declined your invitation to this event."),
+      below: event.status.offer_status ? this.offerStatus(event) : null,
+    };
+  };
+
+  // True when the status card comes from the invited guest path, which is where
+  // the guest can still respond to the invitation.
+  isInvitedGuestView = (event) => {
+    const status = event.status;
+    if (status === null) return false;
+    if (!event.is_event_opening && status.is_event_attendee) return false;
+    if (!event.is_registration_open && event.is_event_opening && status.is_event_attendee) return false;
+    if (event.is_event_open && status.is_event_attendee) return false;
+    return !!status.invited_guest;
+  };
+
   mapStatus = (event) => {
     if (event.status === null) {
       return this.unknownStatus(
@@ -428,7 +463,17 @@ class EventStatus extends Component {
       return this.eventStatus(event);
     }
 
+    if (event.status.invited_guest_status === "rejected") {
+      return this.declinedInvitationStatus(event);
+    }
+
     if (event.status.invited_guest) {
+      if (
+        event.status.invited_guest_status === "pending" &&
+        !event.status.registration_status
+      ) {
+        return this.pendingInvitationStatus(event);
+      }
       return this.invitedGuestStatus(event);
     }
 
@@ -487,20 +532,94 @@ class EventStatus extends Component {
     }
   };
 
+  // Map legacy bootstrap text classes to modern tailwind colors
+  titleColor = (definition) =>
+    definition.titleClass?.includes('text-success') ? 'text-green-700' :
+    definition.titleClass?.includes('text-danger') ? 'text-error' :
+    definition.titleClass?.includes('text-warning') ? 'text-warning' :
+    'text-primary';
+
+  respond = (response, extra = {}) => {
+    const event = this.props.event;
+    this.setState({ busy: true, error: "" });
+    return invitedGuestServices
+      .respond(event.id, response, extra.note, extra.declineOffer)
+      .then((resp) => {
+        if (resp.msg === "succeeded") {
+          window.location.reload();
+        } else {
+          this.setState({
+            busy: false,
+            declineVisible: false,
+            error: this.props.t("Something went wrong. Please try again."),
+          });
+        }
+      });
+  };
+
+  renderInvitationActions = (event, definition) => {
+    const t = this.props.t;
+    const secondaryBtn =
+      "inline-flex items-center justify-center gap-2 whitespace-nowrap font-sans font-semibold text-sm leading-none rounded-lg transition-all duration-150 cursor-pointer px-5 py-2.5 bg-surface-high text-foreground hover:bg-surface-high/80 border border-border";
+    const primaryBtn =
+      "inline-flex items-center justify-center gap-2 whitespace-nowrap font-sans font-semibold text-sm leading-none rounded-lg transition-all duration-150 cursor-pointer px-5 py-2.5 bg-primary text-primary-foreground hover:bg-primary-container shadow-sm";
+    const status = event.status;
+    const registered = !!status.registration_status;
+    return (
+      <div className="flex flex-wrap gap-3 mt-4">
+        {definition.pendingInvitation && (
+          <button
+            type="button"
+            className={primaryBtn}
+            disabled={this.state.busy}
+            onClick={() => this.respond("accept")}
+          >
+            {t("Accept")}
+          </button>
+        )}
+        <button
+          type="button"
+          className={secondaryBtn}
+          disabled={this.state.busy}
+          onClick={() => this.setState({ declineVisible: true })}
+        >
+          {t("Decline invitation")}
+        </button>
+        <DeclineInvitationModal
+          show={this.state.declineVisible}
+          onClose={() => this.setState({ declineVisible: false })}
+          onConfirm={({ note, declineOffer }) => this.respond("reject", { note, declineOffer })}
+          offerStatus={status.has_open_offer ? "pending" : null}
+          eventName={event.name}
+          registrationWithdrawn={registered && !status.has_open_offer}
+          busy={this.state.busy}
+        />
+      </div>
+    );
+  };
+
   render() {
     const definition = this.mapStatus(this.props.event);
     if (this.props.longForm) {
-      // Map legacy bootstrap text classes to modern tailwind colors
-      const titleColorClass = definition.titleClass?.includes('text-success') ? 'text-green-700' :
-                              definition.titleClass?.includes('text-danger') ? 'text-error' :
-                              definition.titleClass?.includes('text-warning') ? 'text-warning' :
-                              'text-primary';
-      
+      const titleColorClass = this.titleColor(definition);
+
       return (
         <div className="space-y-3">
           <h3 className={`text-xl font-bold ${titleColorClass}`}>{definition.title}</h3>
           <p className="text-base text-foreground/80 leading-relaxed max-w-2xl">{definition.longText}</p>
           {definition.shortText && definition.link && this.renderButton(definition)}
+          {this.isInvitedGuestView(this.props.event) &&
+            this.renderInvitationActions(this.props.event, definition)}
+          {this.state.error && (
+            <p className="text-sm text-error">{this.state.error}</p>
+          )}
+          {definition.below && (
+            <div className="space-y-3 pt-6 mt-6 border-t border-border/50">
+              <h3 className={`text-xl font-bold ${this.titleColor(definition.below)}`}>{definition.below.title}</h3>
+              <p className="text-base text-foreground/80 leading-relaxed max-w-2xl">{definition.below.longText}</p>
+              {definition.below.shortText && definition.below.link && this.renderButton(definition.below)}
+            </div>
+          )}
         </div>
       );
     } else {

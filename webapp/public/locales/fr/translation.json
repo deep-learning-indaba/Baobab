@@ -2004,5 +2004,11 @@
     "You have accepted.": "Vous avez accepté.",
     "Continue to registration": "Continuer vers l'inscription",
     "Accept and continue": "Accepter et continuer",
-    "Passwords do not match.": "Les mots de passe ne correspondent pas."
+    "Passwords do not match.": "Les mots de passe ne correspondent pas.",
+    "You have been invited as a {{role}}.": "Vous avez été invité(e) en tant que {{role}}.",
+    "You declined your invitation to this event.": "Vous avez refusé votre invitation à cet événement.",
+    "Reset invitation": "Réinitialiser l'invitation",
+    "Filter by response": "Filtrer par réponse",
+    "Invitation reset for {{guestName}}": "Invitation réinitialisée pour {{guestName}}",
+    "reset_invitation_confirmation": "Réinitialiser l'invitation de {{guestName}} ? Un nouvel e-mail d'invitation sera envoyé."
 }

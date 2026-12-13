@@ -49,6 +49,7 @@ class InvitedGuests extends Component {
       successMessage: "",
       adding: false,
       roleSearch: "all",
+      responseSearch: "all",
       nameSearch: "",
       tagSearch: '',
       tags: [],
@@ -56,6 +57,7 @@ class InvitedGuests extends Component {
       tagSelectorVisible: false,
       selectedGuest: null,
       confirmRemoveGuestVisible: false,
+      confirmResetVisible: false,
       newGuestTags: []
     };
   }
@@ -119,12 +121,13 @@ class InvitedGuests extends Component {
   };
 
   convertToCsv = (guestList) => {
-    var str = "NAME,EMAIL,ROLE,TAGS\r\n";
+    var str = "NAME,EMAIL,ROLE,TAGS,RESPONSE,NOTE\r\n";
 
     for (var i = 0; i < guestList.length; i++) {
       const tags = guestList[i].tags.map(t=>t.name).join("; ");
       const fullname = formatUserName(guestList[i].user.user_title, guestList[i].user.firstname, guestList[i].user.lastname)
-      str += fullname + ',' + guestList[i].user.email + ',' + guestList[i].role + ',' + tags;
+      const note = '"' + (guestList[i].rejection_note || "").replace(/"/g, '""') + '"';
+      str += fullname + ',' + guestList[i].user.email + ',' + guestList[i].role + ',' + tags + ',' + guestList[i].status + ',' + note;
       str += "\r\n";
     }
     return str;
@@ -137,7 +140,7 @@ class InvitedGuests extends Component {
   };
 
   filterGuestList = () => {
-    const { nameSearch, roleSearch, tagSearch } = this.state;
+    const { nameSearch, roleSearch, tagSearch, responseSearch } = this.state;
     const filtered = this.state.guestList.filter(g => {
       let passed = true;
       if (nameSearch) {
@@ -147,6 +150,9 @@ class InvitedGuests extends Component {
       }
       if (roleSearch && passed && roleSearch !== "all") {
         passed = g.role === roleSearch;
+      }
+      if (responseSearch && passed && responseSearch !== "all") {
+        passed = g.status === responseSearch;
       }
       if (tagSearch && passed && tagSearch !== "all") {
         passed = g.tags.some(tag => tag.id.toString() === tagSearch);
@@ -162,6 +168,10 @@ class InvitedGuests extends Component {
 
   updateRoleSearch = (id, event) => {
     this.setState({roleSearch: event.value}, this.filterGuestList);
+  }
+
+  updateResponseSearch = (id, event) => {
+    this.setState({responseSearch: event.value}, this.filterGuestList);
   }
 
   updateTagSearch = (id, event) => {
@@ -350,6 +360,40 @@ class InvitedGuests extends Component {
     });
   }
 
+  resetInvitation = (guest) => {
+    this.setState({
+      selectedGuest: guest,
+      confirmResetVisible: true
+    });
+  }
+
+  confirmResetInvitation = () => {
+    const guest = this.state.selectedGuest;
+    invitedGuestServices.resetInvitation(guest.invited_guest_id, this.props.event.id)
+      .then(resp => {
+        if (resp.statusCode === 200) {
+          const guestName = formatUserName(guest.user.user_title, guest.user.firstname, guest.user.lastname);
+          const newGuests = this.state.guestList.map(g =>
+            g.invited_guest_id === guest.invited_guest_id
+              ? { ...g, status: resp.data.status, responded_at: resp.data.responded_at, rejection_note: resp.data.rejection_note }
+              : g);
+          this.setState({
+            guestList: newGuests,
+            confirmResetVisible: false,
+            selectedGuest: null,
+            addedSucess: true,
+            successMessage: this.props.t("Invitation reset for {{guestName}}", { guestName })
+          }, this.filterGuestList);
+        } else {
+          this.setState({
+            confirmResetVisible: false,
+            selectedGuest: null,
+            error: resp.error
+          });
+        }
+      });
+  }
+
   handleDeleteGuest = (resp) => {
     if (resp.statusCode === 200) {
       const removedGuest = this.state.guestList.find(g => g.invited_guest_id === resp.response.data.invited_guest_id);
@@ -391,6 +435,17 @@ class InvitedGuests extends Component {
     const { loading, error } = this.state;
     const roleOptions = invitedGuestServices.getRoles()
     const searchRoleOptions = this.getSearchRoles(roleOptions);
+    const responseOptions = [
+      { value: "all", label: t("All") },
+      { value: "pending", label: t("Pending") },
+      { value: "accepted", label: t("Accepted") },
+      { value: "rejected", label: t("Declined") }
+    ];
+    const responseLabels = {
+      pending: { label: t("Pending"), cls: "invitedguest-response-pending" },
+      accepted: { label: t("Accepted"), cls: "invitedguest-response-accepted" },
+      rejected: { label: t("Declined"), cls: "invitedguest-response-rejected" }
+    };
 
     if (loading) {
       return (
@@ -416,6 +471,36 @@ class InvitedGuests extends Component {
       id: "role",
       Header: <div className="invitedguest-role text-left font-bold">{t("Role")}</div>,
       accessor: u => u.role
+    }, {
+      id: "response",
+      Header: <div className="invitedguest-response text-left font-bold">{t("Response")}</div>,
+      minWidth: 150,
+      Cell: props => {
+        const g = props.original;
+        const badge = responseLabels[g.status] || responseLabels.pending;
+        return (
+          <div className="space-y-1">
+            <span className={`invitedguest-response-badge ${badge.cls}`}>{badge.label}</span>
+            {g.status === "rejected" && g.rejection_note && (
+              <div className="invitedguest-response-note" title={g.rejection_note}>
+                {t("Note")}: {g.rejection_note}
+              </div>
+            )}
+            {g.status === "rejected" && (
+              <div>
+                <button
+                  type="button"
+                  className="inline-flex items-center px-2 py-1 rounded-lg text-xs font-semibold border border-border bg-white hover:bg-slate-50 cursor-pointer"
+                  onClick={() => this.resetInvitation(g)}
+                >
+                  {t("Reset invitation")}
+                </button>
+              </div>
+            )}
+          </div>
+        );
+      },
+      accessor: u => u.status
     }, {
       id: "tags",
       Header: <div className="invitedguest-tags text-left font-bold">{t("Tags")}</div>,
@@ -453,7 +538,7 @@ class InvitedGuests extends Component {
         <div className="bg-white rounded-2xl shadow-sm border border-border p-8 space-y-6" key="tag-table">
           <h1 className="font-heading text-2xl font-bold text-foreground mb-6">{t("Invited Guests")}</h1>
 
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+          <div className="grid grid-cols-1 md:grid-cols-4 gap-6">
             <div className="space-y-2">
               <FormTextBox
                 id="s"
@@ -473,6 +558,16 @@ class InvitedGuests extends Component {
                 onChange={this.updateRoleSearch}
                 label={t("Filter by role")}
                 defaultValue={this.state.roleSearch || "all"} />
+            </div>
+
+            <div className="space-y-2">
+              <FormSelect
+                options={responseOptions}
+                id="ResponseFilter"
+                placeholder="search"
+                onChange={this.updateResponseSearch}
+                label={t("Filter by response")}
+                defaultValue={this.state.responseSearch || "all"} />
             </div>
 
             <div className="space-y-2">
@@ -690,6 +785,17 @@ class InvitedGuests extends Component {
             cancelText={t("No")}>
             <p>
               <Trans i18nKey="remove_guest_confirmation" values={{ guestName }}>Are you sure you want to remove {{guestName}} from the guest list?</Trans>
+            </p>
+        </ConfirmModal>
+
+        <ConfirmModal
+            visible={this.state.confirmResetVisible}
+            onOK={this.confirmResetInvitation}
+            onCancel={() => this.setState({ confirmResetVisible: false })}
+            okText={t("Yes")}
+            cancelText={t("No")}>
+            <p>
+              <Trans i18nKey="reset_invitation_confirmation" values={{ guestName }}>Reset the invitation for {{guestName}}? A new invitation email will be sent.</Trans>
             </p>
         </ConfirmModal>
       </div>
