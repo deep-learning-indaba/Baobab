@@ -874,6 +874,9 @@ class FormQuestionUserLookupAPI(restful.Resource):
 
             user_id = g.current_user['id']
             if not is_admin_of_form(form):
+                caller = user_repository.get_by_id(user_id)
+                if caller is None or caller.organisation_id != form.event.organisation_id:
+                    return errors.FORBIDDEN
                 if not form.is_active:
                     return errors.FORM_NOT_FOUND
                 if not form.is_open:
