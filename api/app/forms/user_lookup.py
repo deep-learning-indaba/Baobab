@@ -40,7 +40,12 @@ def format_user_lookup_entries(value, separator):
     """Each stored person as `Firstname Lastname <email>`, joined by `separator`.
     A value that isn't a JSON list of people is returned unchanged."""
     entries = _parse_entries(value)
-    if entries is None or not all(isinstance(e, dict) for e in entries):
+    if entries is None or not all(
+        isinstance(e, dict)
+        and all(e.get(key) is None or isinstance(e.get(key), str)
+                for key in ('firstname', 'lastname', 'email'))
+        for e in entries
+    ):
         return value
     people = []
     for entry in entries:
