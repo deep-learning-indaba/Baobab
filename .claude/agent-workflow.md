@@ -1,6 +1,6 @@
 # Agent workflow conventions
 
-Shared rules for the `fix-bug`, `design-feature`, `implement-feature` and `verify-feature` skills. They apply whether a skill runs interactively on a developer's machine or headless from GitHub.
+Shared rules for the `fix-bug`, `small-change`, `design-feature`, `implement-feature` and `verify-feature` skills. They apply whether a skill runs interactively on a developer's machine or headless from GitHub.
 
 ## Issue labels
 
@@ -9,6 +9,7 @@ GitHub labels drive each issue through the workflow. Only maintainers can apply 
 | Label | Meaning | Who sets it |
 | --- | --- | --- |
 | `claude:bug` | Fix this bug | Maintainer |
+| `claude:change` | Make this small change directly, without a design doc | Maintainer |
 | `claude:design` | Write a design doc for this feature | Maintainer |
 | `claude:design-review` | Design doc PR is waiting for maintainer review | Agent |
 | `claude:approved` | Design approved, implement it | Maintainer |
@@ -30,13 +31,13 @@ You are headless when `GITHUB_ACTIONS=true` or `CI=true` is set. Headless runs h
 
 Interactively, ask the developer directly rather than posting comments.
 
-On GitHub, `.github/workflows/claude-agent.yml` runs you with the repository's Actions token, so you appear as `github-actions[bot]`. Labels, comments and pushes made with that token don't trigger other workflows, so changing a label never starts another agent run. The workflow has already started the full environment (`scripts/agent/start-env.sh`) for bug fixes and implementation, but not for design work.
+On GitHub, `.github/workflows/claude-agent.yml` runs you with the repository's Actions token, so you appear as `github-actions[bot]`. Labels, comments and pushes made with that token don't trigger other workflows, so changing a label never starts another agent run. The workflow has already started the full environment (`scripts/agent/start-env.sh`) for bug fixes, small changes and implementation, but not for design work.
 
 ## Branches, commits and PRs
 
-- Branch from `develop`: `claude/bug-<issue>-<slug>`, `claude/feature-<issue>-<slug>`. The design doc and the implementation share the feature branch.
+- Branch from `develop`: `claude/bug-<issue>-<slug>`, `claude/change-<issue>-<slug>`, `claude/feature-<issue>-<slug>`. The design doc and the implementation share the feature branch.
 - Small commits with plain messages describing the change. End each commit message with the attribution line Claude Code provides.
-- PRs target `develop` and say `Fixes #<issue>` (bugs) or `Closes #<issue>` (features).
+- PRs target `develop` and say `Fixes #<issue>` (bugs) or `Closes #<issue>` (features and small changes).
 - Never merge, never push to `develop`, never force-push a branch a human has commented on.
 - Draft PR for the design stage; mark ready for review only once implementation and verification are done.
 
@@ -50,6 +51,7 @@ On GitHub, `.github/workflows/claude-agent.yml` runs you with the repository's A
 Every run has a cap. Stop when you hit one, post what you finished and what remains, and add `claude:blocked`:
 
 - Bug fix: 3 attempts at a fix that makes the reproducing test pass. If the third fails, the bug is not understood; report what you learned.
+- Small change: 3 attempts at a change that passes verification. If the change turns out not to be small (see the `small-change` skill), stop and suggest `claude:design` instead.
 - Feature implementation: at most 2 rounds of review per task; delegate at most 1.5× the planned number of tasks in total.
 - Do not widen scope. Related problems you notice go in a "Noticed, not fixed" section of the PR, not into the diff.
 

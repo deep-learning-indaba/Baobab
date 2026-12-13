@@ -22,6 +22,7 @@ from app.forms.review_serializers import review_status, serialize_review
 from app.forms.stats import count_unallocated_reviews
 from app.forms import system as form_system
 from app.forms import lifecycle as form_lifecycle
+from app.forms import user_lookup
 from app.forms.mixins import (
     apply_form_type_defaults, validate_form_type_constraints,
     form_admin_required, verify_form_event, is_admin_of_form,
@@ -185,6 +186,9 @@ def serialize_form(form, language='en', include_inactive=False):
         'linked_form_id': form.linked_form_id,
         'sections': sections_data
     }
+
+
+EMAIL_SHAPE = re.compile(r'^[^@\s]+@[^@\s]+\.[^@\s]+$')
 
 
 def _error(message, status):
@@ -853,6 +857,75 @@ class FormStructureAPI(restful.Resource):
             return errors.DB_NOT_AVAILABLE
 
 
+class FormQuestionUserLookupAPI(restful.Resource):
+    """Confirm that an exact email belongs to an account, for a user-lookup question."""
+
+    @auth_required
+    def post(self, form_id, question_id):
+        try:
+            form = db.session.query(Form).filter_by(id=form_id).first()
+            if not form:
+                return errors.FORM_NOT_FOUND
+            question = db.session.query(FormQuestion).filter_by(
+                id=question_id, form_id=form_id, is_active=True, type='user-lookup'
+            ).first()
+            if not question:
+                return _error('Question not found', 404)
+
+            user_id = g.current_user['id']
+            if not is_admin_of_form(form):
+                caller = user_repository.get_by_id(user_id)
+                if caller is None or caller.organisation_id != form.event.organisation_id:
+                    return errors.FORBIDDEN
+                if not form.is_active:
+                    return errors.FORM_NOT_FOUND
+                if not form.is_open:
+                    return errors.APPLICATIONS_CLOSED
+                if form.visibility_expression:
+                    if not VisibilityEvaluator.check_form_visibility(form, user_id, form.event_id):
+                        return _error('You do not have permission to access this form', 403)
+                if form.form_type == form_system.REVIEW:
+                    assignment = db.session.query(FormResponse).filter_by(
+                        form_id=form_id, user_id=user_id, is_withdrawn=False
+                    ).first()
+                    if assignment is None:
+                        return errors.FORBIDDEN
+                access_error = form_lifecycle.check_can_respond(form, user_id, creating=False)
+                if access_error:
+                    return access_error
+
+            args = request.get_json(silent=True) or {}
+            email = args.get('email')
+            email = email.strip() if isinstance(email, str) else ''
+            if not email or len(email) > 255 or not EMAIL_SHAPE.match(email):
+                return {'error': 'invalid_email'}, 400
+
+            if not user_lookup.try_record_attempt(user_id):
+                db.session.rollback()
+                return {
+                    'error': 'rate_limited',
+                    'message': 'Too many lookups. Please wait a while and try again.'
+                }, 429
+            db.session.commit()
+
+            match = user_lookup.resolve_lookup_user(email, form.event.organisation_id)
+            if match and match.id == user_id:
+                return {'error': 'self_not_allowed'}, 400
+            if not match:
+                return {'error': 'user_not_found'}, 404
+            return {
+                'user_id': match.id,
+                'firstname': match.firstname,
+                'lastname': match.lastname,
+            }, 200
+
+        except Exception as e:
+            LOGGER.error(f"Error looking up user for form {form_id}: {str(e)}")
+            LOGGER.error(traceback.format_exc())
+            db.session.rollback()
+            return errors.DB_NOT_AVAILABLE
+
+
 class FormResponseAPI(restful.Resource):
     """Form response management"""
     
@@ -1034,6 +1107,14 @@ class FormResponseAPI(restful.Resource):
                         )
                         db.session.add(new_answer)
 
+            if response.is_submitted and 'answers' in args:
+                db.session.flush()
+                db.session.expire(response, ['answers'])
+                validation_errors = FormResponseSubmitAPI.validate_response(form, response)
+                if validation_errors:
+                    db.session.rollback()
+                    return {'error': 'Validation failed', 'details': validation_errors}, 400
+
             db.session.commit()
             return serialize_response(response), 200
             
@@ -1124,6 +1205,34 @@ class FormResponseSubmitAPI(restful.Resource):
             if access_error:
                 return access_error
 
+            validation_errors = self.validate_response(form, response)
+            if validation_errors:
+                return {
+                    'error': 'Validation failed',
+                    'details': validation_errors
+                }, 400
+
+            # Submitting and withdrawing are mutually exclusive: resubmitting a
+            # withdrawn response puts it back in the running.
+            response.is_submitted = True
+            response.submitted_timestamp = datetime.now()
+            response.is_withdrawn = False
+            response.withdrawn_timestamp = None
+            db.session.commit()
+
+            form_lifecycle.on_submitted(response)
+
+            return serialize_response(response), 200
+
+        except Exception as e:
+            LOGGER.error(f"Error submitting response {response_id}: {str(e)}")
+            LOGGER.error(traceback.format_exc())
+            db.session.rollback()
+            return errors.DB_NOT_AVAILABLE
+
+    @staticmethod
+    def validate_response(form, response):
+        with db.session.no_autoflush:
             # Server-side validation (backup to client validation)
             # Build answers dictionary for dependency evaluation
             answers_dict = {}
@@ -1252,29 +1361,7 @@ class FormResponseSubmitAPI(restful.Resource):
                         'error': error.value if error else 'unknown'
                     })
             
-            if validation_errors:
-                return {
-                    'error': 'Validation failed',
-                    'details': validation_errors
-                }, 400
-            
-            # Submitting and withdrawing are mutually exclusive: resubmitting a
-            # withdrawn response puts it back in the running.
-            response.is_submitted = True
-            response.submitted_timestamp = datetime.now()
-            response.is_withdrawn = False
-            response.withdrawn_timestamp = None
-            db.session.commit()
-
-            form_lifecycle.on_submitted(response)
-
-            return serialize_response(response), 200
-            
-        except Exception as e:
-            LOGGER.error(f"Error submitting response {response_id}: {str(e)}")
-            LOGGER.error(traceback.format_exc())
-            db.session.rollback()
-            return errors.DB_NOT_AVAILABLE
+            return validation_errors
 
 
 class FormResponseWithdrawAPI(restful.Resource):
@@ -1422,7 +1509,7 @@ def _form_name(form, language):
 
 
 def _build_export_columns(form, language):
-    """Ordered [{question_id, header, options}] for every active,
+    """Ordered [{question_id, header, type, options}] for every active,
     answerable question on `form`, used as the CSV/Sheet columns."""
     questions = [
         question
@@ -1450,7 +1537,8 @@ def _build_export_columns(form, language):
         if translation and translation.options:
             for option in translation.options:
                 options_by_value[option.get('value')] = option.get('label', option.get('value'))
-        columns.append({'question_id': question.id, 'header': header, 'options': options_by_value})
+        columns.append({'question_id': question.id, 'header': header,
+                        'type': question.type, 'options': options_by_value})
     return columns
 
 
@@ -1479,7 +1567,11 @@ def _build_export_row(response, user, columns, answers_by_response):
     ]
     answers = answers_by_response.get(response.id, {})
     for column in columns:
-        row.append(_format_export_answer(answers.get(column['question_id']), column['options']))
+        value = answers.get(column['question_id'])
+        if column.get('type') == 'user-lookup' and value is not None:
+            row.append(user_lookup.format_user_lookup_entries(value, ' ; '))
+        else:
+            row.append(_format_export_answer(value, column['options']))
     return row
 
 

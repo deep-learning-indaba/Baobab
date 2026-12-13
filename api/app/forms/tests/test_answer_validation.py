@@ -451,3 +451,17 @@ class AnswerValidationTest(ApiTestCase):
             data['sections'][0]['questions'][0]['tag_expression'],
             {'tag': 'selected_attendee'}
         )
+
+
+class UserLookupBlankTest(ApiTestCase):
+
+    def test_empty_list_is_blank_only_for_user_lookup(self):
+        self.assertTrue(answer_is_blank('user-lookup', '[]'))
+        self.assertTrue(answer_is_blank('user-lookup', ' [] '))
+        self.assertFalse(answer_is_blank('user-lookup', '[{"user_id": 1}]'))
+        self.assertFalse(answer_is_blank('short-text', '[]'))
+
+    def test_new_validation_error_codes(self):
+        self.assertEqual(ValidationError.INVALID_USER.value, 'invalid_user')
+        self.assertEqual(ValidationError.TOO_FEW_USERS.value, 'too_few_users')
+        self.assertEqual(ValidationError.TOO_MANY_USERS.value, 'too_many_users')
