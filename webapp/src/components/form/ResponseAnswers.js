@@ -56,7 +56,7 @@ export function AnswerValue({ question, answer, language, emptyText }) {
         .filter(p => p && typeof p === 'object')
         .map(p => {
           const name = [p.firstname, p.lastname].filter(Boolean).join(' ');
-          if (!p.email) return name;
+          if (typeof p.email !== 'string' || !p.email) return name;
           return name ? `${name} (${p.email})` : p.email;
         })
         .filter(Boolean);
