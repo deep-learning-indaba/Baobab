@@ -250,7 +250,10 @@ def answer_is_blank(question_type, value):
     if question_type in BOOLEAN_QUESTION_TYPES:
         return stripped.lower() in ('false', '0', 'no')
     if question_type in JSON_LIST_QUESTION_TYPES:
-        return stripped == '[]'
+        try:
+            return json.loads(stripped) == []
+        except (TypeError, ValueError):
+            return False
     return False
 
 
