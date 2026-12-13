@@ -23,6 +23,7 @@ from app.registration.repository import RegistrationRepository as registration_r
 from app.registration.repository import RegistrationFormRepository as registration_form_repository
 from app.guestRegistrations.repository import GuestRegistrationRepository as guest_registration_repository
 from app.invitedGuest.repository import InvitedGuestRepository as invited_guest_repository
+from app.invitedGuest.responses import accept_on_registration
 from app import LOGGER
 
 from app import db
@@ -134,6 +135,7 @@ class GuestRegistrationApi(restful.Resource):
             db.session.commit()
 
             event = event_repository.get_by_id(registration_form.event_id)
+            accept_on_registration(user_id, event.id)
             for answer_args in args['answers']:
                 if db.session.query(RegistrationQuestion).filter(
                         RegistrationQuestion.id == answer_args['registration_question_id']).first():

@@ -34,7 +34,10 @@ invited_guest = {
     'event_id': fields.Integer,
     'user': user_profile_list_fields,
     'role': fields.String,
-    'tags': fields.Raw
+    'tags': fields.Raw,
+    'status': fields.String,
+    'responded_at': fields.DateTime(dt_format='iso8601'),
+    'rejection_note': fields.String,
 }
 
 def invitedGuest_info(invitedGuest, user):
@@ -68,7 +71,10 @@ class InvitedGuestAPI(restful.Resource):
             'event_id': invited_guest.event_id,
             'user_id': invited_guest.user_id,
             'role': invited_guest.role,
-            'tags': [_serialize_tag(it.tag, language) for it in invited_guest.invited_guest_tags]
+            'tags': [_serialize_tag(it.tag, language) for it in invited_guest.invited_guest_tags],
+            'status': invited_guest.status.value,
+            'responded_at': invited_guest.responded_at.isoformat() if invited_guest.responded_at else None,
+            'rejection_note': invited_guest.rejection_note,
         }
     
     @auth_required
@@ -105,6 +111,10 @@ class InvitedGuestAPI(restful.Resource):
         email = args['email']
         role = args['role']
         tag_ids = args['tag_ids']
+
+        current_user = user_repository.get_by_id(g.current_user['id'])
+        if not current_user.is_event_admin(event_id):
+            return FORBIDDEN
 
         user = user_repository.get_by_email(email, g.organisation.id)
 
@@ -198,6 +208,13 @@ class CreateUser(SignupMixin, restful.Resource):
     def post(self):
         args = self.req_parser.parse_args()
 
+        event_parser = reqparse.RequestParser()
+        event_parser.add_argument('event_id', type=int, required=True)
+        event_id = event_parser.parse_args()['event_id']
+        current_user = user_repository.get_by_id(g.current_user['id'])
+        if not current_user.is_event_admin(event_id):
+            return FORBIDDEN
+
         user_api = UserAPI.UserAPI()
         user, status = user_api.post(invitedGuest=True)
         if status != 201:
@@ -234,6 +251,9 @@ class InvitedGuestView():
         self.invited_guest_id = invitedGuest.InvitedGuest.id
         self.event_id = invitedGuest.InvitedGuest.event_id
         self.role = invitedGuest.InvitedGuest.role
+        self.status = invitedGuest.InvitedGuest.status.value
+        self.responded_at = invitedGuest.InvitedGuest.responded_at
+        self.rejection_note = invitedGuest.InvitedGuest.rejection_note
         self.user_id = invitedGuest.AppUser.id
         self.email = invitedGuest.AppUser.email
         self.firstname = invitedGuest.AppUser.firstname

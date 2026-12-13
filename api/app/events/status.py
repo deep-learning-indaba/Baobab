@@ -19,7 +19,8 @@ class EventStatus():
                  offer_status=None,
                  registration_status=None,
                  survey_status=None,
-                 invited_guest_status=None):
+                 invited_guest_status=None,
+                 has_open_offer=False):
         if invited_guest is None and registration_status is not None and offer_status is None:
             raise ValueError('Non-invited guest must have an offer to have a registration status')
 
@@ -28,6 +29,7 @@ class EventStatus():
 
         self.invited_guest=invited_guest
         self.invited_guest_status = invited_guest_status
+        self.has_open_offer = has_open_offer
         self.application_status = application_status
         self.registration_status=registration_status
         self.offer_status=offer_status
@@ -116,7 +118,8 @@ def get_event_status(event_id, user_id):
         return EventStatus(invited_guest=invited_guest.role,
                            registration_status=registration_status,
                            survey_status=survey_status,
-                           invited_guest_status=invited_guest_status)
+                           invited_guest_status=invited_guest_status,
+                           has_open_offer=offer_repository.get_open_for_user_and_event(user_id, event_id) is not None)
 
     # A declined guest carries on through the application and offer path.
     if uses_new_forms:
@@ -157,4 +160,5 @@ def get_event_status(event_id, user_id):
                        offer_status=offer_status,
                        registration_status=registration_status,
                        survey_status=survey_status,
-                       invited_guest_status=invited_guest_status)
+                       invited_guest_status=invited_guest_status,
+                       has_open_offer=offer_repository.get_open_for_user_and_event(user_id, event_id) is not None)

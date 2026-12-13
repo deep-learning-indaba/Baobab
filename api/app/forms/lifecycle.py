@@ -13,6 +13,7 @@ from app.forms.models import (
 )
 from app.forms.user_lookup import format_user_lookup_entries
 from app.invitedGuest.repository import InvitedGuestRepository as invited_guest_repository
+from app.invitedGuest.responses import accept_on_registration
 from app.offer.models import Offer
 from app.utils.language import translation_for, user_language_for_event
 
@@ -123,6 +124,8 @@ def on_submitted(response):
         return
     user = response.user
     event = form.event
+    if form.form_type == form_system.REGISTRATION:
+        accept_on_registration(user.id, event.id)
     language = user_language_for_event(user, event)
     sections = answer_sections(response, language)
 

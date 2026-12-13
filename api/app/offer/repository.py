@@ -1,3 +1,5 @@
+from datetime import datetime
+
 from app import db
 from app.offer.models import Offer, OfferTag
 from app.utils.timeseries import daily_counts
@@ -11,6 +13,31 @@ class OfferRepository():
     @staticmethod
     def get_by_user_id_for_event(user_id, event_id):
         return db.session.query(Offer).filter_by(user_id=user_id, event_id=event_id).first()
+
+    @staticmethod
+    def get_open_for_user_and_event(user_id, event_id):
+        """The user's pending (unexpired) or accepted offer, else None."""
+        offer = OfferRepository.get_by_user_id_for_event(user_id, event_id)
+        if offer is None or offer.candidate_response is False:
+            return None
+        if offer.candidate_response is None and offer.is_expired():
+            return None
+        return offer
+
+    @staticmethod
+    def decline_offer(offer, reason, user_id):
+        """Reject `offer` and cancel its unpaid invoices."""
+        offer.responded_at = datetime.now()
+        offer.candidate_response = False
+        offer.rejected_reason = reason
+        db.session.commit()
+
+        if offer.payment_required:
+            for invoice in offer.get_valid_invoices():
+                if not invoice.is_paid:
+                    invoice.cancel(user_id)
+                # TODO: Send email to admin if there is a paid invoice.
+            db.session.commit()
 
     @staticmethod
     def get_offers_for_event(event_id, offer_ids):
