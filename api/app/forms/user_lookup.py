@@ -6,6 +6,7 @@ from sqlalchemy import func
 
 from app import db
 from app.forms.models import UserLookupAttempt
+from app.users.models import AppUser
 from app.users.repository import UserRepository as user_repository
 
 USER_LOOKUP_LIMIT = 60
@@ -68,3 +69,12 @@ def record_attempt(user_id):
     """Add an attempt row to the session; the caller commits."""
     db.session.add(UserLookupAttempt(user_id))
     db.session.flush()
+
+
+def try_record_attempt(user_id):
+    """Serialize a user's limit check and attempt until the caller commits or rolls back."""
+    db.session.query(AppUser.id).filter_by(id=user_id).with_for_update().one()
+    if is_rate_limited(user_id):
+        return False
+    record_attempt(user_id)
+    return True

@@ -3,7 +3,11 @@ import json
 from datetime import datetime, timedelta
 from unittest.mock import patch
 
+from sqlalchemy.dialects import postgresql
+from sqlalchemy.orm import Query
+
 from app import db
+from app.forms import user_lookup
 from app.forms.models import (
     Form, FormSection, FormSectionTranslation,
     FormQuestion, FormQuestionTranslation, FormResponse, FormAnswer,
@@ -193,8 +197,30 @@ class UserLookupApiTest(ApiTestCase):
             self.assertEqual(self._lookup('ada@example.com').status_code, 200)
             self.assertEqual(self._lookup('ada@example.com').status_code, 429)
 
+    def test_rate_limit_locks_caller_before_checking(self):
+        locked_queries = []
+        original_lock = Query.with_for_update
+        original_check = user_lookup.is_rate_limited
+
+        def lock(query, *args, **kwargs):
+            locked = original_lock(query, *args, **kwargs)
+            compiled = locked.statement.compile(dialect=postgresql.dialect())
+            self.assertIn(self.caller_id, compiled.params.values())
+            locked_queries.append(str(compiled))
+            return locked
+
+        def check(user_id):
+            self.assertEqual(len(locked_queries), 1)
+            self.assertIn('FROM app_user', locked_queries[0])
+            self.assertIn('FOR UPDATE', locked_queries[0])
+            return original_check(user_id)
+
+        with patch.object(Query, 'with_for_update', autospec=True, side_effect=lock), \
+                patch('app.forms.user_lookup.is_rate_limited', side_effect=check):
+            self.assertEqual(self._lookup('ada@example.com').status_code, 200)
+        self.assertEqual(self._attempt_count(), 1)
+
     def test_default_limit_is_60_per_hour(self):
-        from app.forms import user_lookup
         self.assertEqual(user_lookup.USER_LOOKUP_LIMIT, 60)
         self.assertEqual(user_lookup.USER_LOOKUP_WINDOW_SECONDS, 3600)
 

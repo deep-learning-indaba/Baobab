@@ -900,12 +900,12 @@ class FormQuestionUserLookupAPI(restful.Resource):
             if not email or len(email) > 255 or not EMAIL_SHAPE.match(email):
                 return {'error': 'invalid_email'}, 400
 
-            if user_lookup.is_rate_limited(user_id):
+            if not user_lookup.try_record_attempt(user_id):
+                db.session.rollback()
                 return {
                     'error': 'rate_limited',
                     'message': 'Too many lookups. Please wait a while and try again.'
                 }, 429
-            user_lookup.record_attempt(user_id)
             db.session.commit()
 
             match = user_lookup.resolve_lookup_user(email, form.event.organisation_id)
