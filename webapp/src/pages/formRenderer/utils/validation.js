@@ -26,7 +26,14 @@ export function isBlankAnswer(questionType, value) {
   if (typeof value !== 'string') return false;
   const trimmed = value.trim();
   if (trimmed === '') return true;
-  if (questionType === 'user-lookup' && trimmed === '[]') return true;
+  if (questionType === 'user-lookup') {
+    try {
+      const parsed = JSON.parse(trimmed);
+      if (Array.isArray(parsed) && parsed.length === 0) return true;
+    } catch (_) {
+      // Malformed values are not blank.
+    }
+  }
   if (questionType && BOOLEAN_TYPES.includes(questionType)) {
     return ['false', '0', 'no'].includes(trimmed.toLowerCase());
   }
