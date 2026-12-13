@@ -1,16 +1,13 @@
 import React, { Component } from "react";
 import { withRouter } from "react-router";
 import { withTranslation } from "react-i18next";
-import DeclineInvitationModal from "./DeclineInvitationModal";
-import { invitedGuestServices } from "../services/invitedGuests/invitedGuests.service";
+import InvitationActions from "./InvitationActions";
 
 // Calls and awards are applied to, not attended.
 const isAttendable = (event) =>
   event.event_type !== "CALL" && event.event_type !== "AWARD";
 
 class EventStatus extends Component {
-  state = { declineVisible: false, busy: false, error: "" };
-
   unknownStatus = (status_name, status) => {
     return {
       title: "ERROR",
@@ -539,65 +536,6 @@ class EventStatus extends Component {
     definition.titleClass?.includes('text-warning') ? 'text-warning' :
     'text-primary';
 
-  respond = (response, extra = {}) => {
-    const event = this.props.event;
-    this.setState({ busy: true, error: "" });
-    return invitedGuestServices
-      .respond(event.id, response, extra.note, extra.declineOffer)
-      .then((resp) => {
-        if (resp.msg === "succeeded") {
-          window.location.reload();
-        } else {
-          this.setState({
-            busy: false,
-            declineVisible: false,
-            error: this.props.t("Something went wrong. Please try again."),
-          });
-        }
-      });
-  };
-
-  renderInvitationActions = (event, definition) => {
-    const t = this.props.t;
-    const secondaryBtn =
-      "inline-flex items-center justify-center gap-2 whitespace-nowrap font-sans font-semibold text-sm leading-none rounded-lg transition-all duration-150 cursor-pointer px-5 py-2.5 bg-surface-high text-foreground hover:bg-surface-high/80 border border-border";
-    const primaryBtn =
-      "inline-flex items-center justify-center gap-2 whitespace-nowrap font-sans font-semibold text-sm leading-none rounded-lg transition-all duration-150 cursor-pointer px-5 py-2.5 bg-primary text-primary-foreground hover:bg-primary-container shadow-sm";
-    const status = event.status;
-    const registered = !!status.registration_status;
-    return (
-      <div className="flex flex-wrap gap-3 mt-4">
-        {definition.pendingInvitation && (
-          <button
-            type="button"
-            className={primaryBtn}
-            disabled={this.state.busy}
-            onClick={() => this.respond("accept")}
-          >
-            {t("Accept")}
-          </button>
-        )}
-        <button
-          type="button"
-          className={secondaryBtn}
-          disabled={this.state.busy}
-          onClick={() => this.setState({ declineVisible: true })}
-        >
-          {t("Decline invitation")}
-        </button>
-        <DeclineInvitationModal
-          show={this.state.declineVisible}
-          onClose={() => this.setState({ declineVisible: false })}
-          onConfirm={({ note, declineOffer }) => this.respond("reject", { note, declineOffer })}
-          offerStatus={status.open_offer_status || null}
-          eventName={event.name}
-          registrationWithdrawn={registered && status.open_offer_status !== "accepted"}
-          busy={this.state.busy}
-        />
-      </div>
-    );
-  };
-
   render() {
     const definition = this.mapStatus(this.props.event);
     if (this.props.longForm) {
@@ -608,10 +546,12 @@ class EventStatus extends Component {
           <h3 className={`text-xl font-bold ${titleColorClass}`}>{definition.title}</h3>
           <p className="text-base text-foreground/80 leading-relaxed max-w-2xl">{definition.longText}</p>
           {definition.shortText && definition.link && this.renderButton(definition)}
-          {this.isInvitedGuestView(this.props.event) &&
-            this.renderInvitationActions(this.props.event, definition)}
-          {this.state.error && (
-            <p className="text-sm text-error">{this.state.error}</p>
+          {this.isInvitedGuestView(this.props.event) && (
+            <InvitationActions
+              className="mt-4"
+              event={this.props.event}
+              showAccept={!!definition.pendingInvitation}
+            />
           )}
           {definition.below && (
             <div className="space-y-3 pt-6 mt-6 border-t border-border/50">

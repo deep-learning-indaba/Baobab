@@ -9,7 +9,7 @@ import Loading from "../../components/Loading";
 const primaryBtn =
   "inline-flex items-center justify-center px-5 py-3 rounded-lg text-sm font-semibold transition-colors bg-primary text-primary-foreground hover:bg-primary/90 shadow-sm disabled:opacity-50 cursor-pointer";
 const secondaryBtn =
-  "inline-flex items-center justify-center px-5 py-3 rounded-lg text-sm font-semibold transition-colors bg-secondary text-secondary-foreground hover:bg-secondary/80 disabled:opacity-50 cursor-pointer";
+  "inline-flex items-center justify-center px-5 py-3 rounded-lg text-sm font-semibold transition-colors bg-white text-foreground border border-border hover:bg-slate-50 disabled:opacity-50 cursor-pointer";
 const inputCls = "w-full rounded-lg border border-border p-2 text-sm";
 
 function formatDate(value, language) {
