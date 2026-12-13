@@ -5,7 +5,7 @@ from flask import g
 from flask_restful import reqparse
 from flask_restful.inputs import boolean
 
-from app import db
+from app import LOGGER, db
 from app.forms import system as form_system
 from app.invitedGuest import responses
 from app.invitedGuest.api import InvitedGuestAPI
@@ -13,6 +13,7 @@ from app.invitedGuest.models import InvitedGuestStatus
 from app.invitedGuest.repository import InvitedGuestRepository as invited_guest_repository
 from app.offer.repository import OfferRepository as offer_repository
 from app.users.api import user_info
+from app.users.repository import UserRepository as user_repository
 from app.users.models import AppUser
 from app.events.models import EventRole
 from app.utils import errors
@@ -206,4 +207,10 @@ class InvitedGuestResetAPI(restful.Resource):
         error = responses.reset_invitation(invited_guest)
         if error:
             return error
+        user = user_repository.get_by_id(invited_guest.user_id)
+        try:
+            responses.send_invitation_email(invited_guest, user, invited_guest.event)
+        except Exception as e:
+            LOGGER.error('Failed to send invitation email to guest with user Id {}, due to {}'.format(user.id, e))
+            return errors.INVITED_GUEST_EMAIL_FAILED
         return InvitedGuestAPI._serialize_invited_guest(invited_guest, args['language'] or 'en'), 200

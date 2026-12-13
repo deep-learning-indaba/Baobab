@@ -8,8 +8,9 @@ from app import LOGGER
 from app import db
 from flask import g
 
-from app.users.models import AppUser, PasswordReset
+from app.users.models import AppUser
 from app.invitedGuest.models import InvitedGuest
+from app.invitedGuest import responses
 from app.utils.errors import EVENT_NOT_FOUND, USER_NOT_FOUND, ADD_INVITED_GUEST_FAILED, INVITED_GUEST_FOR_EVENT_EXISTS, FORBIDDEN, INVITED_GUEST_EMAIL_FAILED, INVITED_GUEST_NOT_FOUND, DELETE_INVITED_GUEST_FAILED
 from app.invitedGuest.mixins import InvitedGuestListMixin, InvitedGuestTagMixin
 from app.users import api as UserAPI
@@ -139,8 +140,7 @@ class InvitedGuestAPI(restful.Resource):
 
         if send_email:
             try:
-                queue_email('guest-invitation', user, event=event, context={'guest': role})
-                db.session.commit()
+                responses.send_invitation_email(invitedGuest, user, event)
 
             except Exception as e:
                 LOGGER.error('Failed to send email to invited guest with user Id {}, due to {}'.format(user.id, e))
@@ -225,20 +225,14 @@ class CreateUser(SignupMixin, restful.Resource):
 
         if status == 201:
             event_id = invited_guest_info['event_id']
-            role = invited_guest_info['role']
             user = user_repository.get_by_id(user['id'])
             event = event_repository.get_by_id(event_id)
-            
-            reset_code = misc.make_code()
-            password_reset=PasswordReset(user=user)
-            db.session.add(password_reset)
+            invited_guest = invited_guest_repository.get_by_id(invited_guest_info['invitedGuest_id'])
+            invited_guest.account_setup_required = True
             db.session.commit()
 
             try:
-
-                queue_email('new-guest', user, event=event,
-                            context={'guest': role, 'account': password_reset.code})
-                db.session.commit()
+                responses.send_invitation_email(invited_guest, user, event)
             except Exception as e:
                 LOGGER.error('Failed to send email for invited guest with user Id {} due to: {}'.format(user.id, e))
                 return INVITED_GUEST_EMAIL_FAILED

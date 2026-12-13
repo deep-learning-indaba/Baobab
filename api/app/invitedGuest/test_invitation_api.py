@@ -7,7 +7,10 @@ from app.forms.tests.test_new_form_system import NewFormSystemTestCase
 from app.invitedGuest.models import InvitedGuest, InvitedGuestStatus, GuestRegistration
 from app.invoice.models import Invoice, PaymentStatus
 from app.offer.models import Offer
-from app.users.models import AppUser
+from app.users.models import AppUser, PasswordReset
+from app.events.models import Event
+from app.email_template.service import check_email_renders, queue_email
+from app.outbox.models import OutboxMessage
 from app.utils.testing import ApiTestCase
 
 
@@ -393,6 +396,78 @@ class InvitedGuestResetTest(InvitationTestCase):
     def test_unknown_guest(self):
         response, _ = self._reset('admin@test.com', invited_guest_id=9999)
         self.assertEqual(response.status_code, 404)
+
+    def _emails(self, key):
+        return db.session.query(OutboxMessage).filter_by(template_key=key).all()
+
+    def test_reset_resends_guest_invitation_with_new_link(self):
+        self._decline()
+        self._reset('admin@test.com')
+        token = self._invitation().invitation_token
+        emails = self._emails('guest-invitation')
+        self.assertEqual(len(emails), 1)
+        self.assertIn('/invitation/{}'.format(token), emails[0].body_text)
+        self.assertNotIn(self.token, emails[0].body_text)
+        self.assertEqual(self._emails('new-guest'), [])
+        self.assertIsNotNone(self._invitation().invited_at)
+
+    def test_reset_resends_new_guest_while_account_setup_required(self):
+        invitation = self._invitation()
+        invitation.account_setup_required = True
+        db.session.commit()
+        self._decline()
+        self._reset('admin@test.com')
+        token = self._invitation().invitation_token
+        emails = self._emails('new-guest')
+        self.assertEqual(len(emails), 1)
+        self.assertIn('/invitation/{}'.format(token), emails[0].body_text)
+        self.assertEqual(self._emails('guest-invitation'), [])
+
+    def test_reset_of_pending_guest_sends_nothing(self):
+        response, _ = self._reset('admin@test.com')
+        self.assertEqual(response.status_code, 409)
+        self.assertEqual(self._emails('guest-invitation'), [])
+
+    def test_invite_queues_email_with_invitation_link(self):
+        response, _ = self._post('/api/v1/invitedGuest',
+                                 {'event_id': self.event_id, 'email': 'other@test.com', 'role': 'Speaker'},
+                                 'admin@test.com')
+        self.assertEqual(response.status_code, 201)
+        invitation = db.session.query(InvitedGuest).filter_by(user_id=self.other_id).one()
+        emails = self._emails('guest-invitation')
+        self.assertEqual(len(emails), 1)
+        self.assertIn('/invitation/{}'.format(invitation.invitation_token), emails[0].body_text)
+        self.assertFalse(invitation.account_setup_required)
+        self.assertIsNotNone(invitation.invited_at)
+
+    def test_create_guest_queues_new_guest_email_without_password_reset(self):
+        body = {'event_id': self.event_id, 'email': 'brand-new@test.com', 'firstname': 'B', 'lastname': 'N',
+                'role': 'Guest', 'policy_agreed': True, 'language': 'en'}
+        response, _ = self._post('/api/v1/invitedGuest/create', body, 'admin@test.com')
+        self.assertEqual(response.status_code, 201)
+        user = db.session.query(AppUser).filter_by(email='brand-new@test.com').one()
+        invitation = db.session.query(InvitedGuest).filter_by(user_id=user.id).one()
+        self.assertTrue(invitation.account_setup_required)
+        self.assertIsNotNone(invitation.invited_at)
+        emails = self._emails('new-guest')
+        self.assertEqual(len(emails), 1)
+        self.assertIn('/invitation/{}'.format(invitation.invitation_token), emails[0].body_text)
+        self.assertNotIn('resetPassword', emails[0].body_text)
+        self.assertEqual(self._emails('guest-invitation'), [])
+        self.assertEqual(db.session.query(PasswordReset).filter_by(user_id=user.id).count(), 0)
+
+    def test_guest_templates_render_with_sample_context(self):
+        for key in ('guest-invitation', 'new-guest', 'guest-removal'):
+            for language in ('en', 'fr'):
+                with self.subTest(key=key, language=language):
+                    self.assertIsNone(check_email_renders(key, self._invitation().event, language))
+
+    def test_guest_removal_still_renders_from_a_bare_role(self):
+        user = db.session.query(AppUser).get(self.guest_id)
+        event = db.session.query(Event).get(self.event_id)
+        row = queue_email('guest-removal', user, event=event, context={'guest': 'Speaker'})
+        db.session.commit()
+        self.assertIn('removed from the guest list', row.body_text)
 
     def test_reset_then_accept_then_resubmit_registration(self):
         response_id = self._response(self.reg_form_id, self.guest_id, {self.diet_q_id: 'None'}, submitted=True)

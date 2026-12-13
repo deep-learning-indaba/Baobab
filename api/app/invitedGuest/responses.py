@@ -5,6 +5,7 @@ from datetime import datetime
 from app import db
 from app.forms import system as form_system
 from app.forms.models import FormResponse
+from app.email_template.service import queue_email
 from app.invitedGuest.models import InvitedGuestStatus
 from app.invitedGuest.repository import InvitedGuestRepository as invited_guest_repository
 from app.offer.repository import OfferRepository as offer_repository
@@ -16,6 +17,17 @@ MAX_NOTE_LENGTH = 1000
 def is_expired(invited_guest):
     expires_at = invited_guest.link_expires_at()
     return expires_at is not None and datetime.now() > expires_at
+
+
+def send_invitation_email(invited_guest, user, event):
+    """Queue the email carrying the invitation link and stamp `invited_at`. A guest whose
+    account still needs setting up gets `new-guest`, anyone else `guest-invitation`."""
+    if invited_guest.account_setup_required:
+        queue_email('new-guest', user, event=event, context={'guest': invited_guest, 'account': invited_guest})
+    else:
+        queue_email('guest-invitation', user, event=event, context={'guest': invited_guest})
+    invited_guest.invited_at = datetime.now()
+    db.session.commit()
 
 
 def offer_state(offer):
