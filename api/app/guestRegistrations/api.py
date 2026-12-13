@@ -302,7 +302,7 @@ class GuestRegistrationFormAPI(GuestRegistrationFormMixin, restful.Resource):
             if not registration_form:
                 return errors.REGISTRATION_FORM_NOT_FOUND
 
-            invited_guest = invited_guest_repository.get_for_event_and_user(event_id, g.current_user['id'])
+            invited_guest = invited_guest_repository.get_active_for_event_and_user(event_id, g.current_user['id'])
             if not invited_guest:
                 return errors.INVITED_GUEST_NOT_FOUND
 

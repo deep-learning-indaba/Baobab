@@ -1,5 +1,7 @@
 from app import db
-from app.invitedGuest.models import InvitedGuest, GuestRegistration, InvitedGuestTag
+from app.invitedGuest.models import InvitedGuest, GuestRegistration, InvitedGuestTag, InvitedGuestStatus
+from app.utils.misc import make_code
+from datetime import datetime
 from app.registration.models import RegistrationForm
 
 class InvitedGuestRepository():
@@ -15,6 +17,42 @@ class InvitedGuestRepository():
         return (db.session.query(InvitedGuest)
                 .filter(InvitedGuest.event_id == event_id, InvitedGuest.user_id == user_id)
                 .first())
+
+    @staticmethod
+    def get_by_token(token):
+        return (db.session.query(InvitedGuest)
+                .filter(InvitedGuest.invitation_token == token)
+                .first())
+
+    @staticmethod
+    def get_active_for_event_and_user(event_id, user_id):
+        """The user's invitation unless they declined it."""
+        return (db.session.query(InvitedGuest)
+                .filter(InvitedGuest.event_id == event_id, InvitedGuest.user_id == user_id,
+                        InvitedGuestRepository.active_filter())
+                .first())
+
+    @staticmethod
+    def active_filter():
+        """Filter expression for joins and subqueries that excludes declined guests."""
+        return InvitedGuest.status != InvitedGuestStatus.REJECTED
+
+    @staticmethod
+    def set_status(invited_guest, status, note=None):
+        invited_guest.status = status
+        invited_guest.responded_at = datetime.now()
+        invited_guest.rejection_note = note if status == InvitedGuestStatus.REJECTED else None
+        db.session.commit()
+        return invited_guest
+
+    @staticmethod
+    def reset(invited_guest):
+        invited_guest.status = InvitedGuestStatus.PENDING
+        invited_guest.rejection_note = None
+        invited_guest.responded_at = None
+        invited_guest.invitation_token = make_code()
+        db.session.commit()
+        return invited_guest
 
     @staticmethod
     def get_registration_for_event_and_user(event_id, user_id):

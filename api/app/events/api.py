@@ -69,6 +69,7 @@ def status_info(status):
 
     return {
         'invited_guest': status.invited_guest,
+        'invited_guest_status': status.invited_guest_status,
         'application_status': status.application_status,
         'registration_status': status.registration_status,
         'offer_status': status.offer_status,
