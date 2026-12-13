@@ -18,7 +18,7 @@ export function parseUserLookupValue(value) {
 }
 
 export function personName(person) {
-  return [person.firstname, person.lastname].filter(Boolean).join(' ') || person.email || '';
+  return [person.firstname, person.lastname].filter(Boolean).join(' ') || (typeof person.email === 'string' ? person.email : '');
 }
 
 const FormUserLookup = ({
