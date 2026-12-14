@@ -4,6 +4,7 @@ from datetime import datetime
 import pytz
 
 from app import db
+from app.utils.datetime_utils import event_local_to_utc
 from enum import Enum
 
 class EventType(Enum):
@@ -13,8 +14,11 @@ class EventType(Enum):
     PROGRAMME = 'programme'
     JOURNAL = 'journal'
 
-def check_open(open, close):
-    now = datetime.now()
+def check_open(open, close, tz_name):
+    """open and close are naive wall-clock times in the event's timezone."""
+    now = datetime.utcnow()
+    open = event_local_to_utc(open, tz_name) if open else None
+    close = event_local_to_utc(close, tz_name) if close else None
     if open and close:
         return now >= open and now < close
     elif open:
@@ -23,10 +27,10 @@ def check_open(open, close):
         return now < close
     return True
 
-def check_opening(open):
-    now = datetime.now()
+def check_opening(open, tz_name):
+    now = datetime.utcnow()
     if open:
-        return now < open
+        return now < event_local_to_utc(open, tz_name)
     return True
 
 class Event(db.Model):
@@ -69,7 +73,16 @@ class Event(db.Model):
     # ApplicationForm / ReviewForm / RegistrationForm models (False).
     uses_new_forms = db.Column(db.Boolean(), nullable=False, default=True, server_default='true')
 
+    event_group_id = db.Column(
+        db.Integer(),
+        db.ForeignKey('event_group.id', name='event_event_group_id_fkey', ondelete='SET NULL'),
+        nullable=True, index=True)
+
+    # Blob id (in the default storage bucket) of the venue map file.
+    venue_map_file_id = db.Column(db.String(64), nullable=True)
+
     organisation = db.relationship('Organisation', foreign_keys=[organisation_id])
+    event_group = db.relationship('EventGroup', back_populates='events', foreign_keys=[event_group_id])
     survey_form = db.relationship('Form', foreign_keys=[survey_form_id])
     application_forms = db.relationship('ApplicationForm')
     email_templates = db.relationship('EmailTemplate')
@@ -322,51 +335,51 @@ class Event(db.Model):
 
     @property
     def is_application_open(self):
-        return check_open(self.application_open, self.application_close)
+        return check_open(self.application_open, self.application_close, self.timezone)
 
     @property
     def is_application_opening(self):  
-        return check_opening(self.application_open)
+        return check_opening(self.application_open, self.timezone)
 
     @property
     def is_review_open(self):
-        return check_open(self.review_open, self.review_close)
+        return check_open(self.review_open, self.review_close, self.timezone)
 
     @property
     def is_review_opening(self): 
-        return check_opening(self.review_open)
+        return check_opening(self.review_open, self.timezone)
 
     @property
     def is_selection_open(self):
-        return check_open(self.selection_open, self.selection_close)
+        return check_open(self.selection_open, self.selection_close, self.timezone)
 
     @property
     def is_selection_opening(self):
-        return check_opening(self.selection_open)
+        return check_opening(self.selection_open, self.timezone)
 
     @property
     def is_offer_open(self):
-        return check_open(self.offer_open, self.offer_close)
+        return check_open(self.offer_open, self.offer_close, self.timezone)
 
     @property
     def is_offer_opening(self):
-        return check_opening(self.offer_open)
+        return check_opening(self.offer_open, self.timezone)
 
     @property
     def is_registration_open(self):
-        return check_open(self.registration_open, self.registration_close)
+        return check_open(self.registration_open, self.registration_close, self.timezone)
 
     @property
     def is_registration_opening(self):
-        return check_opening(self.registration_open)
+        return check_opening(self.registration_open, self.timezone)
 
     @property
     def is_event_open(self):
-        return check_open(self.start_date, self.end_date)
+        return check_open(self.start_date, self.end_date, self.timezone)
 
     @property
     def is_event_opening(self):
-        return check_opening(self.start_date)
+        return check_opening(self.start_date, self.timezone)
 
     @property
     def is_survey_time(self):
@@ -390,6 +403,35 @@ class Event(db.Model):
         
         self.event_roles.remove(event_role)
         return event_role
+
+
+class EventGroup(db.Model):
+    __tablename__ = 'event_group'
+
+    id = db.Column(db.Integer(), primary_key=True)
+    organisation_id = db.Column(db.Integer(), db.ForeignKey('organisation.id'), nullable=False, index=True)
+    # {language code: name}, e.g. {"en": "Deep Learning Indaba 2027", "fr": "..."}.
+    # Has an entry for at least the organisation's primary language.
+    name = db.Column(db.JSON(), nullable=False)
+    sort_order = db.Column(db.Integer(), nullable=False, default=0)
+
+    organisation = db.relationship('Organisation', foreign_keys=[organisation_id])
+    events = db.relationship('Event', back_populates='event_group')
+
+    def __init__(self, organisation_id, name, sort_order=0):
+        self.organisation_id = organisation_id
+        self.name = name
+        self.sort_order = sort_order
+
+    def get_name(self, language):
+        """The name in `language`, else the first non-empty name."""
+        names = self.name or {}
+        if names.get(language):
+            return names[language]
+        for value in names.values():
+            if value:
+                return value
+        return ''
 
 
 class EventTranslation(db.Model):

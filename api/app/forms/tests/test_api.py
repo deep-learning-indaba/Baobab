@@ -204,6 +204,49 @@ class TestFormAPI(ApiTestCase):
             is_active=True
         ).first()
         self.assertEqual(updated_answer.value, 'Updated Answer')
+
+    def test_submitted_edit_validates_all_visible_answers_atomically(self):
+        self.seed_static_data()
+        form, section, question = self._create_test_form()
+        dependent = FormQuestion(
+            form_id=form.id, section_id=section.id, order=2,
+            question_type='numeric', is_required=True,
+            dependency_expression={
+                'question_id': question.id, 'operator': 'EQUALS', 'values': ['yes']
+            })
+        db.session.add(dependent)
+        db.session.flush()
+        form_id, question_id, dependent_id = form.id, question.id, dependent.id
+        response = FormResponse(form_id=form_id, user_id=self.user.id)
+        response.is_submitted = True
+        db.session.add(response)
+        db.session.flush()
+        response_id = response.id
+        db.session.add(FormAnswer(response_id, question_id, 'no'))
+        db.session.commit()
+
+        def update(answers):
+            return self.app.put(
+                f'/api/v1/forms/{form_id}/responses',
+                data=json.dumps({'response_id': response_id, 'answers': answers}),
+                headers=self.auth_headers, content_type='application/json')
+
+        result = update([{'question_id': question_id, 'value': 'yes'}])
+        self.assertEqual(result.status_code, 400)
+        self.assertIn({'question_id': dependent_id, 'error': 'required'},
+                      json.loads(result.data)['details'])
+
+        result = update([{'question_id': question_id, 'value': 'yes'},
+                         {'question_id': dependent_id, 'value': 'not a number'}])
+        self.assertEqual(result.status_code, 400)
+        saved = db.session.query(FormAnswer).filter_by(response_id=response_id).all()
+        self.assertEqual([(answer.question_id, answer.value) for answer in saved],
+                         [(question_id, 'no')])
+
+        result = update([{'question_id': question_id, 'value': 'yes'},
+                         {'question_id': dependent_id, 'value': '42'}])
+        self.assertEqual(result.status_code, 200)
+        self.assertTrue(json.loads(result.data)['is_submitted'])
     
     def test_get_user_response(self):
         """Test GET /api/v1/forms/{form_id}/responses"""

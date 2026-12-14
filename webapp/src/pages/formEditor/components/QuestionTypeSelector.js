@@ -16,6 +16,7 @@ const QuestionTypeSelector = ({ value, onChange, t, includeReviewTypes = false, 
     { value: 'numeric',       label: t('Numeric'),                icon: 'fa-hashtag' },
     { value: 'sub-heading',   label: t('Sub-heading'),            icon: 'fa-heading' },
     { value: 'country',       label: t('Country Selector'),        icon: 'fa-globe-africa' },
+    { value: 'user-lookup',   label: t('User Lookup'),             icon: 'fa-user-plus' },
   ];
 
   // 'reference' has no implementation in the form renderer (the reference

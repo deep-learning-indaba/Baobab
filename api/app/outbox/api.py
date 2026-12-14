@@ -1,8 +1,9 @@
 import flask_restful as restful
 from flask import request
 
-from app import LOGGER
+from app import LOGGER, db
 from app.outbox.sender import deliver_pending
+from app.programme.reminders import enqueue_due_session_reminders
 from app.utils import errors
 
 
@@ -32,7 +33,16 @@ class OutboxWorkerAPI(restful.Resource):
         if not is_scheduler_request():
             return errors.FORBIDDEN
 
+        # A failed sweep must not stop delivery of what is already queued.
+        try:
+            reminders_queued = enqueue_due_session_reminders()
+        except Exception as e:
+            LOGGER.error('Session reminder sweep failed: %s', e)
+            db.session.rollback()
+            reminders_queued = 0
+
         summary = deliver_pending()
+        summary['session_reminders_queued'] = reminders_queued
         LOGGER.info('Outbox run complete: %s', summary)
         return summary, 200
 

@@ -6,7 +6,7 @@ import flask_restful as restful
 from flask_restful import reqparse, fields, marshal_with, marshal
 from sqlalchemy.exc import SQLAlchemyError
 
-from app.events.models import Event, EventRole, EventFee, EventResourceLink
+from app.events.models import Event, EventGroup, EventRole, EventFee, EventResourceLink
 from app.events.mixins import EventsMixin, EventsKeyMixin, EventMixin, EventFeeMixin, EventRoleMixin
 from app.users.models import AppUser
 from app.users.repository import UserRepository as user_repository
@@ -22,10 +22,15 @@ from app.discussion.repository import DiscussionRepository
 from app.engagement.repository import EngagementRepository
 
 from app import db, bcrypt, LOGGER
+from app.utils import storage
+import re
+from google.cloud.exceptions import NotFound
 import pytz
 from app.utils.errors import (
     DB_NOT_AVAILABLE,
     EVENT_NOT_FOUND,
+    EVENT_GROUP_NOT_FOUND,
+    EVENT_VENUE_MAP_INVALID_FILE,
     EVENT_STATS_NOT_AVAILABLE,
     EVENT_FEE_NOT_FOUND,
     FORBIDDEN,
@@ -72,7 +77,74 @@ def status_info(status):
         'survey_status': status.survey_status
     }
 
+def _event_group_info(event, language):
+    group = event.event_group
+    if group is None:
+        return None
+    return {
+        'id': group.id,
+        'name': group.get_name(language),
+        'sort_order': group.sort_order
+    }
+
+
+def _resolve_event_group(organisation_id):
+    """Reads `event_group_id` from the request body. Returns (present, group_id,
+    error); `present` is False when the key is absent, and `error` is set when
+    the id is not a group of `organisation_id`."""
+    body = request.get_json(silent=True)
+    if not isinstance(body, dict) or 'event_group_id' not in body:
+        return False, None, None
+    group_id = body['event_group_id']
+    if group_id is None:
+        return True, None, None
+    if isinstance(group_id, bool) or not isinstance(group_id, int):
+        return True, None, EVENT_GROUP_NOT_FOUND
+    group = db.session.query(EventGroup).get(group_id)
+    if group is None or str(group.organisation_id) != str(organisation_id):
+        return True, None, EVENT_GROUP_NOT_FOUND
+    return True, group_id, None
+
+
+VENUE_MAP_FILE_ID_PATTERN = re.compile(r'^[0-9a-f]{32}$')
+VENUE_MAP_CONTENT_TYPES = {'image/png', 'image/jpeg', 'image/webp', 'image/gif', 'application/pdf'}
+
+
+def _resolve_venue_map_file_id():
+    """Reads `venue_map_file_id` from the request body. Returns (present, file_id,
+    error); `present` is False when the key is absent, `file_id` is None when the
+    map is cleared, and `error` is set when the id is not an uploaded PDF or image."""
+    body = request.get_json(silent=True)
+    if not isinstance(body, dict) or 'venue_map_file_id' not in body:
+        return False, None, None
+    file_id = body['venue_map_file_id']
+    if file_id is None or file_id == '':
+        return True, None, None
+    if not isinstance(file_id, str) or not VENUE_MAP_FILE_ID_PATTERN.match(file_id):
+        return True, None, EVENT_VENUE_MAP_INVALID_FILE
+    try:
+        blob = storage.get_storage_bucket().blob(file_id)
+        blob.reload()
+    except NotFound:
+        return True, None, EVENT_VENUE_MAP_INVALID_FILE
+    if blob.content_type not in VENUE_MAP_CONTENT_TYPES:
+        return True, None, EVENT_VENUE_MAP_INVALID_FILE
+    return True, file_id, None
+
+
+def _application_window(event):
+    """Where the event's application period stands, or None if it has no application dates."""
+    if event.application_open is None and event.application_close is None:
+        return None
+    if event.is_application_open:
+        return 'open'
+    if event.application_open is not None and event.is_application_opening:
+        return 'opening'
+    return 'closed'
+
+
 def event_info(user_id, event, status, language):
+    requested_language = language
     language = event.resolve_language(language)
     new_reg_form = form_system.get_registration_form(event)
     new_app_form = form_system.get_application_form(event)
@@ -84,6 +156,7 @@ def event_info(user_id, event, status, language):
         'description': event.get_description(language),
         'key': event.key,
         'start_date': event.start_date.strftime("%d %B %Y"),
+        'start_date_iso': event.start_date.isoformat(),
         'end_date': event.end_date.strftime("%d %B %Y") if event.end_date is not None else None,
         'application_open_date': event.application_open.strftime("%d %B %Y") if event.application_open is not None else None,
         'application_close_date': event.application_close.strftime("%d %B %Y") if event.application_close is not None else None,
@@ -119,7 +192,11 @@ def event_info(user_id, event, status, language):
         'survey_open': event.survey_open.strftime('%Y-%m-%dT%H:%M:%S') if event.survey_open is not None else None,
         'is_survey_time': event.is_survey_time,
         'languages': event.effective_languages,
-        'content_language': language
+        'content_language': language,
+        'event_group': _event_group_info(event, requested_language),
+        'application_open_iso': event.application_open.isoformat() if event.application_open else None,
+        'application_close_iso': event.application_close.isoformat() if event.application_close else None,
+        'application_window': _application_window(event)
     }
 
 
@@ -151,6 +228,8 @@ event_fields = {
     'image': fields.String,
     'timezone': fields.String,
     'checkin_mode': fields.String,
+    'event_group_id': fields.Integer(default=None),
+    'venue_map_file_id': fields.String(default=None),
     'languages': fields.Raw(attribute=lambda event: event.effective_languages if isinstance(event, Event) else [])
 }
 
@@ -312,7 +391,11 @@ class EventAPI(EventMixin, restful.Resource):
         event = event_repository.get_by_id(event_id)
         if not event:
             return EVENT_NOT_FOUND
-        return marshal(event, event_fields), 200
+        result = marshal(event, event_fields)
+        current_user = user_repository.get_by_id(g.current_user['id'])
+        if not current_user.is_event_admin(event.id):
+            result['venue_map_file_id'] = None
+        return result, 200
 
     @auth_required
     def post(self):
@@ -325,6 +408,10 @@ class EventAPI(EventMixin, restful.Resource):
 
         if event_repository.exists_by_key(args['key']):
             return EVENT_KEY_IN_USE
+
+        venue_map_present, venue_map_file_id, venue_map_error = _resolve_venue_map_file_id()
+        if venue_map_error:
+            return venue_map_error
 
         timezone = args['timezone'] or 'UTC'
         if timezone not in pytz.all_timezones_set:
@@ -359,6 +446,10 @@ class EventAPI(EventMixin, restful.Resource):
             args['registration_close'])) and (EventType[args['event_type'].upper()] != EventType.JOURNAL):
             return EVENT_MUST_HAVE_DATES
         
+        _, group_id, error = _resolve_event_group(args['organisation_id'])
+        if error:
+            return error
+
         if EventType[args['event_type'].upper()] == EventType.JOURNAL:
             event = make_journal_event(
                 args['name'],
@@ -408,6 +499,9 @@ class EventAPI(EventMixin, restful.Resource):
                 languages=languages
             )
 
+        event.event_group_id = group_id
+        if venue_map_present:
+            event.venue_map_file_id = venue_map_file_id
         event.add_event_role('admin', user_id)
         event = event_repository.add(event)
 
@@ -461,6 +555,14 @@ class EventAPI(EventMixin, restful.Resource):
             args['registration_close'])) and (EventType[args['event_type'].upper()] != EventType.JOURNAL):
             return EVENT_MUST_HAVE_DATES
         
+        group_present, group_id, error = _resolve_event_group(args['organisation_id'])
+        if error:
+            return error
+
+        venue_map_present, venue_map_file_id, venue_map_error = _resolve_venue_map_file_id()
+        if venue_map_error:
+            return venue_map_error
+
         if EventType[args['event_type'].upper()] == EventType.JOURNAL:
             update_journal_event(
                 event,
@@ -507,6 +609,10 @@ class EventAPI(EventMixin, restful.Resource):
                 timezone=timezone,
                 checkin_mode=checkin_mode
             )
+        if group_present:
+            event.event_group_id = group_id
+        if venue_map_present:
+            event.venue_map_file_id = venue_map_file_id
         db.session.commit()
 
         event = event_repository.get_by_id(event.id)
@@ -725,6 +831,11 @@ class EventsByKeyAPI(EventsKeyMixin, restful.Resource):
             event, 
             event_status.get_event_status(event.id, user_id),
             language)
+        current_user = user_repository.get_by_id(user_id)
+        can_see_venue_map = (
+            current_user.is_event_admin(event.id) or
+            AttendanceRepository.is_confirmed_guest(event.id, user_id))
+        info['venue_map_file_id'] = event.venue_map_file_id if can_see_venue_map else None
         return info, 200
 
 
