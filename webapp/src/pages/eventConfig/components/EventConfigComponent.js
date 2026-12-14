@@ -1,5 +1,6 @@
 import React, { Component } from "react";
 import { eventService } from "../../../services/events";
+import { eventGroupService, groupDisplayName } from "../../../services/eventGroups";
 import { Link } from "react-router-dom";
 import { withRouter } from "react-router";
 import { withTranslation } from 'react-i18next';
@@ -8,6 +9,7 @@ import FormTextArea from "../../../components/form/FormTextArea";
 import FormDate from "../../../components/form/FormDate";
 import FormSelect from "../../../components/form/FormSelect";
 import { getEventLanguages } from "../../../utils/eventLanguages";
+import VenueMapField from "./VenueMapField";
 
 const APPLICATION_DATES = ["application_open", "application_close"];
 const REVIEW_DATES = ["review_open", "review_close"];
@@ -66,6 +68,7 @@ class EventConfigComponent extends Component {
       miniconf_url: "",
       contact_email: "",
       image: "",
+      venue_map_file_id: null,
       timezone: "UTC",
       checkin_mode: "per_event",
       languages: this.props.organisation.languages.map(l => l.code)
@@ -75,17 +78,23 @@ class EventConfigComponent extends Component {
       updatedEvent: this.emptyEvent,
       isNewEvent: this.props.event && this.props.event.id ? false : true,
       allFieldsComplete: false,
-      optionalFields: ["miniconf_url", "contact_email", "image", "timezone", "checkin_mode", "languages"],
+      optionalFields: ["miniconf_url", "contact_email", "image", "venue_map_file_id", "timezone", "checkin_mode", "languages", "event_group_id"],
       requiredDateFields: [],
       isValid: false,
       loading: false,
       error: "",
       errors: [],
-      showErrors: false
+      showErrors: false,
+      eventGroups: []
     };
   }
 
   componentDidMount() {
+    eventGroupService.getGroups().then(result => {
+      if (!result.error) {
+        this.setState({ eventGroups: result.data || [] });
+      }
+    });
     if (this.props.event) {
       eventService.getEvent(this.props.event.id).then(result => {
         this.setState({
@@ -634,6 +643,33 @@ class EventConfigComponent extends Component {
               </div>
             </div>
 
+            {this.state.eventGroups.length > 0 && (() => {
+              const groupOptions = [
+                { value: null, label: t("No group") },
+                ...this.state.eventGroups.map(g => ({
+                  value: g.id,
+                  label: groupDisplayName(g, this.props.i18n && this.props.i18n.language)
+                }))
+              ];
+              const selected = groupOptions.find(o => o.value === (updatedEvent.event_group_id ?? null)) || groupOptions[0];
+              return (
+                <div className="space-y-2">
+                  <label
+                    className="block text-sm font-semibold text-foreground/90"
+                    htmlFor="event_group_id">
+                    {t("Event group")}
+                  </label>
+                  <FormSelect
+                    id="event_group_id"
+                    name="event_group_id"
+                    value={selected}
+                    onChange={this.updateEventDropDown}
+                    options={groupOptions}
+                  />
+                </div>
+              );
+            })()}
+
             <div className="space-y-2">
               <label 
                 className="block text-sm font-semibold text-foreground/90"
@@ -845,6 +881,11 @@ class EventConfigComponent extends Component {
                 />
               </div>
             </div>
+
+            <VenueMapField
+              value={updatedEvent.venue_map_file_id}
+              onChange={fileId => this.updateEventDropDown("venue_map_file_id", { value: fileId })}
+            />
 
             {updatedEvent.event_type && (
               <div className="space-y-6 pt-4 border-t border-border/50">
