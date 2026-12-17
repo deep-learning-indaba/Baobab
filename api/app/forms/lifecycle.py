@@ -14,6 +14,8 @@ from app.forms.models import (
 from app.forms.user_lookup import format_user_lookup_entries
 from app.invitedGuest.models import InvitedGuest
 from app.offer.models import Offer
+from app.users.repository import UserRepository as user_repository
+from app.utils import errors
 from app.utils.language import translation_for, user_language_for_event
 
 
@@ -33,9 +35,26 @@ def _is_eligible_to_register(user_id, event_id):
     return bool(offer and offer.candidate_response)
 
 
-def check_can_respond(form, user_id, creating=False):
+def has_test_access(form, user_id):
+    """True when `form` is in Testing and `user_id` is a tester of its event."""
+    if form.is_open or not form.test_mode:
+        return False
+    user = user_repository.get_by_id(user_id)
+    return bool(user and user.is_form_tester(form.event_id))
+
+
+def check_open_for(form, user_id):
+    """APPLICATIONS_CLOSED unless the form is open, or in Testing for this
+    tester, else None."""
+    if form.is_open or has_test_access(form, user_id):
+        return None
+    return errors.APPLICATIONS_CLOSED
+
+
+def check_can_respond(form, user_id, creating=False, test_access=False):
     """Error response if `user_id` may not create (creating=True) or edit a
-    response to `form`, else None. Generic forms have no extra rules."""
+    response to `form`, else None. Generic forms have no extra rules. With
+    `test_access`, registration eligibility is skipped."""
     if not form.form_type:
         return None
     # A typed form only drives its flow while the event is on the new system.
@@ -43,7 +62,8 @@ def check_can_respond(form, user_id, creating=False):
         return FORM_NOT_AVAILABLE
     if form.form_type == form_system.REVIEW and creating:
         return REVIEWS_ARE_ASSIGNED
-    if form.form_type == form_system.REGISTRATION and not _is_eligible_to_register(user_id, form.event_id):
+    if (form.form_type == form_system.REGISTRATION and not test_access
+            and not _is_eligible_to_register(user_id, form.event_id)):
         return NOT_ELIGIBLE_TO_REGISTER
     return None
 
@@ -129,7 +149,7 @@ def on_submitted(response):
     if form.form_type == form_system.APPLICATION:
         context = {'response': {'applicant': user, 'sections': sections}}
         _queue('application-submitted', user, event, context)
-        if event.event_type == EventType.JOURNAL:
+        if event.event_type == EventType.JOURNAL and not response.is_test:
             for admin in EventRepository.get_event_admins(event_id=event.id):
                 _queue('application-submitted', admin, event, context)
     else:
