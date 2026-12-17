@@ -736,8 +736,9 @@ class TestDeleteTestResponsesTest(TestResponseExclusionTestCase):
             form_id, response_id, self.event_id), 'admin@test.com')
 
     def test_single_delete_of_test_response_sends_no_email(self):
-        response, _ = self.single_delete(self.app_form_id, self.test_app_id)
+        response, data = self.single_delete(self.app_form_id, self.test_app_id)
         self.assertEqual(response.status_code, 200)
+        self.assertEqual(data, {'email_sent': False, 'is_test': True})
         self.assertFalse(self.exists(self.test_app_id))
         self.assertFalse(self.exists(self.test_review_of_test_app_id))
         self.assertEqual(self._emails('form-response-deleted'), [])

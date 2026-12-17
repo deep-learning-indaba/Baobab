@@ -1933,8 +1933,9 @@ class FormResponseDetailAdminAPI(restful.Resource):
             return errors.DB_NOT_AVAILABLE
 
         # Test responses belong to a tester, who has no use for a deletion notice.
+        # is_test tells the client no email was due, so email_sent=False isn't a failure.
         if is_test:
-            return {'email_sent': False}, 200
+            return {'email_sent': False, 'is_test': True}, 200
 
         # The response is already gone, so a failed email must not turn into
         # an error response - report it so the admin can follow up by hand.
