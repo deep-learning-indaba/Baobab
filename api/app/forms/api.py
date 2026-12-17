@@ -1824,6 +1824,26 @@ class FormResponseExportAPI(restful.Resource):
             return errors.DB_NOT_AVAILABLE
 
 
+def _delete_response(response):
+    """Delete `response` and what depends on it. The caller commits."""
+    # Reviews of this response are meaningless without it. Responses to
+    # other forms that merely link to it (e.g. for prepopulation) belong
+    # to someone's separate submission, so they only lose the link.
+    linked_responses = db.session.query(FormResponse).filter_by(
+        linked_response_id=response.id
+    ).all()
+    for linked in linked_responses:
+        if linked.form.form_type == 'review':
+            db.session.delete(linked)
+        else:
+            linked.linked_response_id = None
+    db.session.query(FormResponse).filter_by(
+        parent_response_id=response.id
+    ).update({FormResponse.parent_response_id: None}, synchronize_session=False)
+
+    db.session.delete(response)
+
+
 class FormResponseDetailAdminAPI(restful.Resource):
     """Admin endpoint to retrieve full details of a single response"""
     
@@ -1893,31 +1913,17 @@ class FormResponseDetailAdminAPI(restful.Resource):
                 return _error('Response not found', 404)
 
             form = response.form
-            # Reviews are created and removed through reviewer assignment, and
-            # their respondent is a reviewer, not an applicant.
-            if form.form_type == 'review':
+            # Real reviews are created and removed through reviewer assignment,
+            # and their respondent is a reviewer, not an applicant.
+            if form.form_type == 'review' and not response.is_test:
                 return _error('Review responses cannot be deleted here', 400)
 
             user = response.user
             event = form.event
+            is_test = response.is_test
             form_name = _form_name(form, user_language_for_event(user, event))
 
-            # Reviews of this response are meaningless without it. Responses to
-            # other forms that merely link to it (e.g. for prepopulation) belong
-            # to someone's separate submission, so they only lose the link.
-            linked_responses = db.session.query(FormResponse).filter_by(
-                linked_response_id=response.id
-            ).all()
-            for linked in linked_responses:
-                if linked.form.form_type == 'review':
-                    db.session.delete(linked)
-                else:
-                    linked.linked_response_id = None
-            db.session.query(FormResponse).filter_by(
-                parent_response_id=response.id
-            ).update({FormResponse.parent_response_id: None}, synchronize_session=False)
-
-            db.session.delete(response)
+            _delete_response(response)
             db.session.commit()
 
         except Exception as e:
@@ -1925,6 +1931,10 @@ class FormResponseDetailAdminAPI(restful.Resource):
             LOGGER.error(traceback.format_exc())
             db.session.rollback()
             return errors.DB_NOT_AVAILABLE
+
+        # Test responses belong to a tester, who has no use for a deletion notice.
+        if is_test:
+            return {'email_sent': False}, 200
 
         # The response is already gone, so a failed email must not turn into
         # an error response - report it so the admin can follow up by hand.
@@ -1939,6 +1949,34 @@ class FormResponseDetailAdminAPI(restful.Resource):
             email_sent = False
 
         return {'email_sent': email_sent}, 200
+
+
+class FormTestResponsesAPI(restful.Resource):
+    """Admin endpoint to remove every test response of a form."""
+
+    @event_admin_required
+    def delete(self, form_id, event_id):
+        """Permanently delete the form's test responses. No emails are sent."""
+        try:
+            form = db.session.query(Form).filter_by(id=form_id).first()
+            if not form:
+                return errors.FORM_NOT_FOUND
+            if not verify_form_event(form, event_id):
+                return errors.FORBIDDEN
+
+            test_responses = db.session.query(FormResponse).filter_by(
+                form_id=form_id, is_test=True
+            ).all()
+            for response in test_responses:
+                _delete_response(response)
+            db.session.commit()
+            return {'deleted': len(test_responses)}, 200
+
+        except Exception as e:
+            LOGGER.error(f"Error deleting test responses of form {form_id}: {str(e)}")
+            LOGGER.error(traceback.format_exc())
+            db.session.rollback()
+            return errors.DB_NOT_AVAILABLE
 
 
 class EventFormConfigAPI(restful.Resource):

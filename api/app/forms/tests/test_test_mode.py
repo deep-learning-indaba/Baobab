@@ -664,3 +664,95 @@ class TestReviewAssignmentTest(TestModeTestCase):
         self.set_state(self.review_form_id, is_open=True, test_mode=False)
         _, data = self._json('get', '/api/v1/reviews/assigned?event_id={}'.format(self.event_id), 'tester@test.com')
         self.assertFalse(data['test_access'])
+
+
+class TestDeleteTestResponsesTest(TestResponseExclusionTestCase):
+
+    def setUp(self):
+        super().setUp()
+        self.test_review_of_test_app_id = self._response(
+            self.review_form_id, self.tester_id, {self.score_q_id: '1'},
+            submitted=True, linked_response_id=self.test_app_id)
+        self.mark_test(self.test_review_of_test_app_id)
+        self.real_review_of_test_app_id = self._response(
+            self.review_form_id, self.reviewer_id, {self.score_q_id: '1'},
+            submitted=True, linked_response_id=self.test_app_id)
+        self.real_reg_id = self._response(self.reg_form_id, self.applicant_id, {self.diet_q_id: 'x'},
+                                          linked_response_id=self.test_app_id)
+        self.add_email_template('form-response-deleted', subject='form-response-deleted')
+
+    def delete_bulk(self, form_id, email='admin@test.com', event_id=None):
+        return self._json('delete', '/api/v1/forms/{}/test-responses?event_id={}'.format(
+            form_id, event_id or self.event_id), email)
+
+    def exists(self, response_id):
+        return db.session.query(FormResponse).get(response_id) is not None
+
+    def test_bulk_delete_application_form(self):
+        response, data = self.delete_bulk(self.app_form_id)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(data, {'deleted': 1})
+        self.assertFalse(self.exists(self.test_app_id))
+        self.assertFalse(self.exists(self.test_review_of_test_app_id))
+        self.assertFalse(self.exists(self.real_review_of_test_app_id))
+        self.assertTrue(self.exists(self.real_app_id))
+        self.assertTrue(self.exists(self.real_review_id))
+        self.assertTrue(self.exists(self.test_review_id))
+        self.assertTrue(self.exists(self.real_reg_id))
+        self.assertIsNone(db.session.query(FormResponse).get(self.real_reg_id).linked_response_id)
+        self.assertEqual(self._emails('form-response-deleted'), [])
+
+    def test_bulk_delete_review_form_keeps_applications_and_real_reviews(self):
+        response, data = self.delete_bulk(self.review_form_id)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(data, {'deleted': 2})
+        self.assertFalse(self.exists(self.test_review_id))
+        self.assertFalse(self.exists(self.test_review_of_test_app_id))
+        for kept in (self.real_app_id, self.test_app_id, self.real_review_id, self.real_review_of_test_app_id):
+            self.assertTrue(self.exists(kept))
+        self.assertEqual(self._emails('form-response-deleted'), [])
+
+    def test_bulk_delete_with_nothing_to_delete(self):
+        response, data = self.delete_bulk(self.reg_form_id)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(data, {'deleted': 0})
+
+    def test_bulk_delete_forbidden_for_non_admins_and_other_events(self):
+        other_event = self.add_event(key='OTHER')
+        other_admin = self.add_user('otheradmin@test.com', 'Other', 'Admin')
+        self.add_event_role('admin', other_admin.id, other_event.id)
+        other_event_id = other_event.id
+        for email in ('tester@test.com', 'viewer@test.com', 'reviewer@test.com', 'plain@test.com'):
+            response, _ = self.delete_bulk(self.app_form_id, email)
+            self.assertEqual(response.status_code, 403, email)
+        response, _ = self.delete_bulk(self.app_form_id, 'otheradmin@test.com')
+        self.assertEqual(response.status_code, 403)
+        response, _ = self.delete_bulk(self.app_form_id, 'otheradmin@test.com', event_id=other_event_id)
+        self.assertEqual(response.status_code, 403)
+        self.assertTrue(self.exists(self.test_app_id))
+
+    def single_delete(self, form_id, response_id):
+        return self._json('delete', '/api/v1/forms/{}/responses/{}/admin?event_id={}'.format(
+            form_id, response_id, self.event_id), 'admin@test.com')
+
+    def test_single_delete_of_test_response_sends_no_email(self):
+        response, _ = self.single_delete(self.app_form_id, self.test_app_id)
+        self.assertEqual(response.status_code, 200)
+        self.assertFalse(self.exists(self.test_app_id))
+        self.assertFalse(self.exists(self.test_review_of_test_app_id))
+        self.assertEqual(self._emails('form-response-deleted'), [])
+
+    def test_single_delete_of_real_response_still_sends_email(self):
+        response, data = self.single_delete(self.app_form_id, self.real_app_id)
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(data['email_sent'])
+        self.assertEqual(len(self._emails('form-response-deleted')), 1)
+
+    def test_single_delete_of_test_review_allowed_and_real_review_refused(self):
+        response, _ = self.single_delete(self.review_form_id, self.test_review_id)
+        self.assertEqual(response.status_code, 200)
+        self.assertFalse(self.exists(self.test_review_id))
+        response, _ = self.single_delete(self.review_form_id, self.real_review_id)
+        self.assertEqual(response.status_code, 400)
+        self.assertTrue(self.exists(self.real_review_id))
+        self.assertEqual(self._emails('form-response-deleted'), [])
