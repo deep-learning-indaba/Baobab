@@ -484,6 +484,12 @@ class TestTestResponseCountTest(TestResponseExclusionTestCase):
         _, applicant_data = self.structure(self.app_form_id, 'applicant@test.com')
         self.assertNotIn('test_response_count', applicant_data)
 
+    def test_form_updates_return_test_response_count(self):
+        for url in ('/api/v1/forms/{}', '/api/v1/forms/{}/structure'):
+            _, data = self._json('put', url.format(self.app_form_id),
+                                 'admin@test.com', {'is_open': True})
+            self.assertEqual(data['test_response_count'], 1, url)
+
 
 class TestReviewAssignmentTest(TestModeTestCase):
     """The review form is in Testing; one real and one test application."""

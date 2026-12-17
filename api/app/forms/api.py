@@ -550,7 +550,9 @@ class FormAPI(restful.Resource):
             db.session.commit()
             
             language = request.args.get('language', 'en')
-            return serialize_form(form, language), 200
+            data = serialize_form(form, language)
+            data['test_response_count'] = _test_response_counts([form.id]).get(form.id, 0)
+            return data, 200
             
         except Exception as e:
             LOGGER.error(f"Error updating form {form_id}: {str(e)}")
@@ -901,7 +903,9 @@ class FormStructureAPI(restful.Resource):
             db.session.commit()
 
             language = request.args.get('language', 'en')
-            return serialize_form(form, language), 200
+            data = serialize_form(form, language)
+            data['test_response_count'] = _test_response_counts([form.id]).get(form.id, 0)
+            return data, 200
             
         except Exception as e:
             LOGGER.error(f"Error updating form structure {form_id}: {str(e)}")
