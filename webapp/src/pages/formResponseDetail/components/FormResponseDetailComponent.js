@@ -98,7 +98,7 @@ class FormResponseDetailComponent extends Component {
     }
     this.props.history.replace({
       pathname: `/${this.props.event.key}/form-responses/${formId}`,
-      state: { deletedResponse: { emailSent: result.emailSent } }
+      state: { deletedResponse: { emailSent: result.emailSent, isTest: result.isTest } }
     });
   };
 

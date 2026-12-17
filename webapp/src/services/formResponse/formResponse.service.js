@@ -13,6 +13,7 @@ export const formResponseService = {
     getResponseListAdmin,
     getResponseDetailAdmin,
     deleteResponseAdmin,
+    deleteTestResponses,
     adminUpdateResponseStatus,
     tagFormResponse,
     removeFormResponseTag,
@@ -341,6 +342,7 @@ function getResponseListAdmin(eventId, formId, filters = {}) {
     if (filters.user_id) params.append('user_id', filters.user_id);
     if (filters.email) params.append('email', filters.email);
     if (filters.name) params.append('name', filters.name);
+    if (filters.is_test) params.append('is_test', filters.is_test);
     
     return axios.get(baseUrl + `/api/v1/forms/${formId}/responses/admin?${params.toString()}`, {
         headers: authHeader()
@@ -363,15 +365,30 @@ function getResponseListAdmin(eventId, formId, filters = {}) {
 
 /**
  * Permanently delete a response (event admin only). The respondent is emailed.
- * @returns {Promise} { emailSent, error, statusCode }
+ * Test responses are deleted without an email, which `isTest` reports.
+ * @returns {Promise} { emailSent, isTest, error, statusCode }
  */
 function deleteResponseAdmin(eventId, formId, responseId) {
     const params = new URLSearchParams({ event_id: eventId });
     return axios.delete(baseUrl + `/api/v1/forms/${formId}/responses/${responseId}/admin?${params.toString()}`, {
         headers: authHeader()
     })
-    .then(r => ({ emailSent: r.data.email_sent, error: '', statusCode: r.status }))
-    .catch(e => ({ emailSent: false, error: extractErrorMessage(e), statusCode: e.response && e.response.status }));
+    .then(r => ({ emailSent: r.data.email_sent, isTest: !!r.data.is_test, error: '', statusCode: r.status }))
+    .catch(e => ({ emailSent: false, isTest: false, error: extractErrorMessage(e), statusCode: e.response && e.response.status }));
+}
+
+/**
+ * Delete every test response of a form, and the reviews of them (event admin
+ * only). No emails are sent.
+ * @returns {Promise} { deleted, error, statusCode }
+ */
+function deleteTestResponses(eventId, formId) {
+    const params = new URLSearchParams({ event_id: eventId });
+    return axios.delete(baseUrl + `/api/v1/forms/${formId}/test-responses?${params.toString()}`, {
+        headers: authHeader()
+    })
+    .then(r => ({ deleted: r.data.deleted, error: '', statusCode: r.status }))
+    .catch(e => ({ deleted: 0, error: extractErrorMessage(e), statusCode: e.response && e.response.status }));
 }
 
 /**
