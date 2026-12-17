@@ -520,7 +520,7 @@ const FormRenderer = ({
     );
   }
 
-  if (!form.is_open && !isReadOnly && !isPreview && !(response && response.is_submitted)) {
+  if (!form.is_open && !form.test_access && !isReadOnly && !isPreview && !(response && response.is_submitted)) {
     return (
       <div className="max-w-2xl mx-auto mt-8 p-4">
         <div className="flex items-center gap-3 p-4 bg-warning-bg text-warning rounded-lg border border-warning/20">
@@ -532,6 +532,13 @@ const FormRenderer = ({
   }
 
   const errorCount = getErrorCount(validationErrors);
+
+  let testBannerText = null;
+  if (response && response.is_test && response.is_submitted) {
+    testBannerText = t('This is a test response.');
+  } else if (form.test_access) {
+    testBannerText = t("Test mode: this form isn't open yet. Your response will be marked as a test and can be deleted by the organisers.");
+  }
 
   return (
     <div ref={rootRef} className="mx-auto p-4 md:px-8 md:pt-4 md:pb-8 text-left">
@@ -565,11 +572,20 @@ const FormRenderer = ({
         </div>
       )}
 
+      {/* Test mode banner */}
+      {!isPreview && testBannerText && (
+        <div role="status" className="sticky top-0 z-20 flex items-center gap-3 p-4 mb-6 bg-amber-50 text-amber-800 rounded-lg border border-amber-200 text-sm">
+          <i className="fas fa-flask text-xl"></i>
+          {testBannerText}
+        </div>
+      )}
+
       {/* Closed form preview warning */}
       {!form.is_open && isPreview && (
         <div className="flex items-center gap-3 p-4 mb-6 bg-warning-bg text-warning rounded-lg border border-warning/20">
           <i className="fas fa-lock text-xl"></i>
-          {t('Warning: This form is currently closed for submissions. In preview mode, you can still view the form, but submissions are disabled.')}
+          {t('Warning: This form is currently closed for submissions. In preview mode, you can still view the form, but submissions are disabled.')}{' '}
+          {t('Switch the form to Testing to try submitting it.')}
         </div>
       )}
 

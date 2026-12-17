@@ -463,22 +463,22 @@ function getResponseReviews(formId, responseId, eventId) {
     .catch(e => ({ reviews: [], error: extractErrorMessage(e), statusCode: e.response && e.response.status }));
 }
 
-function assignResponseReviewer(formId, responseId, eventId, reviewerEmail) {
+function assignResponseReviewer(formId, responseId, eventId, reviewerEmail, test = false) {
     const params = new URLSearchParams({ event_id: eventId });
     return axios.post(
         baseUrl + `/api/v1/forms/${formId}/responses/${responseId}/reviews?${params}`,
-        { reviewer_email: reviewerEmail },
+        { reviewer_email: reviewerEmail, test: !!test },
         { headers: authHeader() }
     )
     .then(r => ({ reviewer: r.data, error: '', statusCode: r.status }))
     .catch(e => ({ reviewer: null, error: extractErrorMessage(e), statusCode: e.response && e.response.status }));
 }
 
-function removeResponseReviewer(formId, responseId, eventId, reviewerUserId) {
+function removeResponseReviewer(formId, responseId, eventId, reviewerUserId, isTest = false) {
     const params = new URLSearchParams({ event_id: eventId });
     return axios.delete(
         baseUrl + `/api/v1/forms/${formId}/responses/${responseId}/reviews?${params}`,
-        { headers: authHeader(), data: { reviewer_user_id: reviewerUserId } }
+        { headers: authHeader(), data: { reviewer_user_id: reviewerUserId, is_test: !!isTest } }
     )
     .then(r => ({ error: '', statusCode: r.status }))
     .catch(e => ({ error: extractErrorMessage(e), statusCode: e.response && e.response.status }));

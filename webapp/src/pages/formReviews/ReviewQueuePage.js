@@ -5,7 +5,7 @@ import { reviewService } from "../../services/reviews/review.service";
 import { resolveContentLanguage } from "../../utils/eventLanguages";
 import { Button } from "../../components/ui/button";
 import {
-  STATUS, ReviewStatusBadge, identifierText, formatScore, formatDate, ProgressBar, PageMessage, Spinner,
+  STATUS, ReviewStatusBadge, identifierText, formatScore, formatDate, ProgressBar, PageMessage, Spinner, TestBadge,
 } from "./reviewUtils";
 
 const FILTERS = ['todo', 'submitted', 'all'];
@@ -60,7 +60,7 @@ export default function ReviewQueuePage({ event, history }) {
         </Link>
       </header>
 
-      {!data.is_open && (
+      {!(data.is_open || data.test_access) && (
         <div className="flex items-center gap-3 p-4 rounded-xl border border-amber-200 bg-amber-50 text-amber-800 text-sm">
           <i className="fas fa-lock" />
           {t('Reviewing is currently closed. You can look at your reviews but not change them.')}
@@ -128,6 +128,7 @@ export default function ReviewQueuePage({ event, history }) {
                     <div className="flex-1 min-w-0 space-y-1">
                       <p className="font-semibold text-foreground truncate">
                         {identifierText(a.identifiers, a.application_response_id, t)}
+                        {a.is_test && <TestBadge t={t} />}
                       </p>
                       <p className="text-xs text-muted-foreground">
                         {t('Response ID')}: {a.application_response_id}

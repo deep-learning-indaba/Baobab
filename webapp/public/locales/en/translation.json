@@ -2010,5 +2010,11 @@
     "{{count}} test responses deleted.": "{{count}} test response deleted.",
     "{{count}} test responses deleted._plural": "{{count}} test responses deleted.",
     "This form still has {{count}} test responses. They're excluded from statistics and review assignment, but you may want to delete them first.": "This form still has {{count}} test response. It's excluded from statistics and review assignment, but you may want to delete it first.",
-    "This form still has {{count}} test responses. They're excluded from statistics and review assignment, but you may want to delete them first._plural": "This form still has {{count}} test responses. They're excluded from statistics and review assignment, but you may want to delete them first."
+    "This form still has {{count}} test responses. They're excluded from statistics and review assignment, but you may want to delete them first._plural": "This form still has {{count}} test responses. They're excluded from statistics and review assignment, but you may want to delete them first.",
+    "Test mode: this form isn't open yet. Your response will be marked as a test and can be deleted by the organisers.": "Test mode: this form isn't open yet. Your response will be marked as a test and can be deleted by the organisers.",
+    "This is a test response.": "This is a test response.",
+    "Switch the form to Testing to try submitting it.": "Switch the form to Testing to try submitting it.",
+    "Assign as test reviews": "Assign as test reviews",
+    "Test reviews can be of any application, don't count towards the required number of reviews, and can be deleted later.": "Test reviews can be of any application, don't count towards the required number of reviews, and can be deleted later.",
+    "Test review": "Test review"
 }
