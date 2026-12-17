@@ -290,3 +290,196 @@ class TestModeJournalEmailTest(TestModeTestCase):
         _, data = self.create(self.app_form_id, 'tester@test.com', self.app_answers())
         self.submit(self.app_form_id, data['id'], 'tester@test.com')
         self.assertEqual(self.admin_copies(), 1)
+
+
+class TestResponseExclusionTestCase(TestModeTestCase):
+    """One real and one test response per form, plus a real and a test review
+    of the real application."""
+
+    def setUp(self):
+        super().setUp()
+        self.set_state(self.app_form_id, is_open=True, test_mode=False)
+        answers = {self.identifier_q_id: 'x'}
+        self.real_app_id = self._response(self.app_form_id, self.applicant_id, answers, submitted=True)
+        self.test_app_id = self._response(self.app_form_id, self.tester_id, answers, submitted=True)
+        self.mark_test(self.test_app_id)
+        score = {self.score_q_id: '4'}
+        self.real_review_id = self._response(self.review_form_id, self.reviewer_id, score,
+                                             submitted=True, linked_response_id=self.real_app_id)
+        self.test_review_id = self._response(self.review_form_id, self.tester_id, {self.score_q_id: '10'},
+                                             submitted=True, linked_response_id=self.real_app_id)
+        self.mark_test(self.test_review_id)
+
+    def mark_test(self, response_id):
+        db.session.query(FormResponse).filter_by(id=response_id).update({'is_test': True})
+        db.session.commit()
+
+
+class TestExcludedFromStatsTest(TestResponseExclusionTestCase):
+
+    def test_application_stats_count_real_only(self):
+        from app.forms.stats import application_stats
+        app_form = db.session.query(Form).get(self.app_form_id)
+        stats = application_stats(app_form)
+        self.assertEqual(stats['total'], 1)
+        self.assertEqual(stats['submitted'], 1)
+
+    def test_review_stats_count_real_reviews_only(self):
+        from app.forms.stats import count_unallocated_reviews, review_stats
+        review_form = db.session.query(Form).get(self.review_form_id)
+        stats = review_stats(review_form)
+        self.assertEqual(stats['completed'], 1)
+        # Two reviews are required and only the real one counts as allocated.
+        self.assertEqual(count_unallocated_reviews(review_form), 1)
+        self.assertEqual(stats['unallocated'], 1)
+
+    def test_registration_stats_count_real_only(self):
+        from app.forms.stats import registration_stats
+        self._response(self.reg_form_id, self.applicant_id, {self.diet_q_id: 'x'}, submitted=True)
+        test_reg = self._response(self.reg_form_id, self.tester_id, {self.diet_q_id: 'x'}, submitted=True)
+        self.mark_test(test_reg)
+        reg_form = db.session.query(Form).get(self.reg_form_id)
+        self.assertEqual(registration_stats(self.event_id, reg_form)['registrations'], 1)
+
+    def test_review_dashboard_uses_real_reviews_only(self):
+        from app.forms.review_dashboard import ReviewDashboard
+        review_form = db.session.query(Form).get(self.review_form_id)
+        dashboard = ReviewDashboard(review_form, 'en')
+        self.assertEqual(len(dashboard.review_rows), 1)
+        self.assertEqual(dashboard.summary()['applications'], 1)
+        self.assertEqual(dashboard.summary()['reviews_submitted'], 1)
+        row = dashboard.application_rows[0]
+        self.assertEqual(row['application_response_id'], self.real_app_id)
+        self.assertEqual(row['reviews_submitted'], 1)
+        self.assertEqual(row['average_total'], 8.0)
+
+    def test_review_assignment_summary_ignores_test_reviews(self):
+        response, data = self._json(
+            'get', '/api/v1/forms/{}/review-summary?event_id={}'.format(self.review_form_id, self.event_id),
+            'admin@test.com')
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(data['reviews_unallocated'], 1)
+
+    def test_review_assignment_list_counts_real_reviews_only(self):
+        response, data = self._json(
+            'get', '/api/v1/forms/{}/review-assignments?event_id={}'.format(self.review_form_id, self.event_id),
+            'admin@test.com')
+        self.assertEqual(response.status_code, 200)
+        by_id = {r['reviewer_user_id']: r for r in data}
+        self.assertEqual(by_id[self.reviewer_id]['reviews_allocated'], 1)
+        self.assertNotIn(self.tester_id, by_id)
+
+    def test_bulk_assignment_skips_test_applications_and_test_reviews(self):
+        # The tester's own test review no longer blocks assigning the real
+        # application, and the test application is never a candidate.
+        response, data = self._json(
+            'post', '/api/v1/forms/{}/review-assignments?event_id={}'.format(self.review_form_id, self.event_id),
+            'admin@test.com', {'reviewer_user_email': 'tester@test.com', 'num_reviews': 5,
+                               'event_id': self.event_id})
+        self.assertEqual(response.status_code, 201)
+        linked = {r.linked_response_id for r in db.session.query(FormResponse).filter_by(
+            form_id=self.review_form_id, user_id=self.tester_id, is_test=False)}
+        self.assertEqual(linked, {self.real_app_id})
+
+    def test_responses_stats_endpoint(self):
+        response, data = self._json(
+            'get', '/api/v1/forms/{}/responses/stats?event_id={}'.format(self.app_form_id, self.event_id),
+            'admin@test.com')
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(data['total'], 1)
+        self.assertEqual(data['submitted'], 1)
+        self.assertEqual(data['test'], 1)
+
+    def test_responses_summary_counts_real_only(self):
+        response, data = self._json('get', '/api/v1/form-responses-summary?event_id={}'.format(self.event_id),
+                                    'admin@test.com')
+        self.assertEqual(response.status_code, 200)
+        form = next(f for f in data['forms'] if f['id'] == self.app_form_id)
+        self.assertEqual(form['response_count'], 1)
+        self.assertEqual(form['submitted_count'], 1)
+
+
+class TestExcludedFromListsTest(TestResponseExclusionTestCase):
+
+    def test_offer_candidates_exclude_test_applicants(self):
+        response, data = self._json('get', '/api/v1/offerCandidates?event_id={}'.format(self.event_id),
+                                    'admin@test.com')
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual([c['user_id'] for c in data['candidates']], [self.applicant_id])
+
+    def test_unsubmitted_reminder_ignores_test_response(self):
+        from app.users.repository import UserRepository
+        self.mark_test(self._response(self.app_form_id, self.plain_id, {self.identifier_q_id: 'x'}))
+        real_draft = self._response(self.app_form_id, self.applicant2_id, {self.identifier_q_id: 'x'})
+        users = UserRepository.get_all_with_unsubmitted_response_for(self.event_id)
+        self.assertEqual([u.id for u in users], [self.applicant2_id])
+        self.assertTrue(real_draft)
+
+    def test_document_recipients_exclude_test_respondents(self):
+        from app.documents.recipients import resolve_recipient_user_ids
+        event = db.session.query(Event).get(self.event_id)
+        selection = {'type': 'form_submitted', 'form_id': self.app_form_id}
+        self.assertEqual(resolve_recipient_user_ids(event, selection), [self.applicant_id])
+
+    def test_document_eligibility_ignores_test_submissions(self):
+        from app.documents.eligibility import build_eligibility_context
+        tester_ctx = build_eligibility_context(self.tester_id, self.event_id)
+        real_ctx = build_eligibility_context(self.applicant_id, self.event_id)
+        self.assertNotIn(self.app_form_id, tester_ctx.submitted_form_ids)
+        self.assertIn(self.app_form_id, real_ctx.submitted_form_ids)
+
+
+class TestAdminListAndExportTest(TestResponseExclusionTestCase):
+
+    def list(self, query=''):
+        response, data = self._json(
+            'get', '/api/v1/forms/{}/responses/admin?event_id={}{}'.format(self.app_form_id, self.event_id, query),
+            'admin@test.com')
+        self.assertEqual(response.status_code, 200)
+        return data['responses']
+
+    def test_list_includes_both_with_is_test(self):
+        rows = {r['id']: r['is_test'] for r in self.list()}
+        self.assertEqual(rows, {self.real_app_id: False, self.test_app_id: True})
+
+    def test_list_filters_on_is_test(self):
+        self.assertEqual([r['id'] for r in self.list('&is_test=true')], [self.test_app_id])
+        self.assertEqual([r['id'] for r in self.list('&is_test=false')], [self.real_app_id])
+
+    def export_rows(self, query=''):
+        import csv
+        import io
+        headers = self.get_auth_header_for('admin@test.com')
+        response = self.app.get('/api/v1/forms/{}/responses/export?event_id={}{}'.format(
+            self.app_form_id, self.event_id, query), headers=headers)
+        self.assertEqual(response.status_code, 200)
+        return list(csv.reader(io.StringIO(response.data.decode())))
+
+    def test_export_excludes_test_by_default(self):
+        rows = self.export_rows()
+        self.assertEqual(len(rows), 2)
+        self.assertNotIn('Is Test', rows[0])
+
+    def test_export_include_test_adds_column(self):
+        rows = self.export_rows('&include_test=true')
+        self.assertEqual(len(rows), 3)
+        column = rows[0].index('Is Test')
+        self.assertEqual(sorted(r[column] for r in rows[1:]), ['No', 'Yes'])
+
+
+class TestTestResponseCountTest(TestResponseExclusionTestCase):
+
+    def test_admin_serialisers_return_test_response_count(self):
+        _, forms = self._json('get', '/api/v1/forms?event_id={}'.format(self.event_id), 'admin@test.com')
+        counts = {f['id']: f['test_response_count'] for f in forms}
+        self.assertEqual(counts[self.app_form_id], 1)
+        self.assertEqual(counts[self.review_form_id], 1)
+        self.assertEqual(counts[self.reg_form_id], 0)
+        _, config = self._json('get', '/api/v1/form-config?event_id={}'.format(self.event_id), 'admin@test.com')
+        self.assertEqual(config['application']['test_response_count'], 1)
+
+    def test_structure_returns_count_to_admins_only(self):
+        _, admin_data = self.structure(self.app_form_id, 'admin@test.com')
+        self.assertEqual(admin_data['test_response_count'], 1)
+        _, applicant_data = self.structure(self.app_form_id, 'applicant@test.com')
+        self.assertNotIn('test_response_count', applicant_data)

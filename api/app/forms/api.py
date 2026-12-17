@@ -203,18 +203,35 @@ def _error(message, status):
     return {'error': message, 'message': message}, status
 
 
-def serialize_form_summary(form):
+def _test_response_counts(form_ids):
+    """{form_id: number of test responses}, in one query."""
+    if not form_ids:
+        return {}
+    return dict(
+        db.session.query(FormResponse.form_id, db.func.count(FormResponse.id))
+        .filter(FormResponse.form_id.in_(form_ids), FormResponse.is_test == True)  # noqa: E712
+        .group_by(FormResponse.form_id)
+        .all()
+    )
+
+
+def serialize_form_summary(form, test_response_counts=None):
     """Serialize a form without its sections or questions.
 
     For list views and form pickers. serialize_form walks every section and
     question and their (lazy='dynamic') translations, so using it for a list
     means a query per section and per question, per form.
+
+    `test_response_counts` is a {form_id: count} map from _test_response_counts,
+    so a list of forms needs one query rather than one per form.
     """
     name_i18n = {}
     description_i18n = {}
     for translation in form.translations:
         name_i18n[translation.language] = translation.name
         description_i18n[translation.language] = translation.description
+    if test_response_counts is None:
+        test_response_counts = _test_response_counts([form.id])
 
     return {
         'id': form.id,
@@ -226,6 +243,7 @@ def serialize_form_summary(form):
         'is_active': form.is_active,
         'is_open': form.is_open,
         'test_mode': form.test_mode,
+        'test_response_count': test_response_counts[form.id] if form.id in test_response_counts else 0,
         'multiple_responses': form.multiple_responses,
         'allow_edits': form.allow_edits,
         'settings': form.settings,
@@ -386,7 +404,8 @@ class FormListAPI(restful.Resource):
             # Summary only - the full structure of every form is a lot of
             # payload for what callers use this for (form pickers and lists),
             # and building it triggers a query per section and per question.
-            forms_data = [serialize_form_summary(form) for form in forms]
+            test_counts = _test_response_counts([form.id for form in forms])
+            forms_data = [serialize_form_summary(form, test_counts) for form in forms]
 
             return forms_data, 200
 
@@ -463,7 +482,9 @@ class FormAPI(restful.Resource):
         """Get form definition (admin only)"""
         try:
             language = request.args.get('language', 'en')
-            return serialize_form(form, language), 200
+            data = serialize_form(form, language)
+            data['test_response_count'] = _test_response_counts([form.id]).get(form.id, 0)
+            return data, 200
 
         except Exception as e:
             LOGGER.error(f"Error getting form {form_id}: {str(e)}")
@@ -601,6 +622,8 @@ class FormStructureAPI(restful.Resource):
             )
             data = serialize_form(form, language, include_inactive=include_inactive)
             data['test_access'] = test_access
+            if is_admin:
+                data['test_response_count'] = _test_response_counts([form.id]).get(form.id, 0)
             return data, 200
 
         except Exception as e:
@@ -1457,8 +1480,10 @@ class FormResponseWithdrawAPI(restful.Resource):
 
 def _filtered_admin_response_query(form_id, args):
     """FormResponse+AppUser query with the admin list/export filters
-    (is_submitted, is_withdrawn, user_id, email, name) applied."""
+    (is_submitted, is_withdrawn, is_test, user_id, email, name) applied.
+    Test responses are included unless `is_test=false`."""
     is_submitted = args.get('is_submitted')
+    is_test = args.get('is_test')
     is_withdrawn = args.get('is_withdrawn')
     user_id = args.get('user_id')
     email_search = args.get('email')
@@ -1473,6 +1498,9 @@ def _filtered_admin_response_query(form_id, args):
 
     if is_withdrawn:
         query = query.filter(FormResponse.is_withdrawn == (is_withdrawn.lower() == 'true'))
+
+    if is_test:
+        query = query.filter(FormResponse.is_test == (is_test.lower() == 'true'))
 
     if user_id:
         query = query.filter(FormResponse.user_id == int(user_id))
@@ -1604,7 +1632,7 @@ def _format_export_answer(raw_value, options_by_value):
     return MULTI_VALUE_SEPARATOR.join(options_by_value.get(part, part) for part in parts)
 
 
-def _build_export_row(response, user, columns, answers_by_response):
+def _build_export_row(response, user, columns, answers_by_response, include_test=False):
     if response.is_withdrawn:
         status = 'Withdrawn'
     elif response.is_submitted:
@@ -1619,6 +1647,8 @@ def _build_export_row(response, user, columns, answers_by_response):
         response.started_timestamp.isoformat() if response.started_timestamp else '',
         response.submitted_timestamp.isoformat() if response.submitted_timestamp else '',
     ]
+    if include_test:
+        row.append('Yes' if response.is_test else 'No')
     answers = answers_by_response.get(response.id, {})
     for column in columns:
         value = answers.get(column['question_id'])
@@ -1645,7 +1675,9 @@ class FormResponseStatsAPI(restful.Resource):
 
             counts = db.session.query(
                 FormResponse.is_submitted, FormResponse.is_withdrawn, db.func.count(FormResponse.id)
-            ).filter(FormResponse.form_id == form_id).group_by(
+            ).filter(
+                FormResponse.form_id == form_id, FormResponse.is_test == False  # noqa: E712
+            ).group_by(
                 FormResponse.is_submitted, FormResponse.is_withdrawn
             ).all()
 
@@ -1659,6 +1691,9 @@ class FormResponseStatsAPI(restful.Resource):
                 else:
                     draft += count
             total = submitted + draft + withdrawn
+            test_count = db.session.query(FormResponse).filter(
+                FormResponse.form_id == form_id, FormResponse.is_test == True  # noqa: E712
+            ).count()
 
             # Averaged in Python, not SQL - timestamp-subtraction aggregation
             # isn't portable to the SQLite dialect tests run against.
@@ -1667,7 +1702,8 @@ class FormResponseStatsAPI(restful.Resource):
             ).filter(
                 FormResponse.form_id == form_id,
                 FormResponse.is_submitted == True,
-                FormResponse.is_withdrawn == False
+                FormResponse.is_withdrawn == False,
+                FormResponse.is_test == False  # noqa: E712
             ).all()
 
             durations = [
@@ -1680,6 +1716,7 @@ class FormResponseStatsAPI(restful.Resource):
 
             return {
                 'total': total,
+                'test': test_count,
                 'submitted': submitted,
                 'draft': draft,
                 'withdrawn': withdrawn,
@@ -1713,7 +1750,11 @@ class FormResponseExportAPI(restful.Resource):
 
             language = form.event.resolve_language(request.args.get('language'))
 
-            rows = _filtered_admin_response_query(form_id, request.args).all()
+            include_test = request.args.get('include_test', 'false').lower() == 'true'
+            query = _filtered_admin_response_query(form_id, request.args)
+            if not include_test:
+                query = form_system.exclude_test(query)
+            rows = query.all()
             response_ids = [response.id for response, _ in rows]
 
             answers_by_response = {}
@@ -1729,6 +1770,7 @@ class FormResponseExportAPI(restful.Resource):
 
             columns = _build_export_columns(form, language)
             header = ['Name', 'Email', 'Status', 'Started', 'Submitted'] + \
+                (['Is Test'] if include_test else []) + \
                 [column['header'] for column in columns]
             form_name = _form_name(form, language)
 
@@ -1744,7 +1786,7 @@ class FormResponseExportAPI(restful.Resource):
                     buffer.truncate(0)
 
                     for response, user in rows:
-                        writer.writerow(_build_export_row(response, user, columns, answers_by_response))
+                        writer.writerow(_build_export_row(response, user, columns, answers_by_response, include_test))
                         yield buffer.getvalue()
                         buffer.seek(0)
                         buffer.truncate(0)
@@ -1757,7 +1799,7 @@ class FormResponseExportAPI(restful.Resource):
                 )
 
             # Sheets needs the full row matrix up front to batch-write it.
-            data_rows = [_build_export_row(response, user, columns, answers_by_response) for response, user in rows]
+            data_rows = [_build_export_row(response, user, columns, answers_by_response, include_test) for response, user in rows]
             requester = user_repository.get_by_id(g.current_user['id'])
 
             from config import GCP_DOCS_WORKING_FOLDER_ID
@@ -1916,6 +1958,7 @@ class EventFormConfigAPI(restful.Resource):
             'form_name': name_trans.name if name_trans else None,
             'is_open': form.is_open,
             'test_mode': form.test_mode,
+            'test_response_count': _test_response_counts([form.id]).get(form.id, 0),
             'is_active': form.is_active,
             'response_count': response_count
         }
@@ -2071,7 +2114,9 @@ class EventFormResponsesSummaryAPI(restful.Resource):
                 rows = db.session.query(
                     FormResponse.form_id, FormResponse.is_submitted, FormResponse.is_withdrawn,
                     db.func.count(FormResponse.id)
-                ).filter(FormResponse.form_id.in_(form_ids)).group_by(
+                ).filter(
+                    FormResponse.form_id.in_(form_ids), FormResponse.is_test == False  # noqa: E712
+                ).group_by(
                     FormResponse.form_id, FormResponse.is_submitted, FormResponse.is_withdrawn
                 ).all()
                 for form_id, is_submitted, is_withdrawn, count in rows:
@@ -2196,7 +2241,8 @@ class FormReviewAssignmentAPI(restful.Resource):
                 .join(FormResponse, FormResponse.user_id == AppUser.id)
                 .filter(
                     FormResponse.form_id == form_id,
-                    FormResponse.is_withdrawn == False
+                    FormResponse.is_withdrawn == False,
+                    FormResponse.is_test == False  # noqa: E712
                 )
                 .group_by(AppUser.id)
                 .all()
@@ -2298,6 +2344,7 @@ class FormReviewAssignmentAPI(restful.Resource):
                 FormResponse.form_id == review_form.linked_form_id,
                 FormResponse.is_submitted == True,
                 FormResponse.is_withdrawn == False,
+                FormResponse.is_test == False,  # noqa: E712
                 FormResponse.user_id != reviewer_id
             ).all()
 
@@ -2316,7 +2363,8 @@ class FormReviewAssignmentAPI(restful.Resource):
                 for row in db.session.query(FormResponse.linked_response_id)
                 .filter(
                     FormResponse.form_id == form_id,
-                    FormResponse.is_withdrawn == False
+                    FormResponse.is_withdrawn == False,
+                    FormResponse.is_test == False  # noqa: E712
                 )
                 .group_by(FormResponse.linked_response_id)
                 .having(db.func.count(FormResponse.id) >= num_reviews_required)
@@ -2330,7 +2378,8 @@ class FormReviewAssignmentAPI(restful.Resource):
                 .filter(
                     FormResponse.form_id == form_id,
                     FormResponse.user_id == reviewer_id,
-                    FormResponse.is_withdrawn == False
+                    FormResponse.is_withdrawn == False,
+                    FormResponse.is_test == False  # noqa: E712
                 )
                 .all()
             )
