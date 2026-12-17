@@ -478,6 +478,18 @@ class TestTestResponseCountTest(TestResponseExclusionTestCase):
         _, config = self._json('get', '/api/v1/form-config?event_id={}'.format(self.event_id), 'admin@test.com')
         self.assertEqual(config['application']['test_response_count'], 1)
 
+    def test_form_config_counts_exclude_test_responses(self):
+        _, config = self._json('get', '/api/v1/form-config?event_id={}'.format(self.event_id), 'admin@test.com')
+        real_apps = db.session.query(FormResponse).filter_by(
+            form_id=self.app_form_id, is_submitted=True, is_test=False).count()
+        self.assertEqual(config['application']['response_count'], real_apps)
+        stage = next(s for s in config['review']['stages'] if s['form_id'] == self.review_form_id)
+        real_reviews = db.session.query(FormResponse).filter_by(form_id=self.review_form_id, is_test=False)
+        self.assertEqual(stage['total_count'], real_reviews.count())
+        self.assertEqual(stage['completed_count'], real_reviews.filter_by(is_submitted=True).count())
+        self.assertLess(stage['total_count'], db.session.query(FormResponse).filter_by(
+            form_id=self.review_form_id).count())
+
     def test_structure_returns_count_to_admins_only(self):
         _, admin_data = self.structure(self.app_form_id, 'admin@test.com')
         self.assertEqual(admin_data['test_response_count'], 1)

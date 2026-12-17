@@ -1991,9 +1991,9 @@ class EventFormConfigAPI(restful.Resource):
     def _typed_form_data(form):
         if form is None:
             return {'system': 'new', 'form_id': None}
-        response_count = db.session.query(FormResponse).filter_by(
+        response_count = form_system.exclude_test(db.session.query(FormResponse).filter_by(
             form_id=form.id, is_submitted=True
-        ).count()
+        )).count()
         name_trans = translation_for(form, 'en')
         return {
             'system': 'new',
@@ -2010,12 +2010,12 @@ class EventFormConfigAPI(restful.Resource):
     def _review_data(event):
         stages_data = []
         for review_form in form_system.get_review_forms(event):
-            total_assignments = db.session.query(FormResponse).filter_by(
+            total_assignments = form_system.exclude_test(db.session.query(FormResponse).filter_by(
                 form_id=review_form.id
-            ).count()
-            completed_assignments = db.session.query(FormResponse).filter_by(
+            )).count()
+            completed_assignments = form_system.exclude_test(db.session.query(FormResponse).filter_by(
                 form_id=review_form.id, is_submitted=True
-            ).count()
+            )).count()
             name_trans = translation_for(review_form, 'en')
             stages_data.append({
                 'stage': review_form.stage,

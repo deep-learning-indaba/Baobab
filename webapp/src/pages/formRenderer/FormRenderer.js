@@ -74,6 +74,9 @@ const FormRenderer = ({
   // Set once the user has accepted that submission is final, so the warning is
   // shown once rather than on every attempt.
   const [editWarningAcknowledged, setEditWarningAcknowledged] = useState(false);
+  // Hosts that stay on the page after submitting (the review page) keep
+  // passing the pre-submit response, whose is_submitted is still false.
+  const [submittedHere, setSubmittedHere] = useState(false);
 
   const settings = (form && form.settings) || {};
   const pagePerSection = settings.page_per_section || false;
@@ -283,6 +286,7 @@ const FormRenderer = ({
       const result = await onSubmit({ answers, is_submitted: true });
       if (!result || result.success) {
         setIsDirty(false);
+        setSubmittedHere(true);
         return;
       }
       setSubmitError(translateSaveError(result.error, t) || t('Failed to submit'));
@@ -534,7 +538,7 @@ const FormRenderer = ({
   const errorCount = getErrorCount(validationErrors);
 
   let testBannerText = null;
-  if (response && response.is_test && response.is_submitted) {
+  if (response && response.is_test && (response.is_submitted || submittedHere)) {
     testBannerText = t('This is a test response.');
   } else if (form.test_access) {
     testBannerText = t("Test mode: this form isn't open yet. Your response will be marked as a test and can be deleted by the organisers.");
