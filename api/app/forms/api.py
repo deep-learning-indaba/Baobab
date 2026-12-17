@@ -177,6 +177,7 @@ def serialize_form(form, language='en', include_inactive=False):
         'description': description_i18n,
         'is_active': form.is_active,
         'is_open': form.is_open,
+        'test_mode': form.test_mode,
         'multiple_responses': form.multiple_responses,
         'allow_edits': form.allow_edits,
         'visibility_expression': form.visibility_expression,
@@ -224,6 +225,7 @@ def serialize_form_summary(form):
         'description': description_i18n,
         'is_active': form.is_active,
         'is_open': form.is_open,
+        'test_mode': form.test_mode,
         'multiple_responses': form.multiple_responses,
         'allow_edits': form.allow_edits,
         'settings': form.settings,
@@ -313,6 +315,7 @@ def serialize_response(response):
         'withdrawn_timestamp': response.withdrawn_timestamp.isoformat() if response.withdrawn_timestamp else None,
         'started_timestamp': response.started_timestamp.isoformat() if response.started_timestamp else None,
         'language': response.language,
+        'is_test': response.is_test,
         'linked_response_id': response.linked_response_id,
         'answers': answers_data,
         'tags': tags_data
@@ -331,6 +334,7 @@ def serialize_response_summary(response):
         'withdrawn_timestamp': response.withdrawn_timestamp.isoformat() if response.withdrawn_timestamp else None,
         'started_timestamp': response.started_timestamp.isoformat() if response.started_timestamp else None,
         'language': response.language,
+        'is_test': response.is_test,
         'answer_count': len(response.answers) if response.answers else 0
     }
 
@@ -416,11 +420,15 @@ class FormListAPI(restful.Resource):
             if settings_error:
                 return _error(settings_error, 400)
 
+            is_open = args.get('is_open', False)
+            test_mode = bool(args.get('test_mode', False)) and not is_open
+
             # Create empty form
             form = Form(
                 event_id=event_id,
                 created_by_user_id=user_id,
-                is_open=args.get('is_open', False),
+                is_open=is_open,
+                test_mode=test_mode,
                 is_active=args.get('is_active', True),
                 linked_form_id=linked_form_id,
                 multiple_responses=args.get('multiple_responses', False),
@@ -475,6 +483,10 @@ class FormAPI(restful.Resource):
             # Update form properties
             if 'is_open' in args:
                 form.is_open = args['is_open']
+            if 'test_mode' in args:
+                form.test_mode = args['test_mode']
+            if form.is_open:
+                form.test_mode = False
             if 'is_active' in args:
                 form.is_active = args['is_active']
             if 'allow_edits' in args:
@@ -572,10 +584,11 @@ class FormStructureAPI(restful.Resource):
             # Form-viewers read the structure to render the responses they
             # review, so they see it as admins do, inactive questions included.
             is_admin = is_admin_of_form(form) or can_view_form_responses(form)
+            test_access = form_lifecycle.has_test_access(form, g.current_user['id'])
             if not is_admin:
                 if not form.is_active:
                     return errors.FORM_NOT_FOUND
-                if not VisibilityEvaluator.check_form_visibility(
+                if not test_access and not VisibilityEvaluator.check_form_visibility(
                     form, g.current_user['id'], form.event_id
                 ):
                     return errors.FORBIDDEN
@@ -586,7 +599,9 @@ class FormStructureAPI(restful.Resource):
             include_inactive = (
                 is_admin and request.args.get('include_inactive', 'false').lower() == 'true'
             )
-            return serialize_form(form, language, include_inactive=include_inactive), 200
+            data = serialize_form(form, language, include_inactive=include_inactive)
+            data['test_access'] = test_access
+            return data, 200
 
         except Exception as e:
             LOGGER.error(f"Error getting form structure {form_id}: {str(e)}")
@@ -633,6 +648,10 @@ class FormStructureAPI(restful.Resource):
                 form.settings = args['settings']
             if 'is_open' in args:
                 form.is_open = args['is_open']
+            if 'test_mode' in args:
+                form.test_mode = args['test_mode']
+            if form.is_open:
+                form.test_mode = False
             if 'is_active' in args:
                 form.is_active = args['is_active']
             if 'multiple_responses' in args:
@@ -948,18 +967,21 @@ class FormResponseAPI(restful.Resource):
             if not form:
                 return errors.FORM_NOT_FOUND
             
-            if not form.is_open:
-                return errors.APPLICATIONS_CLOSED
-            
             user_id = g.current_user['id']
+            closed_error = form_lifecycle.check_open_for(form, user_id)
+            if closed_error:
+                return closed_error
+
+            test_access = form_lifecycle.has_test_access(form, user_id)
             args = request.get_json()
             
             # Check visibility if expression exists
-            if form.visibility_expression:
+            if form.visibility_expression and not test_access:
                 if not VisibilityEvaluator.check_form_visibility(form, user_id, form.event_id):
                     return _error('You do not have permission to access this form', 403)
             
-            access_error = form_lifecycle.check_can_respond(form, user_id, creating=True)
+            access_error = form_lifecycle.check_can_respond(
+                form, user_id, creating=True, test_access=test_access)
             if access_error:
                 return access_error
 
@@ -1002,6 +1024,7 @@ class FormResponseAPI(restful.Resource):
                 language=language,
                 linked_response_id=linked_response_id
             )
+            response.is_test = test_access
             db.session.add(response)
             db.session.flush()
 
@@ -1051,10 +1074,12 @@ class FormResponseAPI(restful.Resource):
             if not form:
                 return errors.FORM_NOT_FOUND
             
-            if not form.is_open:
-                return errors.APPLICATIONS_CLOSED
-            
             user_id = g.current_user['id']
+            closed_error = form_lifecycle.check_open_for(form, user_id)
+            if closed_error:
+                return closed_error
+
+            test_access = form_lifecycle.has_test_access(form, user_id)
             args = request.get_json()
             response_id = args.get('response_id')
             
@@ -1072,11 +1097,11 @@ class FormResponseAPI(restful.Resource):
                 return _error('Response not found', 404)
             
             # Check visibility if expression exists
-            if response.form.visibility_expression:
+            if response.form.visibility_expression and not test_access:
                 if not VisibilityEvaluator.check_form_visibility(response.form, user_id, response.form.event_id):
                     return _error('You do not have permission to access this form', 403)
             
-            access_error = form_lifecycle.check_can_respond(form, user_id)
+            access_error = form_lifecycle.check_can_respond(form, user_id, test_access=test_access)
             if access_error:
                 return access_error
 
@@ -1158,7 +1183,7 @@ class FormResponseAPI(restful.Resource):
             user_id = g.current_user['id']
             
             # Check visibility if expression exists
-            if form.visibility_expression:
+            if form.visibility_expression and not form_lifecycle.has_test_access(form, user_id):
                 if not VisibilityEvaluator.check_form_visibility(form, user_id, form.event_id):
                     return _error('You do not have permission to access this form', 403)
             
@@ -1218,13 +1243,16 @@ class FormResponseSubmitAPI(restful.Resource):
             if not form:
                 return {'message': 'Form not found'}, 404
 
-            if not form.is_open:
-                return errors.APPLICATIONS_CLOSED
+            closed_error = form_lifecycle.check_open_for(form, response.user_id)
+            if closed_error:
+                return closed_error
 
             if response.is_submitted and not form.allow_edits:
                 return _error('This response has already been submitted', 400)
 
-            access_error = form_lifecycle.check_can_respond(form, response.user_id)
+            access_error = form_lifecycle.check_can_respond(
+                form, response.user_id,
+                test_access=form_lifecycle.has_test_access(form, response.user_id))
             if access_error:
                 return access_error
 
@@ -1884,6 +1912,7 @@ class EventFormConfigAPI(restful.Resource):
             'form_id': form.id,
             'form_name': name_trans.name if name_trans else None,
             'is_open': form.is_open,
+            'test_mode': form.test_mode,
             'is_active': form.is_active,
             'response_count': response_count
         }
