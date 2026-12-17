@@ -2209,6 +2209,16 @@ def _ensure_reviewer_role(user_id, event_id):
         db.session.add(EventRole('reviewer', user_id, event_id))
 
 
+def _test_assignment_error(review_form, reviewer):
+    """Error response if `reviewer` can't be given test reviews of
+    `review_form`, else None."""
+    if review_form.is_open or not review_form.test_mode:
+        return _error('Test reviews can only be assigned while the review form is in Testing', 400)
+    if not reviewer.is_form_tester(review_form.event_id):
+        return _error('Test reviews can only be assigned to users with the form-tester role', 400)
+    return None
+
+
 class FormReviewAssignmentAPI(restful.Resource):
     """
     Manage review assignments for new-style review forms.
@@ -2309,6 +2319,7 @@ class FormReviewAssignmentAPI(restful.Resource):
             reviewer_user_email = args.get('reviewer_user_email')
             num_reviews = args.get('num_reviews', 0)
             tag_ids = args.get('tag_ids') or []
+            is_test = bool(args.get('test'))
 
             # event_id is scoped into the lookup so an admin of another event
             # cannot address this event's review form.
@@ -2325,6 +2336,11 @@ class FormReviewAssignmentAPI(restful.Resource):
             if reviewer is None:
                 return errors.USER_NOT_FOUND
 
+            if is_test:
+                test_error = _test_assignment_error(review_form, reviewer)
+                if test_error:
+                    return test_error
+
             reviewer_id = reviewer.id
             reviewer_email = reviewer.email
 
@@ -2340,13 +2356,16 @@ class FormReviewAssignmentAPI(restful.Resource):
             filter_tag_ids = list(set(tag_ids) | set(reviewer_tag_ids))
 
             # All submitted, non-withdrawn application responses excluding the reviewer's own
-            candidate_app_responses = db.session.query(FormResponse).filter(
+            candidate_query = db.session.query(FormResponse).filter(
                 FormResponse.form_id == review_form.linked_form_id,
                 FormResponse.is_submitted == True,
                 FormResponse.is_withdrawn == False,
-                FormResponse.is_test == False,  # noqa: E712
                 FormResponse.user_id != reviewer_id
-            ).all()
+            )
+            # Test reviews may cover any application; real ones only real applications.
+            if not is_test:
+                candidate_query = form_system.exclude_test(candidate_query)
+            candidate_app_responses = candidate_query.all()
 
             # Apply tag filtering: response must have ALL selected tags
             if filter_tag_ids:
@@ -2357,32 +2376,33 @@ class FormReviewAssignmentAPI(restful.Resource):
                         filtered.append(resp)
                 candidate_app_responses = filtered
 
-            # Responses already at the required reviewer count
-            fully_assigned_ids = set(
-                row[0]
-                for row in db.session.query(FormResponse.linked_response_id)
-                .filter(
-                    FormResponse.form_id == form_id,
-                    FormResponse.is_withdrawn == False,
-                    FormResponse.is_test == False  # noqa: E712
+            # Responses already at the required reviewer count. Test reviews
+            # have no cap, so several testers can review the same application.
+            fully_assigned_ids = set()
+            if not is_test:
+                fully_assigned_ids = set(
+                    row[0]
+                    for row in db.session.query(FormResponse.linked_response_id)
+                    .filter(
+                        FormResponse.form_id == form_id,
+                        FormResponse.is_withdrawn == False,
+                        FormResponse.is_test == False  # noqa: E712
+                    )
+                    .group_by(FormResponse.linked_response_id)
+                    .having(db.func.count(FormResponse.id) >= num_reviews_required)
+                    .all()
                 )
-                .group_by(FormResponse.linked_response_id)
-                .having(db.func.count(FormResponse.id) >= num_reviews_required)
-                .all()
-            )
 
-            # Responses already assigned to this reviewer
-            already_assigned_ids = set(
-                row[0]
-                for row in db.session.query(FormResponse.linked_response_id)
-                .filter(
-                    FormResponse.form_id == form_id,
-                    FormResponse.user_id == reviewer_id,
-                    FormResponse.is_withdrawn == False,
-                    FormResponse.is_test == False  # noqa: E712
-                )
-                .all()
+            # Responses already assigned to this reviewer. A test assignment
+            # skips any review of the reviewer's; a real one ignores test reviews.
+            already_assigned_query = db.session.query(FormResponse.linked_response_id).filter(
+                FormResponse.form_id == form_id,
+                FormResponse.user_id == reviewer_id,
+                FormResponse.is_withdrawn == False
             )
+            if not is_test:
+                already_assigned_query = form_system.exclude_test(already_assigned_query)
+            already_assigned_ids = set(row[0] for row in already_assigned_query.all())
 
             eligible_ids = [
                 r.id for r in candidate_app_responses
@@ -2404,6 +2424,7 @@ class FormReviewAssignmentAPI(restful.Resource):
                     user_id=reviewer_id,
                     linked_response_id=app_response_id
                 )
+                assignment.is_test = is_test
                 db.session.add(assignment)
 
             db.session.commit()
@@ -2655,6 +2676,7 @@ class FormResponseReviewsAdminAPI(restful.Resource):
                     'lastname': reviewer.lastname,
                     'email': reviewer.email,
                     'is_submitted': rr.is_submitted,
+                    'is_test': rr.is_test,
                     'submitted_timestamp': rr.submitted_timestamp.isoformat() if rr.submitted_timestamp else None,
                     'status': review_status(rr),
                     'total_score': rr.calculate_score(),
@@ -2691,12 +2713,23 @@ class FormResponseReviewsAdminAPI(restful.Resource):
             if application.user_id == reviewer.id:
                 return _error('Applicants cannot review their own application', 400)
 
-            existing = db.session.query(FormResponse).filter_by(
+            is_test = bool(args.get('test'))
+            if is_test:
+                test_error = _test_assignment_error(review_form, reviewer)
+                if test_error:
+                    return test_error
+
+            existing_query = db.session.query(FormResponse).filter_by(
                 form_id=review_form.id,
                 user_id=reviewer.id,
-                linked_response_id=response_id
-            ).first()
-            if existing and not existing.is_withdrawn:
+                linked_response_id=response_id,
+                is_withdrawn=False
+            )
+            # A test assignment counts any review by the reviewer; a real one
+            # ignores their test reviews.
+            if not is_test:
+                existing_query = form_system.exclude_test(existing_query)
+            if existing_query.first():
                 return _error('This reviewer is already assigned', 400)
 
             _ensure_reviewer_role(reviewer.id, event_id)
@@ -2706,6 +2739,7 @@ class FormResponseReviewsAdminAPI(restful.Resource):
                 language='en',
                 linked_response_id=response_id
             )
+            review_response.is_test = is_test
             db.session.add(review_response)
             db.session.commit()
 
@@ -2721,6 +2755,7 @@ class FormResponseReviewsAdminAPI(restful.Resource):
                 'lastname': reviewer.lastname,
                 'email': reviewer.email,
                 'is_submitted': False,
+                'is_test': is_test,
                 'submitted_timestamp': None
             }, 201
 
@@ -2746,12 +2781,13 @@ class FormResponseReviewsAdminAPI(restful.Resource):
             review_response = db.session.query(FormResponse).filter_by(
                 form_id=review_form.id,
                 user_id=reviewer_user_id,
-                linked_response_id=response_id
+                linked_response_id=response_id,
+                is_test=bool(args.get('is_test'))
             ).first()
             if not review_response:
                 return errors.OBJECT_NOT_FOUND
 
-            if review_response.is_submitted:
+            if review_response.is_submitted and not review_response.is_test:
                 return _error('Cannot remove a reviewer who has already submitted their review', 400)
 
             db.session.delete(review_response)

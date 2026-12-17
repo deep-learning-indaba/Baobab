@@ -483,3 +483,184 @@ class TestTestResponseCountTest(TestResponseExclusionTestCase):
         self.assertEqual(admin_data['test_response_count'], 1)
         _, applicant_data = self.structure(self.app_form_id, 'applicant@test.com')
         self.assertNotIn('test_response_count', applicant_data)
+
+
+class TestReviewAssignmentTest(TestModeTestCase):
+    """The review form is in Testing; one real and one test application."""
+
+    def setUp(self):
+        super().setUp()
+        self.set_state(self.app_form_id, is_open=True, test_mode=False)
+        self.set_state(self.review_form_id, is_open=False, test_mode=True)
+        self.real_app_id = self._application(self.applicant_id)
+        self.test_app_id = self._application(self.plain_id)
+        db.session.query(FormResponse).filter_by(id=self.test_app_id).update({'is_test': True})
+        db.session.commit()
+
+    def set_required(self, count):
+        form = db.session.query(Form).get(self.review_form_id)
+        form.settings = {**(form.settings or {}), 'num_reviews_required': count}
+        db.session.commit()
+
+    def bulk(self, email, num=5, test=False):
+        body = {'reviewer_user_email': email, 'num_reviews': num, 'test': test}
+        return self._json(
+            'post', '/api/v1/forms/{}/review-assignments?event_id={}'.format(self.review_form_id, self.event_id),
+            'admin@test.com', body)
+
+    def reviews_url(self, app_id):
+        return '/api/v1/forms/{}/responses/{}/reviews?event_id={}'.format(self.app_form_id, app_id, self.event_id)
+
+    def assign(self, app_id, email, test=False):
+        return self._json('post', self.reviews_url(app_id), 'admin@test.com',
+                          {'reviewer_email': email, 'test': test})
+
+    def remove(self, app_id, user_id, is_test=False):
+        return self._json('delete', self.reviews_url(app_id), 'admin@test.com',
+                          {'reviewer_user_id': user_id, 'is_test': is_test})
+
+    def reviews_of(self, user_id, is_test):
+        return {r.linked_response_id for r in db.session.query(FormResponse).filter_by(
+            form_id=self.review_form_id, user_id=user_id, is_test=is_test)}
+
+    def test_non_test_assignment_never_assigns_test_application(self):
+        response, data = self.bulk('reviewer@test.com')
+        self.assertEqual(response.status_code, 201)
+        self.assertEqual(data['reviews_assigned'], 1)
+        self.assertEqual(self.reviews_of(self.reviewer_id, False), {self.real_app_id})
+
+    def test_test_review_does_not_use_up_a_real_slot(self):
+        self.set_required(1)
+        self.assertEqual(self.bulk('tester@test.com', test=True)[0].status_code, 201)
+        response, data = self.bulk('reviewer@test.com')
+        self.assertEqual(response.status_code, 201)
+        self.assertEqual(data['reviews_assigned'], 1)
+        self.assertEqual(self.reviews_of(self.reviewer_id, False), {self.real_app_id})
+
+    def test_real_review_after_test_review_by_same_reviewer(self):
+        self.assertEqual(self.bulk('tester@test.com', test=True)[0].status_code, 201)
+        response, data = self.bulk('tester@test.com')
+        self.assertEqual(data['reviews_assigned'], 1)
+        self.assertEqual(self.reviews_of(self.tester_id, False), {self.real_app_id})
+
+        response, data = self.assign(self.real_app_id, 'admin@test.com', test=True)
+        self.assertEqual(response.status_code, 201)
+        response, data = self.assign(self.real_app_id, 'admin@test.com')
+        self.assertEqual(response.status_code, 201)
+        self.assertFalse(data['is_test'])
+
+    def test_bulk_test_assignment_draws_real_and_test_applications(self):
+        response, data = self.bulk('tester@test.com', test=True)
+        self.assertEqual(response.status_code, 201)
+        self.assertEqual(data['reviews_assigned'], 2)
+        self.assertEqual(self.reviews_of(self.tester_id, True), {self.real_app_id, self.test_app_id})
+        self.assertEqual(len(self._emails('reviews-assigned')), 1)
+        # Nothing left that this tester hasn't reviewed
+        self.assertEqual(self.bulk('tester@test.com', test=True)[1]['reviews_assigned'], 0)
+
+    def test_bulk_test_assignment_with_only_real_applications(self):
+        db.session.delete(db.session.query(FormResponse).get(self.test_app_id))
+        db.session.commit()
+        response, data = self.bulk('tester@test.com', test=True)
+        self.assertEqual(data['reviews_assigned'], 1)
+        self.assertEqual(self.reviews_of(self.tester_id, True), {self.real_app_id})
+
+    def test_bulk_test_assignment_skips_own_application(self):
+        own = self._application(self.tester_id)
+        db.session.query(FormResponse).filter_by(id=own).update({'is_test': True})
+        db.session.commit()
+        self.bulk('tester@test.com', test=True)
+        self.assertNotIn(own, self.reviews_of(self.tester_id, True))
+
+    def test_test_assignment_to_non_tester_is_400(self):
+        response, data = self.bulk('reviewer@test.com', test=True)
+        self.assertEqual(response.status_code, 400)
+        self.assertIn('form-tester', data['message'])
+        response, _ = self.assign(self.real_app_id, 'plain@test.com', test=True)
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(db.session.query(FormResponse).filter_by(form_id=self.review_form_id).count(), 0)
+
+    def test_test_assignment_while_review_form_open_is_400(self):
+        self.set_state(self.review_form_id, is_open=True, test_mode=False)
+        response, data = self.bulk('tester@test.com', test=True)
+        self.assertEqual(response.status_code, 400)
+        self.assertIn('Testing', data['message'])
+        response, _ = self.assign(self.real_app_id, 'tester@test.com', test=True)
+        self.assertEqual(response.status_code, 400)
+
+    def test_two_testers_can_review_the_same_application(self):
+        self.set_required(1)
+        self.assertEqual(self.bulk('tester@test.com', test=True)[1]['reviews_assigned'], 2)
+        self.assertEqual(self.bulk('admin@test.com', test=True)[1]['reviews_assigned'], 2)
+
+    def test_per_application_assignment_flags_and_duplicates(self):
+        response, data = self.assign(self.real_app_id, 'tester@test.com', test=True)
+        self.assertEqual(response.status_code, 201)
+        self.assertTrue(data['is_test'])
+        response, _ = self.assign(self.real_app_id, 'tester@test.com', test=True)
+        self.assertEqual(response.status_code, 400)
+
+        response, data = self._json('get', self.reviews_url(self.real_app_id), 'admin@test.com')
+        self.assertEqual([r['is_test'] for r in data], [True])
+
+    def test_tester_submits_test_review_and_non_test_reviewer_cannot(self):
+        _, data = self.assign(self.real_app_id, 'tester@test.com', test=True)
+        test_review_id = data['review_response_id']
+        # A real reviewer assigned while the form was Open is shut out in Testing
+        real_review_id = self._response(self.review_form_id, self.reviewer_id, linked_response_id=self.real_app_id)
+        answers = [{'question_id': self.score_q_id, 'value': '5'}]
+
+        response, _ = self.edit(self.review_form_id, test_review_id, 'tester@test.com', answers)
+        self.assertEqual(response.status_code, 200)
+        response, data = self.submit(self.review_form_id, test_review_id, 'tester@test.com')
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(data['is_submitted'])
+        self.assertTrue(data['is_test'])
+
+        response, _ = self.edit(self.review_form_id, real_review_id, 'reviewer@test.com', answers)
+        self.assertEqual(response.status_code, 403)
+        response, _ = self.submit(self.review_form_id, real_review_id, 'reviewer@test.com')
+        self.assertEqual(response.status_code, 403)
+
+    def test_remove_submitted_test_review_but_not_submitted_real_review(self):
+        test_review = self._response(self.review_form_id, self.tester_id, {self.score_q_id: '3'},
+                                     submitted=True, linked_response_id=self.real_app_id)
+        db.session.query(FormResponse).filter_by(id=test_review).update({'is_test': True})
+        self._response(self.review_form_id, self.reviewer_id, {self.score_q_id: '3'},
+                       submitted=True, linked_response_id=self.real_app_id)
+
+        response, _ = self.remove(self.real_app_id, self.reviewer_id)
+        self.assertEqual(response.status_code, 400)
+        # Without is_test the tester's test review is not what is being removed
+        response, _ = self.remove(self.real_app_id, self.tester_id)
+        self.assertEqual(response.status_code, 404)
+        response, _ = self.remove(self.real_app_id, self.tester_id, is_test=True)
+        self.assertEqual(response.status_code, 200)
+        self.assertIsNone(db.session.query(FormResponse).get(test_review))
+
+    def test_reviewer_endpoints_return_test_flags(self):
+        _, data = self.assign(self.real_app_id, 'tester@test.com', test=True)
+        review_id = data['review_response_id']
+        self.assign(self.test_app_id, 'tester@test.com', test=False)
+
+        response, data = self._json('get', '/api/v1/reviews/assigned?event_id={}'.format(self.event_id),
+                                    'tester@test.com')
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(data['test_access'])
+        self.assertEqual({a['review_response_id']: a['is_test'] for a in data['assignments']}[review_id], True)
+
+        response, data = self._json(
+            'get', '/api/v1/reviews/assigned/{}?event_id={}'.format(review_id, self.event_id), 'tester@test.com')
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(data['test_access'])
+        self.assertTrue(data['review_response']['is_test'])
+
+        self.edit(self.review_form_id, review_id, 'tester@test.com', [{'question_id': self.score_q_id, 'value': '5'}])
+        self.submit(self.review_form_id, review_id, 'tester@test.com')
+        response, data = self._json('get', '/api/v1/reviews/history?event_id={}'.format(self.event_id),
+                                    'tester@test.com')
+        self.assertEqual([r['is_test'] for r in data['reviews']], [True])
+
+        self.set_state(self.review_form_id, is_open=True, test_mode=False)
+        _, data = self._json('get', '/api/v1/reviews/assigned?event_id={}'.format(self.event_id), 'tester@test.com')
+        self.assertFalse(data['test_access'])
