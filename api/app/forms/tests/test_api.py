@@ -204,6 +204,123 @@ class TestFormAPI(ApiTestCase):
             is_active=True
         ).first()
         self.assertEqual(updated_answer.value, 'Updated Answer')
+
+    def _setup_removed_question(self):
+        """Form with an active question and a removed one, plus a draft that
+        holds answers to both. Returns plain ids."""
+        self.seed_static_data()
+        form, section, question = self._create_test_form()
+        removed = FormQuestion(
+            form_id=form.id, section_id=section.id, order=2,
+            question_type='short-text', is_required=False)
+        removed.is_active = False
+        db.session.add(removed)
+        db.session.flush()
+        ids = {'form': form.id, 'active': question.id, 'removed': removed.id,
+               'section': section.id}
+        response = FormResponse(form_id=form.id, user_id=self.user.id)
+        db.session.add(response)
+        db.session.flush()
+        ids['response'] = response.id
+        db.session.add(FormAnswer(response.id, question.id, 'old active'))
+        db.session.add(FormAnswer(response.id, removed.id, 'old removed'))
+        db.session.commit()
+        return ids
+
+    def _json(self, method, url, body):
+        return getattr(self.app, method)(
+            url, data=json.dumps(body), headers=self.auth_headers,
+            content_type='application/json')
+
+    def test_put_response_ignores_answer_to_removed_question(self):
+        ids = self._setup_removed_question()
+        result = self._json('put', f"/api/v1/forms/{ids['form']}/responses", {
+            'response_id': ids['response'],
+            'answers': [
+                {'question_id': ids['active'], 'value': 'new active'},
+                {'question_id': ids['removed'], 'value': 'changed removed'},
+            ]})
+        self.assertEqual(result.status_code, 200)
+        values = {a.question_id: a.value for a in
+                  db.session.query(FormAnswer).filter_by(response_id=ids['response'])}
+        self.assertEqual(values, {ids['active']: 'new active',
+                                  ids['removed']: 'old removed'})
+
+    def test_post_response_ignores_answer_to_removed_question(self):
+        ids = self._setup_removed_question()
+        db.session.query(Form).filter_by(id=ids['form']).update({'multiple_responses': True})
+        db.session.commit()
+        result = self._json('post', f"/api/v1/forms/{ids['form']}/responses", {
+            'language': 'en',
+            'answers': [
+                {'question_id': ids['active'], 'value': 'a'},
+                {'question_id': ids['removed'], 'value': 'b'},
+            ]})
+        self.assertEqual(result.status_code, 201)
+        answers = json.loads(result.data)['answers']
+        self.assertEqual([a['question_id'] for a in answers], [ids['active']])
+
+    def test_response_rejects_question_from_another_form(self):
+        ids = self._setup_removed_question()
+        other_form, _, other_question = self._create_test_form()
+        other_question_id = other_question.id
+        answers = [{'question_id': other_question_id, 'value': 'x'}]
+        result = self._json('put', f"/api/v1/forms/{ids['form']}/responses",
+                            {'response_id': ids['response'], 'answers': answers})
+        self.assertEqual(result.status_code, 400)
+        result = self._json('post', f"/api/v1/forms/{ids['form']}/responses",
+                            {'language': 'en', 'answers': answers})
+        self.assertEqual(result.status_code, 400)
+
+    def test_submit_succeeds_with_answer_to_removed_question(self):
+        ids = self._setup_removed_question()
+        result = self.app.post(
+            f"/api/v1/forms/{ids['form']}/responses/{ids['response']}/submit",
+            headers=self.auth_headers, content_type='application/json')
+        self.assertEqual(result.status_code, 200)
+
+    def test_submitted_edit_validates_all_visible_answers_atomically(self):
+        self.seed_static_data()
+        form, section, question = self._create_test_form()
+        dependent = FormQuestion(
+            form_id=form.id, section_id=section.id, order=2,
+            question_type='numeric', is_required=True,
+            dependency_expression={
+                'question_id': question.id, 'operator': 'EQUALS', 'values': ['yes']
+            })
+        db.session.add(dependent)
+        db.session.flush()
+        form_id, question_id, dependent_id = form.id, question.id, dependent.id
+        response = FormResponse(form_id=form_id, user_id=self.user.id)
+        response.is_submitted = True
+        db.session.add(response)
+        db.session.flush()
+        response_id = response.id
+        db.session.add(FormAnswer(response_id, question_id, 'no'))
+        db.session.commit()
+
+        def update(answers):
+            return self.app.put(
+                f'/api/v1/forms/{form_id}/responses',
+                data=json.dumps({'response_id': response_id, 'answers': answers}),
+                headers=self.auth_headers, content_type='application/json')
+
+        result = update([{'question_id': question_id, 'value': 'yes'}])
+        self.assertEqual(result.status_code, 400)
+        self.assertIn({'question_id': dependent_id, 'error': 'required'},
+                      json.loads(result.data)['details'])
+
+        result = update([{'question_id': question_id, 'value': 'yes'},
+                         {'question_id': dependent_id, 'value': 'not a number'}])
+        self.assertEqual(result.status_code, 400)
+        saved = db.session.query(FormAnswer).filter_by(response_id=response_id).all()
+        self.assertEqual([(answer.question_id, answer.value) for answer in saved],
+                         [(question_id, 'no')])
+
+        result = update([{'question_id': question_id, 'value': 'yes'},
+                         {'question_id': dependent_id, 'value': '42'}])
+        self.assertEqual(result.status_code, 200)
+        self.assertTrue(json.loads(result.data)['is_submitted'])
     
     def test_get_user_response(self):
         """Test GET /api/v1/forms/{form_id}/responses"""
