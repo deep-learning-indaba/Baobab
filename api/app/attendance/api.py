@@ -61,7 +61,7 @@ def filter_checkin_tag_names(tags):
 
 def get_checkin_tag_names(event_id, user_id):
     invited_guest = attendance_repository.get_invited_guest(event_id, user_id)
-    if invited_guest:
+    if invited_guest and invited_guest.is_active:
         tags = invited_guest.invited_guest_tags
     else:
         offer = attendance_repository.get_offer(event_id, user_id)
@@ -124,7 +124,7 @@ class AttendanceAPI(AttendanceMixin, restful.Resource):
         invited_guest = attendance_repository.get_invited_guest(event_id, user_id)
         registration = None
         
-        if (invited_guest):
+        if invited_guest and invited_guest.is_active:
             is_invited_guest = True
             invitedguest_role = invited_guest.role
             confirmed = True
@@ -243,7 +243,7 @@ class IndemnityAPI(restful.Resource):
         if not indemnity:
             return INDEMNITY_NOT_FOUND
 
-        invited_guest = invited_guest_repository.get_for_event_and_user(event_id, user_id)
+        invited_guest = invited_guest_repository.get_active_for_event_and_user(event_id, user_id)
         if invited_guest is None:
             offer = offer_repository.get_by_user_id_for_event(user_id, event_id)
             if offer is None or not offer.candidate_response:

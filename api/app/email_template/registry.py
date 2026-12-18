@@ -167,12 +167,16 @@ _TYPES = [
 
     # ------------------------------------------------------------------ guests
     EmailType('guest-invitation', _t('Guest invitation', "Invitation d'un invité"),
-              _t('Sent when an existing user is added to the guest list.',
-                 "Envoyé lorsqu'un utilisateur existant est ajouté à la liste des invités."),
+              _t('Sent when an existing user is added to the guest list, and when a declined invitation is reset. '
+                 'Contains the link to respond to the invitation.',
+                 "Envoyé lorsqu'un utilisateur existant est ajouté à la liste des invités, et lorsqu'une "
+                 "invitation refusée est réinitialisée. Contient le lien pour répondre à l'invitation."),
               Group.GUESTS, Scope.EVENT, {'guest': v.GuestView}),
     EmailType('new-guest', _t('Guest invitation (new account)', "Invitation d'un invité (nouveau compte)"),
-              _t('Sent when a guest is invited who has no account yet; includes a link to set a password.',
-                 "Envoyé lorsqu'un invité sans compte est invité ; inclut un lien pour définir un mot de passe."),
+              _t('Sent when a guest is invited who has no account yet; the link to respond to the invitation also '
+                 'lets them set a password.',
+                 "Envoyé lorsqu'un invité sans compte est invité ; le lien pour répondre à l'invitation "
+                 "lui permet aussi de définir un mot de passe."),
               Group.GUESTS, Scope.EVENT, {'guest': v.GuestView, 'account': v.AccountSetupView},
               sensitive=True),
     EmailType('guest-removal', _t('Removed from guest list', 'Retiré de la liste des invités'),

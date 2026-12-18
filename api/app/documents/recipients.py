@@ -7,7 +7,7 @@ from sqlalchemy import func
 
 from app import db
 from app.offer.models import Offer, OfferTag
-from app.invitedGuest.models import InvitedGuest, InvitedGuestTag
+from app.invitedGuest.models import InvitedGuest, InvitedGuestTag, InvitedGuestStatus
 from app.forms.models import FormResponse
 from app.users.models import AppUser
 
@@ -18,7 +18,9 @@ def _event_population_user_ids(event_id):
     evaluate against (app/forms/visibility.py)."""
     offer_users = {row[0] for row in db.session.query(Offer.user_id).filter_by(event_id=event_id).all()}
     guest_users = {row[0] for row in
-                   db.session.query(InvitedGuest.user_id).filter_by(event_id=event_id).all()}
+                   db.session.query(InvitedGuest.user_id)
+                   .filter(InvitedGuest.event_id == event_id, InvitedGuest.status != InvitedGuestStatus.REJECTED)
+                   .all()}
     return offer_users | guest_users
 
 
@@ -31,7 +33,8 @@ def _user_ids_with_tag(event_id, tag_id):
     guest_users = {row[0] for row in (
         db.session.query(InvitedGuest.user_id)
         .join(InvitedGuestTag, InvitedGuestTag.invited_guest_id == InvitedGuest.id)
-        .filter(InvitedGuest.event_id == event_id, InvitedGuestTag.tag_id == tag_id)
+        .filter(InvitedGuest.event_id == event_id, InvitedGuestTag.tag_id == tag_id,
+                InvitedGuest.status != InvitedGuestStatus.REJECTED)
         .all())}
     return offer_users | guest_users
 

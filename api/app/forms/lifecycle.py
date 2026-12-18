@@ -12,7 +12,8 @@ from app.forms.models import (
     DependencyEvaluator, DISPLAY_ONLY_QUESTION_TYPES, MULTI_VALUE_SEPARATOR,
 )
 from app.forms.user_lookup import format_user_lookup_entries
-from app.invitedGuest.models import InvitedGuest
+from app.invitedGuest.repository import InvitedGuestRepository as invited_guest_repository
+from app.invitedGuest.responses import accept_on_registration
 from app.offer.models import Offer
 from app.utils.language import translation_for, user_language_for_event
 
@@ -27,7 +28,7 @@ REVIEWS_ARE_ASSIGNED = (
 
 
 def _is_eligible_to_register(user_id, event_id):
-    if db.session.query(InvitedGuest).filter_by(user_id=user_id, event_id=event_id).first():
+    if invited_guest_repository.get_active_for_event_and_user(event_id, user_id):
         return True
     offer = db.session.query(Offer).filter_by(user_id=user_id, event_id=event_id).first()
     return bool(offer and offer.candidate_response)
@@ -100,7 +101,7 @@ def answer_sections(response, language):
 
 
 def _registration_confirmed(user_id, event_id):
-    if db.session.query(InvitedGuest).filter_by(user_id=user_id, event_id=event_id).first():
+    if invited_guest_repository.get_active_for_event_and_user(event_id, user_id):
         return True
     offer = db.session.query(Offer).filter_by(user_id=user_id, event_id=event_id).first()
     return bool(offer and offer.is_confirmed)
@@ -123,6 +124,8 @@ def on_submitted(response):
         return
     user = response.user
     event = form.event
+    if form.form_type == form_system.REGISTRATION:
+        accept_on_registration(user.id, event.id)
     language = user_language_for_event(user, event)
     sections = answer_sections(response, language)
 

@@ -8,8 +8,9 @@ from app import LOGGER
 from app import db
 from flask import g
 
-from app.users.models import AppUser, PasswordReset
+from app.users.models import AppUser
 from app.invitedGuest.models import InvitedGuest
+from app.invitedGuest import responses
 from app.utils.errors import EVENT_NOT_FOUND, USER_NOT_FOUND, ADD_INVITED_GUEST_FAILED, INVITED_GUEST_FOR_EVENT_EXISTS, FORBIDDEN, INVITED_GUEST_EMAIL_FAILED, INVITED_GUEST_NOT_FOUND, DELETE_INVITED_GUEST_FAILED
 from app.invitedGuest.mixins import InvitedGuestListMixin, InvitedGuestTagMixin
 from app.users import api as UserAPI
@@ -34,7 +35,10 @@ invited_guest = {
     'event_id': fields.Integer,
     'user': user_profile_list_fields,
     'role': fields.String,
-    'tags': fields.Raw
+    'tags': fields.Raw,
+    'status': fields.String,
+    'responded_at': fields.DateTime(dt_format='iso8601'),
+    'rejection_note': fields.String,
 }
 
 def invitedGuest_info(invitedGuest, user):
@@ -68,7 +72,10 @@ class InvitedGuestAPI(restful.Resource):
             'event_id': invited_guest.event_id,
             'user_id': invited_guest.user_id,
             'role': invited_guest.role,
-            'tags': [_serialize_tag(it.tag, language) for it in invited_guest.invited_guest_tags]
+            'tags': [_serialize_tag(it.tag, language) for it in invited_guest.invited_guest_tags],
+            'status': invited_guest.status.value,
+            'responded_at': invited_guest.responded_at.isoformat() if invited_guest.responded_at else None,
+            'rejection_note': invited_guest.rejection_note,
         }
     
     @auth_required
@@ -106,6 +113,10 @@ class InvitedGuestAPI(restful.Resource):
         role = args['role']
         tag_ids = args['tag_ids']
 
+        current_user = user_repository.get_by_id(g.current_user['id'])
+        if not current_user.is_event_admin(event_id):
+            return FORBIDDEN
+
         user = user_repository.get_by_email(email, g.organisation.id)
 
         if not user:
@@ -129,8 +140,7 @@ class InvitedGuestAPI(restful.Resource):
 
         if send_email:
             try:
-                queue_email('guest-invitation', user, event=event, context={'guest': role})
-                db.session.commit()
+                responses.send_invitation_email(invitedGuest, user, event)
 
             except Exception as e:
                 LOGGER.error('Failed to send email to invited guest with user Id {}, due to {}'.format(user.id, e))
@@ -198,6 +208,13 @@ class CreateUser(SignupMixin, restful.Resource):
     def post(self):
         args = self.req_parser.parse_args()
 
+        event_parser = reqparse.RequestParser()
+        event_parser.add_argument('event_id', type=int, required=True)
+        event_id = event_parser.parse_args()['event_id']
+        current_user = user_repository.get_by_id(g.current_user['id'])
+        if not current_user.is_event_admin(event_id):
+            return FORBIDDEN
+
         user_api = UserAPI.UserAPI()
         user, status = user_api.post(invitedGuest=True)
         if status != 201:
@@ -208,20 +225,14 @@ class CreateUser(SignupMixin, restful.Resource):
 
         if status == 201:
             event_id = invited_guest_info['event_id']
-            role = invited_guest_info['role']
             user = user_repository.get_by_id(user['id'])
             event = event_repository.get_by_id(event_id)
-            
-            reset_code = misc.make_code()
-            password_reset=PasswordReset(user=user)
-            db.session.add(password_reset)
+            invited_guest = invited_guest_repository.get_by_id(invited_guest_info['invitedGuest_id'])
+            invited_guest.account_setup_required = True
             db.session.commit()
 
             try:
-
-                queue_email('new-guest', user, event=event,
-                            context={'guest': role, 'account': password_reset.code})
-                db.session.commit()
+                responses.send_invitation_email(invited_guest, user, event)
             except Exception as e:
                 LOGGER.error('Failed to send email for invited guest with user Id {} due to: {}'.format(user.id, e))
                 return INVITED_GUEST_EMAIL_FAILED
@@ -234,6 +245,9 @@ class InvitedGuestView():
         self.invited_guest_id = invitedGuest.InvitedGuest.id
         self.event_id = invitedGuest.InvitedGuest.event_id
         self.role = invitedGuest.InvitedGuest.role
+        self.status = invitedGuest.InvitedGuest.status.value
+        self.responded_at = invitedGuest.InvitedGuest.responded_at
+        self.rejection_note = invitedGuest.InvitedGuest.rejection_note
         self.user_id = invitedGuest.AppUser.id
         self.email = invitedGuest.AppUser.email
         self.firstname = invitedGuest.AppUser.firstname
