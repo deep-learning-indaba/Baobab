@@ -344,7 +344,9 @@ class OrganiserAdminApiTest(OrganiserApiTestBase):
 
     def test_name_length_limits(self):
         self.assert_error(self.call('post', '/organiser-committees', {'name': {'en': 'x' * 101}}),
-                          400, 'too_long', field='name', max=100)
+                          400, 'too_long', field='name', max=100, language='en')
+        self.assert_error(self.call('post', '/organiser-committees', {'name': {'en': 'A', 'fr': 'x' * 101}}),
+                          400, 'too_long', field='name', max=100, language='fr')
         response = self.call('post', '/organiser-committees', {'name': {'en': 'A'}, 'heading': {'en': 'x' * 101}})
         self.assert_error(response, 400, 'too_long', field='heading', max=100)
         self.assertEqual(self.call('post', '/organiser-committees',

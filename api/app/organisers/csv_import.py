@@ -47,7 +47,11 @@ def _delimiter(first_line):
 
 
 def read_rows(text):
-    """Returns (rows as {column: text, 'line': n}, ignored column names). Raises CsvImportError."""
+    """Returns (rows as {column: text, 'row_number': n}, ignored column names). Raises CsvImportError.
+
+    `row_number` counts records the way a spreadsheet numbers its rows: blank lines count, and a
+    quoted value spanning several lines is still one row.
+    """
     if not isinstance(text, str):
         raise CsvImportError('invalid_request', 'csv must be the text of the file.')
     if len(text) > MAX_CHARACTERS:
@@ -57,9 +61,12 @@ def read_rows(text):
     if not text.strip():
         raise CsvImportError('csv_empty', 'The file is empty.')
 
-    reader = csv.reader(io.StringIO(text, newline=''), delimiter=_delimiter(text.splitlines()[0]))
+    first_line = next(line for line in text.splitlines() if line.strip())
+    records = enumerate(csv.reader(io.StringIO(text, newline=''), delimiter=_delimiter(first_line)), start=1)
     try:
-        header = next(reader)
+        header = next((values for _, values in records if any(v.strip() for v in values)), None)
+        if header is None:
+            raise CsvImportError('csv_empty', 'The file is empty.')
         keys = [_column_key(h) for h in header]
         duplicates = sorted({k for k in keys if k and keys.count(k) > 1})
         if duplicates:
@@ -72,14 +79,14 @@ def read_rows(text):
         ignored = [h.strip() for h, k in zip(header, keys) if k and k not in COLUMNS]
 
         rows = []
-        for values in reader:
+        for number, values in records:
             if not any(v.strip() for v in values):
                 continue
             if len(rows) == MAX_ROWS:
                 raise CsvImportError('csv_too_many_rows', 'The file can have at most {} people.'.format(MAX_ROWS),
                                      max=MAX_ROWS)
             row = {key: (values[i] if i < len(values) else '') for i, key in enumerate(keys) if key in COLUMNS}
-            row['line'] = reader.line_num
+            row['row_number'] = number
             rows.append(row)
     except csv.Error as error:
         raise CsvImportError('csv_unreadable', 'The file could not be read as CSV: {}.'.format(error))
@@ -127,8 +134,12 @@ def plan_import(event, committee, text):
     """What each row of the file would do. Writes nothing.
 
     A row matches someone already on the event's organisers by linked account first, then by
-    name. A row for someone already on the committee, or whose name or account appears on an
-    earlier row, is skipped. Details of people who are already organisers are left as they are.
+    name. The account comes from account_email when the row has one, otherwise from the contact
+    email. A name shared by several organisers is an error, since the row could be any of them.
+
+    A row is skipped when its person is already on the committee or on an earlier row: the same
+    account or organiser, or the same name where either row has no account. Details of people who
+    are already organisers are left as they are.
     """
     rows, ignored = read_rows(text)
     primary = event.primary_language
@@ -138,13 +149,15 @@ def plan_import(event, committee, text):
     on_committee = {m.organiser_id for m in committee.memberships}
 
     planned = []
-    seen = set()
+    seen_people = set()
+    seen_names = set()
+    names_without_account = set()
     for row in rows:
         values, row_errors = _parse_row(row)
-        result = {'line': row['line'], 'name': values['name'], 'role': values['role'],
+        result = {'row_number': row['row_number'], 'name': values['name'], 'role': values['role'],
                   'email': values['email'], 'show_email': values['show_email'], 'gender': values['gender'],
-                  'account': None, 'organiser_id': None, 'role_id': None, 'new_role': False,
-                  'links_account': False, 'notes': [], 'errors': row_errors}
+                  'account': None, 'organiser_id': None, 'organiser_name': None, 'role_id': None,
+                  'new_role': False, 'links_account': False, 'notes': [], 'errors': row_errors}
         planned.append(result)
         if row_errors:
             result['status'] = 'error'
@@ -155,7 +168,7 @@ def plan_import(event, committee, text):
             user = resolve_lookup_user(values['account_email'], event.organisation_id)
             if user is None:
                 result['notes'].append('account_not_found')
-        if user is None and values['email']:
+        elif values['email']:
             user = resolve_lookup_user(values['email'], event.organisation_id)
         if user is not None:
             result['account'] = {'user_id': user.id, 'name': user.full_name, 'email': user.email}
@@ -164,21 +177,29 @@ def plan_import(event, committee, text):
         organiser = by_user.get(user.id) if user is not None else None
         if organiser is None:
             # A namesake who is linked to a different account is someone else.
-            organiser = next((o for o in organisers
-                              if name in (_norm(o.name), _norm(display_name(o)))
-                              and (user is None or o.user_id is None)), None)
+            namesakes = [o for o in organisers if name in (_norm(o.name), _norm(display_name(o)))
+                         and (user is None or o.user_id is None)]
+            if len(namesakes) > 1:
+                result['errors'].append({'code': 'ambiguous_name', 'field': 'name'})
+                result['status'] = 'error'
+                continue
+            organiser = namesakes[0] if namesakes else None
         role = roles.get(_norm(values['role']))
         result['role_id'] = role.id if role is not None else None
         result['new_role'] = role is None
 
-        identity = {('name', name)}
-        if user is not None:
-            identity.add(('user', user.id))
+        people = {('user', user.id)} if user is not None else set()
         if organiser is not None:
-            identity.add(('organiser', organiser.id))
+            people.add(('organiser', organiser.id))
+            result['organiser_name'] = display_name(organiser)
+        if user is None:
+            repeated = bool(people & seen_people) or name in seen_names
+        else:
+            repeated = bool(people & seen_people) or name in names_without_account
+
         if organiser is not None and organiser.id in on_committee:
             result['status'] = 'already_member'
-        elif identity & seen:
+        elif repeated:
             result['status'] = 'duplicate'
         elif organiser is not None:
             result['status'] = 'existing'
@@ -186,7 +207,10 @@ def plan_import(event, committee, text):
             result['links_account'] = user is not None and organiser.user_id is None
         else:
             result['status'] = 'new'
-        seen |= identity
+        seen_people |= people
+        seen_names.add(name)
+        if user is None:
+            names_without_account.add(name)
 
     return {
         'rows': planned,

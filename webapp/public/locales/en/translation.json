@@ -2040,7 +2040,6 @@
     "Could not look up that email address. Please try again.": "Could not look up that email address. Please try again.",
     "Maximum number of people reached": "Maximum number of people reached",
     "{{count}} of {{max}} people added": "{{count}} of {{max}} people added",
-    "{{count}} people added": "{{count}} people added",
     "Looking up...": "Looking up...",
     "Please add at least {{count}} people": "Please add at least {{count}} people",
     "Please add no more than {{count}} people": "Please add no more than {{count}} people",
@@ -2052,7 +2051,6 @@
     "A committee with sub-committees can't go under another committee.": "A committee with sub-committees can't go under another committee.",
     "A role is required.": "A role is required.",
     "Add several people from a CSV file": "Add several people from a CSV file",
-    "Add {{count}} people": "Add {{count}} people",
     "Already an organiser: added to this committee as they are.": "Already an organiser: added to this committee as they are.",
     "Already on this committee, so skipped.": "Already on this committee, so skipped.",
     "CSV file": "CSV file",
@@ -2077,7 +2075,6 @@
     "Reading the file...": "Reading the file...",
     "Required.": "Required.",
     "Required. A role with this name is created if there is none.": "Required. A role with this name is created if there is none.",
-    "Row {{line}}": "Row {{line}}",
     "Same person as an earlier row, so skipped.": "Same person as an earlier row, so skipped.",
     "Save a spreadsheet as CSV, one person per row. The first row names the columns:": "Save a spreadsheet as CSV, one person per row. The first row names the columns:",
     "Section heading (optional)": "Section heading (optional)",
@@ -2110,5 +2107,13 @@
     "Use yes or no, or leave it empty.": "Use yes or no, or leave it empty.",
     "With errors: {{count}}": "With errors: {{count}}",
     "You don't have permission to do this.": "You don't have permission to do this.",
-    "Your photo, pronouns, affiliation, country and LinkedIn are added to the public list of organisers.": "Your photo, pronouns, affiliation, country and LinkedIn are added to the public list of organisers."
+    "Your photo, pronouns, affiliation, country and LinkedIn are added to the public list of organisers.": "Your photo, pronouns, affiliation, country and LinkedIn are added to the public list of organisers.",
+    "Matches {{name}}, who is already an organiser: added to this committee as they are.": "Matches {{name}}, who is already an organiser: added to this committee as they are.",
+    "More than one organiser on this event has this name. Add this person by hand instead.": "More than one organiser on this event has this name. Add this person by hand instead.",
+    "Row {{number}}": "Row {{number}}",
+    "{{count}} person added": "{{count}} person added",
+    "{{count}} person added_plural": "{{count}} people added",
+    "Add {{count}} person": "Add {{count}} person",
+    "Add {{count}} person_plural": "Add {{count}} people",
+    "Only organisers can show their profile on the public organisers list.": "Only organisers can show their profile on the public organisers list."
 }

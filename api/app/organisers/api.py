@@ -81,7 +81,7 @@ def _clean_texts(value, event, label, max_length, primary_required):
         if len(text) > max_length:
             return None, errors.ORGANISERS_INVALID(
                 'too_long', 'The {} can be at most {} characters.'.format(label, max_length),
-                field=label, max=max_length)
+                field=label, max=max_length, language=code)
         if text:
             cleaned[code] = text
 
@@ -563,11 +563,12 @@ class OrganiserCommitteeImportAPI(restful.Resource):
         if plan['errors']:
             return dict(plan, message='Some rows have errors, so nobody was added.', code='csv_has_errors'), 400
 
-        apply_import(g.organiser_event, committee, plan)
         try:
+            apply_import(g.organiser_event, committee, plan)
             db.session.commit()
         except IntegrityError:
-            # Someone else linked one of the accounts to a person on this event meanwhile.
+            # Since the plan was made, someone else linked one of its accounts to a person on this
+            # event, or added one of its people to the committee.
             db.session.rollback()
             return {'message': 'The organisers changed while importing. Nobody was added; try again.',
                     'code': 'list_changed'}, 409

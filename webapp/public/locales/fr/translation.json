@@ -2039,7 +2039,6 @@
     "Could not look up that email address. Please try again.": "Impossible de rechercher cette adresse e-mail. Veuillez réessayer.",
     "Maximum number of people reached": "Nombre maximal de personnes atteint",
     "{{count}} of {{max}} people added": "{{count}} personne(s) ajoutée(s) sur {{max}}",
-    "{{count}} people added": "{{count}} personne(s) ajoutée(s)",
     "Looking up...": "Recherche en cours...",
     "Please add at least {{count}} people": "Veuillez ajouter au moins {{count}} personne(s)",
     "Please add no more than {{count}} people": "Veuillez ajouter au plus {{count}} personne(s)",
@@ -2051,7 +2050,6 @@
     "A committee with sub-committees can't go under another committee.": "Un comité qui a des sous-comités ne peut pas être placé sous un autre comité.",
     "A role is required.": "Un rôle est obligatoire.",
     "Add several people from a CSV file": "Ajouter plusieurs personnes depuis un fichier CSV",
-    "Add {{count}} people": "Ajouter {{count}} personne(s)",
     "Already an organiser: added to this committee as they are.": "Déjà organisateur : ajouté à ce comité sans changer ses informations.",
     "Already on this committee, so skipped.": "Déjà dans ce comité, donc ignoré.",
     "CSV file": "Fichier CSV",
@@ -2076,7 +2074,6 @@
     "Reading the file...": "Lecture du fichier...",
     "Required.": "Obligatoire.",
     "Required. A role with this name is created if there is none.": "Obligatoire. Un rôle portant ce nom est créé s'il n'existe pas.",
-    "Row {{line}}": "Ligne {{line}}",
     "Same person as an earlier row, so skipped.": "Même personne qu'une ligne précédente, donc ignorée.",
     "Save a spreadsheet as CSV, one person per row. The first row names the columns:": "Enregistrez une feuille de calcul au format CSV, une personne par ligne. La première ligne nomme les colonnes :",
     "Section heading (optional)": "Titre de section (facultatif)",
@@ -2109,5 +2106,13 @@
     "Use yes or no, or leave it empty.": "Utilisez yes ou no, ou laissez vide.",
     "With errors: {{count}}": "En erreur : {{count}}",
     "You don't have permission to do this.": "Vous n'avez pas l'autorisation de faire cela.",
-    "Your photo, pronouns, affiliation, country and LinkedIn are added to the public list of organisers.": "Votre photo, vos pronoms, votre affiliation, votre pays et votre LinkedIn sont ajoutés à la liste publique des organisateurs."
+    "Your photo, pronouns, affiliation, country and LinkedIn are added to the public list of organisers.": "Votre photo, vos pronoms, votre affiliation, votre pays et votre LinkedIn sont ajoutés à la liste publique des organisateurs.",
+    "Matches {{name}}, who is already an organiser: added to this committee as they are.": "Correspond à {{name}}, déjà organisateur : ajouté à ce comité sans changer ses informations.",
+    "More than one organiser on this event has this name. Add this person by hand instead.": "Plusieurs organisateurs de cet événement portent ce nom. Ajoutez cette personne à la main.",
+    "Row {{number}}": "Ligne {{number}}",
+    "{{count}} person added": "{{count}} personne ajoutée",
+    "{{count}} person added_plural": "{{count}} personnes ajoutées",
+    "Add {{count}} person": "Ajouter {{count}} personne",
+    "Add {{count}} person_plural": "Ajouter {{count}} personnes",
+    "Only organisers can show their profile on the public organisers list.": "Seuls les organisateurs peuvent afficher leur profil sur la liste publique des organisateurs."
 }

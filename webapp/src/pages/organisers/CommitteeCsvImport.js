@@ -8,6 +8,18 @@ import { codeMessage, organiserError } from './organiserErrors';
 const TEMPLATE = 'name,role,email,show_email,account_email,gender\n';
 const TEMPLATE_HREF = `data:text/csv;charset=utf-8,${encodeURIComponent(TEMPLATE)}`;
 
+// Text of the file: UTF-8, or Windows-1252 when it isn't valid UTF-8, as Excel on Windows saves
+// "CSV (Comma delimited)" files that way.
+const decode = (buffer) => {
+  try {
+    return new TextDecoder('utf-8', { fatal: true }).decode(buffer);
+  } catch (e) {
+    return new TextDecoder('windows-1252').decode(buffer);
+  }
+};
+
+const sameName = (a, b) => a.trim().toLowerCase().split(/\s+/).join(' ') === b.trim().toLowerCase().split(/\s+/).join(' ');
+
 const ErrorBox = ({ children }) => (
   <div role="alert" className="rounded-lg border border-error/30 bg-error/5 px-4 py-3 text-sm text-error">
     {children}
@@ -25,7 +37,12 @@ const RowOutcome = ({ row }) => {
   } else if (row.status === 'duplicate') {
     lines.push(t('Same person as an earlier row, so skipped.'));
   } else {
-    if (row.status === 'existing') lines.push(t('Already an organiser: added to this committee as they are.'));
+    if (row.status === 'existing') {
+      lines.push(sameName(row.organiser_name, row.name)
+        ? t('Already an organiser: added to this committee as they are.')
+        : t('Matches {{name}}, who is already an organiser: added to this committee as they are.',
+          { name: row.organiser_name }));
+    }
     if (row.account && (row.status === 'new' || row.links_account)) {
       lines.push(t('Linked to the account of {{name}} ({{email}}).', row.account));
     }
@@ -66,7 +83,7 @@ const CommitteeCsvImport = ({ eventId, committeeId, onImported, onClose }) => {
     setAdded(null);
     setFileName(file.name);
     setBusy(true);
-    file.text().then((content) => {
+    file.arrayBuffer().then(decode).then((content) => {
       setText(content);
       return organisersService.importMembers(eventId, committeeId, content, true);
     }).then((result) => {
@@ -136,7 +153,7 @@ const CommitteeCsvImport = ({ eventId, committeeId, onImported, onClose }) => {
       </div>
       {busy && !preview && <p role="status" className="text-sm text-muted-foreground">{t('Reading the file...')}</p>}
       {added !== null && (
-        <p role="status" className="text-sm text-foreground">{t('{{count}} people added', { count: added })}</p>
+        <p role="status" className="text-sm text-foreground">{t('{{count}} person added', { count: added })}</p>
       )}
       {error && <ErrorBox>{error}</ErrorBox>}
       {preview && (
@@ -162,9 +179,9 @@ const CommitteeCsvImport = ({ eventId, committeeId, onImported, onClose }) => {
           )}
           <ul className="space-y-2">
             {preview.rows.map((row) => (
-              <li key={row.line} className="rounded-lg bg-surface-low p-2 text-sm">
+              <li key={row.row_number} className="rounded-lg bg-surface-low p-2 text-sm">
                 <div className="flex items-center gap-2 flex-wrap">
-                  <span className="text-muted-foreground">{t('Row {{line}}', { line: row.line })}</span>
+                  <span className="text-muted-foreground">{t('Row {{number}}', { number: row.row_number })}</span>
                   <span className="font-semibold text-foreground break-words min-w-0">{row.name || '-'}</span>
                   {row.role && <span className="text-foreground break-words min-w-0">{row.role}</span>}
                   {row.new_role && row.status !== 'error' && <Badge variant="secondary">{t('New role')}</Badge>}
@@ -181,7 +198,7 @@ const CommitteeCsvImport = ({ eventId, committeeId, onImported, onClose }) => {
       <div className="flex gap-2 flex-wrap">
         {preview && (
           <Button disabled={busy || preview.errors > 0 || preview.to_add === 0} onClick={confirm}>
-            {t('Add {{count}} people', { count: preview.to_add })}
+            {t('Add {{count}} person', { count: preview.to_add })}
           </Button>
         )}
         <Button variant="outline" onClick={onClose}>{added !== null ? t('Close') : t('Cancel')}</Button>

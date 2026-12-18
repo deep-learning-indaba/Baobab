@@ -156,12 +156,17 @@ class ProfileAPITest(ApiTestCase):
         self.make_guest_an_organiser(other_event.id)
         self.assertFalse(self.get_own_profile()['can_be_public'])
 
-    def test_public_profile_stays_allowed_after_leaving_the_organisers(self):
+    def test_public_profile_stays_allowed_until_a_non_organiser_leaves_it(self):
         self.seed_static_data()
         db.session.add(MemberProfile(user_id=self.guest_id, visibility='public'))
         db.session.commit()
         self.assertTrue(self.get_own_profile()['can_be_public'])
         self.assertEqual(self._put_profile({'visibility': 'public'}).status_code, 200)
+
+        self.assertEqual(self._put_profile({'visibility': 'community'}).status_code, 200)
+        self.assertFalse(self.get_own_profile()['can_be_public'])
+        response = self._put_profile({'visibility': 'public'})
+        self.assertEqual((response.status_code, json.loads(response.data)['code']), (400, 'public_not_allowed'))
 
     def test_unknown_visibility_is_ignored(self):
         self.seed_static_data()

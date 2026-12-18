@@ -50,6 +50,11 @@ const compactTexts = (languages, values) => {
 // The message of a {message, field} error when it is about `field`, else ''.
 const messageFor = (error, field) => (error && error.field === field ? error.message : '');
 
+// The error for one language's input of a field that has one input per language. An error that
+// names no language is about the primary one.
+const languageMessageFor = (error, field, language, primary) => (
+  error && error.field === field && (error.language || primary) === language ? error.message : '');
+
 // The message of a {message, field} error that is not about any of `fields`, else null.
 const otherMessage = (error, fields) => (error && !fields.includes(error.field) ? error.message : null);
 
@@ -65,7 +70,9 @@ const CommitteeForm = ({ idPrefix, languages, initial, parentOptions, canHavePar
   const [showRequired, setShowRequired] = useState(false);
   const [emailInvalid, setEmailInvalid] = useState(false);
 
-  const nameError = showRequired && !name[primary].trim() ? t('This field is required.') : messageFor(error, 'name');
+  const nameError = (code) => (code === primary && showRequired && !name[primary].trim()
+    ? t('This field is required.') : languageMessageFor(error, 'name', code, primary));
+  const headingError = (code) => languageMessageFor(error, 'heading', code, primary);
   const emailError = emailInvalid ? t('Enter a valid email address, like name@example.org.') : messageFor(error, 'email');
 
   const submit = (e) => {
@@ -99,8 +106,8 @@ const CommitteeForm = ({ idPrefix, languages, initial, parentOptions, canHavePar
           label={`${t('Committee name')} (${t(l.description)})${index === 0 ? ' *' : ''}`}
           value={name[l.code]}
           required={index === 0}
-          showError={index === 0 && !!nameError}
-          errorText={index === 0 ? nameError : ''}
+          showError={!!nameError(l.code)}
+          errorText={nameError(l.code)}
           onChange={(e) => setName({ ...name, [l.code]: e.target.value })}
         />
       ))}
@@ -111,6 +118,8 @@ const CommitteeForm = ({ idPrefix, languages, initial, parentOptions, canHavePar
           name={`${idPrefix}-heading-${l.code}`}
           label={`${t('Section heading (optional)')} (${t(l.description)})`}
           value={heading[l.code]}
+          showError={!!headingError(l.code)}
+          errorText={headingError(l.code)}
           onChange={(e) => setHeading({ ...heading, [l.code]: e.target.value })}
         />
       ))}
@@ -137,7 +146,8 @@ const CommitteeForm = ({ idPrefix, languages, initial, parentOptions, canHavePar
         <input type="checkbox" checked={showEmail} onChange={(e) => setShowEmail(e.target.checked)} />
         {t('Show publicly')}
       </label>
-      {otherMessage(error, ['name', 'email']) && <ErrorBox>{otherMessage(error, ['name', 'email'])}</ErrorBox>}
+      {otherMessage(error, ['name', 'heading', 'email'])
+        && <ErrorBox>{otherMessage(error, ['name', 'heading', 'email'])}</ErrorBox>}
       <div className="flex gap-2">
         <Button type="submit" disabled={saving}>{t('Save')}</Button>
         <Button type="button" variant="outline" onClick={onCancel}>{t('Cancel')}</Button>
@@ -152,7 +162,8 @@ const RoleForm = ({ idPrefix, languages, initial, onSave, onCancel, saving, erro
   const primary = languages[0].code;
   const [name, setName] = useState(() => emptyTexts(languages, initial));
   const [showRequired, setShowRequired] = useState(false);
-  const nameError = showRequired && !name[primary].trim() ? t('This field is required.') : messageFor(error, 'name');
+  const nameError = (code) => (code === primary && showRequired && !name[primary].trim()
+    ? t('This field is required.') : languageMessageFor(error, 'name', code, primary));
 
   const submit = (e) => {
     e.preventDefault();
@@ -164,7 +175,7 @@ const RoleForm = ({ idPrefix, languages, initial, onSave, onCancel, saving, erro
   };
 
   return (
-    <form onSubmit={submit} className="space-y-3">
+    <form onSubmit={submit} className="space-y-3" noValidate>
       {languages.map((l, index) => (
         <FormTextBox
           key={l.code}
@@ -173,8 +184,8 @@ const RoleForm = ({ idPrefix, languages, initial, onSave, onCancel, saving, erro
           label={`${t('Role name')} (${t(l.description)})${index === 0 ? ' *' : ''}`}
           value={name[l.code]}
           required={index === 0}
-          showError={index === 0 && !!nameError}
-          errorText={index === 0 ? nameError : ''}
+          showError={!!nameError(l.code)}
+          errorText={nameError(l.code)}
           onChange={(e) => setName({ ...name, [l.code]: e.target.value })}
         />
       ))}

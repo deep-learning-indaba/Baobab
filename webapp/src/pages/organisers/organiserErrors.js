@@ -22,6 +22,8 @@ export const codeMessage = (t, error) => {
     case 'invalid_email': return t('Enter a valid email address, like name@example.org.');
     case 'invalid_yes_no': return t('Use yes or no, or leave it empty.');
     case 'invalid_gender': return t('Use female, male, other or prefer_not_to_say, or leave it empty.');
+    case 'ambiguous_name':
+      return t('More than one organiser on this event has this name. Add this person by hand instead.');
     case 'own_parent': return t("A committee can't be its own parent.");
     case 'parent_not_found': return t('That parent committee no longer exists. Reload the page.');
     case 'nesting_too_deep': return t('Committees can only be nested one level deep.');
@@ -53,15 +55,19 @@ export const codeMessage = (t, error) => {
 };
 
 /**
- * A failed request from the organisers service as {message, field}: a translated message, and the
- * input it is about, if any.
+ * A failed request from the organisers service as {message, field, language}: a translated message,
+ * and the input it is about, if any. `language` names which language's input, for fields that have
+ * one per language.
  */
 export const organiserError = (t, result) => {
   const status = result.statusCode;
-  if (!status || status >= 500) return { message: t('Something went wrong. Please try again.'), field: null };
-  if (status === 401 || status === 403) return { message: t("You don't have permission to do this."), field: null };
+  const none = { field: null, language: null };
+  if (!status || status >= 500) return { ...none, message: t('Something went wrong. Please try again.') };
+  if (status === 401 || status === 403) return { ...none, message: t("You don't have permission to do this.") };
   const body = result.body || {};
   const message = body.code ? codeMessage(t, body) : null;
-  if (message) return { message, field: FIELD_CODES.includes(body.code) ? body.field || null : null };
-  return { message: body.message || t('Something went wrong. Please try again.'), field: null };
+  if (message && FIELD_CODES.includes(body.code)) {
+    return { message, field: body.field || null, language: body.language || null };
+  }
+  return { ...none, message: message || body.message || t('Something went wrong. Please try again.') };
 };

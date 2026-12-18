@@ -25,7 +25,7 @@ class OrganiserCsvImportTest(OrganiserApiTestBase):
         return [(m.organiser.name, m.role.name['en'], m.sort_order) for m in rows]
 
     def statuses(self, response):
-        return [(r['line'], r['status']) for r in self.data(response)['rows']]
+        return [(r['row_number'], r['status']) for r in self.data(response)['rows']]
 
     def test_preview_reports_each_row_and_writes_nothing(self):
         self.add_user(email='ada@x.com', firstname='Ada', lastname='Lovelace')
@@ -78,6 +78,26 @@ class OrganiserCsvImportTest(OrganiserApiTestBase):
         self.assertEqual(self.send(HEADER + 'A,Chair,,,nobody@x.com,\n').status_code, 201)
         self.assertIsNone(Organiser.query.one().user_id)
 
+    def test_account_email_that_matches_nobody_does_not_fall_back_to_the_contact_email(self):
+        self.add_user(email='shared@x.org')
+        rows = HEADER + 'Kofi,Chair,shared@x.org,,typo@x.org,\n'
+        row = self.data(self.send(rows, dry_run=True))['rows'][0]
+        self.assertEqual((row['status'], row['account'], row['notes']), ('new', None, ['account_not_found']))
+        self.assertEqual(self.send(rows).status_code, 201)
+        kofi = Organiser.query.one()
+        self.assertEqual((kofi.email, kofi.user_id), ('shared@x.org', None))
+
+    def test_a_name_shared_by_several_organisers_is_an_error(self):
+        ama1 = self.add_user(email='ama1@x.com').id
+        first = self.add_organiser(self.event_id, user_id=ama1, name='Ama').id
+        self.add_organiser(self.event_id, name='Ama')
+        rows = HEADER + 'Ama,Chair,,,,\nAma,Chair,,,ama1@x.com,\n'
+        data = self.data(self.send(rows, dry_run=True))
+        self.assertEqual(data['rows'][0]['errors'], [{'code': 'ambiguous_name', 'field': 'name'}])
+        self.assertEqual((data['rows'][1]['status'], data['rows'][1]['organiser_id']), ('existing', first))
+        self.assert_error(self.send(rows), 400, 'csv_has_errors')
+        self.assertEqual(self.members(), [])
+
     def test_people_already_on_the_event_are_matched_by_account_then_name(self):
         other_committee = self.committee('Finance')
         ada_user = self.add_user(email='ada@x.com', firstname='Ada', lastname='Lovelace').id
@@ -94,8 +114,10 @@ class OrganiserCsvImportTest(OrganiserApiTestBase):
                          'kofi  MENSAH,Chair,,,kofi@x.com,\n'
                          'Ama,Chair,,,ama2@x.com,\n')
         preview = self.data(self.send(rows, dry_run=True))['rows']
-        self.assertEqual([(r['status'], r['organiser_id'], r['links_account']) for r in preview],
-                         [('existing', ids[0], False), ('existing', ids[1], True), ('new', None, False)])
+        self.assertEqual([(r['status'], r['organiser_id'], r['organiser_name'], r['links_account'])
+                          for r in preview],
+                         [('existing', ids[0], 'Ada Lovelace', False), ('existing', ids[1], 'Kofi Mensah', True),
+                          ('new', None, None, False)])
 
         self.assertEqual(self.send(rows).status_code, 201)
         db.session.expire_all()
@@ -120,6 +142,35 @@ class OrganiserCsvImportTest(OrganiserApiTestBase):
         self.assertEqual((self.data(response)['to_add'], self.data(response)['skipped']), (2, 3))
         self.assertEqual(self.send(rows).status_code, 201)
         self.assertEqual([m[0] for m in self.members()], ['Kofi Mensah', 'Ama', 'Ada'])
+
+    def test_namesakes_with_different_accounts_are_different_people(self):
+        self.add_user(email='ama1@x.com')
+        self.add_user(email='ama2@x.com')
+        rows = HEADER + ('Ama,Chair,,,ama1@x.com,\n'
+                         'Ama,Chair,,,ama2@x.com,\n'
+                         'Ama,Chair,,,,\n'
+                         'Kofi,Chair,,,,\n'
+                         'Kofi,Chair,,,ama1@x.com,\n')
+        self.assertEqual(self.statuses(self.send(rows, dry_run=True)),
+                         [(2, 'new'), (3, 'new'), (4, 'duplicate'), (5, 'new'), (6, 'duplicate')])
+
+    def test_a_conflicting_change_while_importing_is_409_and_adds_nobody(self):
+        kofi_user = self.add_user(email='kofi@x.com').id
+        event_id = self.event_id
+        plan_import = csv_import.plan_import
+
+        def plan_then_link(event, committee, text):
+            plan = plan_import(event, committee, text)
+            db.session.add(Organiser(event_id=event_id, name='Linked meanwhile', user_id=kofi_user))
+            db.session.commit()
+            return plan
+
+        with mock.patch('app.organisers.api.plan_import', side_effect=plan_then_link):
+            response = self.send(HEADER + 'Ama,Member,,,,\nKofi,Chair,kofi@x.com,,,\n')
+        self.assert_error(response, 409, 'list_changed')
+        self.assertEqual([o.name for o in Organiser.query.all()], ['Linked meanwhile'])
+        self.assertEqual(OrganiserRole.query.filter_by(event_id=event_id).count(), 1)
+        self.assertEqual(self.members(), [])
 
     def test_rows_with_errors_stop_the_whole_import(self):
         response = self.send(HEADER + 'Kofi,Chair,,,,\n,Chair,,,,\nAma,,,maybe,,unknown\n')
@@ -151,6 +202,13 @@ class OrganiserCsvImportTest(OrganiserApiTestBase):
         text = HEADER + '"Mensah, Kofi",Chair,,,,\n\n , , , , ,\n"Ama ""Ama"" Owusu",Chair,,,,\n'
         self.assertEqual(self.send(text).status_code, 201)
         self.assertEqual([m[0] for m in self.members()], ['Mensah, Kofi', 'Ama "Ama" Owusu'])
+
+    def test_tabs_leading_blank_lines_and_rows_numbered_as_in_a_spreadsheet(self):
+        text = '\n\nname\trole\n"Kofi\nMensah"\tChair\n\nAma\tChair\n'
+        response = self.send(text, dry_run=True)
+        self.assertEqual(self.statuses(response), [(4, 'new'), (6, 'new')])
+        self.assertEqual(self.data(response)['rows'][0]['name'], 'Kofi Mensah')
+        self.assert_error(self.send(',,\n , \n', dry_run=True), 400, 'csv_empty', field='csv')
 
     def test_problems_with_the_whole_file(self):
         cases = [

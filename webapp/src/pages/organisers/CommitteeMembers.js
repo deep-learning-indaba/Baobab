@@ -99,10 +99,11 @@ const CommitteeMembers = ({
   const organiserOf = (m) => organisers.find((o) => o.id === m.organiser_id) || {};
   const listId = `committee-${committee.id}-members`;
 
-  // Creates the role (or gets the existing one when its name matches) and hands back its id.
-  const createRole = (text) => organisersService.createRole(eventId, { [primary]: text }).then((result) => {
+  // Creates the role (or gets the existing one when its name matches) and hands back its id, or
+  // null after passing the error's message to `report`.
+  const createRole = (text, report) => organisersService.createRole(eventId, { [primary]: text }).then((result) => {
     if (result.error) {
-      setError(organiserError(t, result).message);
+      report(organiserError(t, result).message);
       return null;
     }
     onRoleCreated({ in_use: false, ...result.data });
@@ -241,7 +242,7 @@ const CommitteeMembers = ({
                       value={member.role_id}
                       localised={localised}
                       onChange={(id) => id !== member.role_id && changeRole(member, id)}
-                      onCreate={(text) => createRole(text).then((id) => id !== null && changeRole(member, id))}
+                      onCreate={(text) => createRole(text, setError).then((id) => id !== null && changeRole(member, id))}
                     />
                   </div>
                   <Button
@@ -329,7 +330,8 @@ const CommitteeMembers = ({
                 value={roleId}
                 localised={localised}
                 onChange={setRoleId}
-                onCreate={(text) => createRole(text).then((id) => id !== null && setRoleId(id))}
+                onCreate={(text) => createRole(text, (message) => setAddError({ message, field: null }))
+                  .then((id) => id !== null && setRoleId(id))}
               />
             </div>
             {otherAddError && <ErrorBox>{otherAddError}</ErrorBox>}

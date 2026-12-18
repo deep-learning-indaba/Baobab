@@ -19,7 +19,7 @@ The work ships as one PR (Tasks 1–9). The profile setting (Task 9) builds on #
 
 **Non-goals**
 
-- **The site that shows the list.** A WordPress plugin or any other client lives outside this repo.
+- **The site that shows the list.** Whatever reads the public endpoint lives outside this repo.
 - **Profile photos.** #1454 adds upload to My Profile; this design reads `member_profile.photo_url` as #1454 leaves it.
 - **A My Profile link for organisers who aren't guests.** Today only confirmed guests see one (`EventNav.js` L135–138, `EventHome.js` L269–272). The page and `/api/v1/profile` work for any signed-in user, so organisers get the direct URL in the rollout message. The PR notes that organisers need a way to reach My Profile, for #1454 or a follow-up.
 - **Internal extras of the tool used before:** team-wide gender and country counts, copy-email buttons and consistency checks. The stored fields allow them later.
@@ -292,8 +292,8 @@ People are added to a committee in bulk from a CSV file on the Organisers page. 
 - `getOrganisers`
 - committees: `createCommittee`, `updateCommittee`, `deleteCommittee`, `reorderCommittees`
 - roles: `createRole`, `updateRole`, `deleteRole`
-- members: `addMember`, `updateMember`, `removeMember`, `reorderMembers`
-- `updateOrganiser`
+- members: `addMember`, `updateMember`, `removeMember`, `reorderMembers`, `importMembers`
+- people: `updateOrganiser`, `searchAccounts`, `linkOrganiser`
 
 **Page.** `webapp/src/pages/organisers/OrganisersAdmin.js` (+ `index.js`): a function component with hooks in the `EventGroups`/`DocumentsAdmin` style, taking props `event`, `organisation` and `user`. It is routed at `${match.path}/organisers` in `EventHome.js`, with an **Organisers** link in the Event Admin section of `EventNav.js`. One `getOrganisers` call loads everything. Each change saves immediately and updates state from the response.
 
@@ -875,7 +875,9 @@ Code comments and test data follow the same rule.
 **File.**
 - Comma, semicolon or tab separated: whichever appears most in the first row.
 - The first row names the columns. Case is ignored, and spaces and hyphens count as `_`, so "Account email" is `account_email`.
-- At most 500 people and 200,000 characters. Blank rows are skipped.
+- At most 500 people and 200,000 characters. Blank rows are skipped, including any before the first.
+- Rows are numbered as a spreadsheet numbers them: the header is row 1 when it is the first line, and a quoted value over several lines is one row.
+- The page reads the file as UTF-8, or as Windows-1252 when it isn't valid UTF-8, which is how Excel on Windows saves "CSV (Comma delimited)".
 
 | Column | Rule |
 | --- | --- |
@@ -883,18 +885,20 @@ Code comments and test data follow the same rule.
 | `role` | Required; at most 60 characters. Matched with the event's roles by primary-language name, ignoring case, and created if there is none. |
 | `email` | Optional contact email. If it is an eligible account's email, that account is linked, as in "Add person". |
 | `show_email` | Optional: yes or no (also y/n, true/false, 1/0, oui/non). Empty means no. |
-| `account_email` | Optional: the person's account email, when it differs from the contact email. If no eligible account has it, they are added without one and the preview says so. |
+| `account_email` | Optional: the person's account email, when it differs from the contact email. If no eligible account has it, they are added without one and the preview says so; the contact email isn't tried instead. |
 | `gender` | Optional: `female`, `male`, `other` or `prefer_not_to_say`, ignoring case, spaces and hyphens. Never public. |
 
 Other columns are ignored, and the preview lists them. The page explains every column and offers an empty template to download.
 
 **Matching people already on the event.**
-- By account first: `account_email`, then `email`, resolved with `resolve_lookup_user`, and the organiser linked to that account.
+- By account first: `account_email` when the row has one, otherwise `email`, resolved with `resolve_lookup_user`, and the organiser linked to that account.
 - Otherwise by name, ignoring case and spacing, against each organiser's typed and display name. A namesake linked to a different account is someone else.
+- A name that matches more than one organiser is an error (`ambiguous_name`), since the row could be any of them. That person is added by hand.
+- When the matched organiser's name differs from the row's, the preview names them: "Matches {{name}}, who is already an organiser".
 - A matched person without an account takes the row's account.
 - The details of people who are already organisers are left as they are.
 
-**Rows that are skipped:** someone already on the committee, and a row whose name or account appeared on an earlier row.
+**Rows that are skipped:** someone already on the committee, and a row for the same person as an earlier row: the same account or organiser, or the same name where either row has no account. Two rows with the same name and different accounts are two people.
 
 **All or nothing.** Choosing a file sends it with `dry_run`, and the page shows what each row will do: new person, existing person, skipped, or the errors on that row. "Add N people" is enabled only when no row has an error, and adds the rows in file order after the current members.
 
@@ -902,11 +906,11 @@ Other columns are ignored, and the preview lists them. The page explains every c
 
 | Case | Response |
 | --- | --- |
-| Dry run | 200 with `{rows, ignored_columns, to_add, skipped, errors}`. Each row has `line`, `name`, `role`, `email`, `show_email`, `gender`, `account` (`{user_id, name, email}` or `null`), `organiser_id`, `role_id`, `new_role`, `links_account`, `notes`, `errors` and a `status`: `new`, `existing`, `already_member`, `duplicate` or `error`. |
+| Dry run | 200 with `{rows, ignored_columns, to_add, skipped, errors}`. Each row has `row_number`, `name`, `role`, `email`, `show_email`, `gender`, `account` (`{user_id, name, email}` or `null`), `organiser_id`, `organiser_name`, `role_id`, `new_role`, `links_account`, `notes`, `errors` and a `status`: `new`, `existing`, `already_member`, `duplicate` or `error`. |
 | Import | 201 with the same body. |
 | A row has errors | 400 `csv_has_errors` with the same body; nothing is added. |
 | A problem with the whole file | 400 with `field: "csv"` and one of `csv_empty`, `csv_missing_columns`, `csv_duplicate_columns`, `csv_too_many_rows`, `csv_too_large`, `csv_unreadable`. |
-| An account was linked to someone else meanwhile | 409 `list_changed`; nothing is added. |
+| Since the preview, an account was linked to someone else on the event, or a person was added to the committee | 409 `list_changed`; nothing is added. |
 
 **Code.** `api/app/organisers/csv_import.py` (`plan_import` writes nothing; `apply_import` writes a plan without errors). Shared limits, the email rule and the display name are in `api/app/organisers/rules.py`. The page is `webapp/src/pages/organisers/CommitteeCsvImport.js`. Tests: `api/app/organisers/tests/test_csv_import.py`.
 
@@ -920,7 +924,7 @@ Every organiser error from the API has:
 - a stable `code`;
 - `message`, the English fallback;
 - `field` when it is about one input;
-- the values its message uses: `max`, `min`, `columns`, `language` or `name`.
+- the values its message uses: `max`, `min`, `columns`, `language` or `name`. A `too_long` error on a name or heading carries the `language` of the input that is too long.
 
 | Code | Status | When |
 | --- | --- | --- |
@@ -935,17 +939,17 @@ Every organiser error from the API has:
 | `account_not_eligible` | 400 | The account can't be linked. |
 | `search_too_short` | 400 | The account search needs `min` characters. |
 | `invalid_request` | 400 | A malformed body, which the page never sends. |
-| `csv_*`, `invalid_yes_no`, `invalid_gender` | 400 | The CSV import. |
+| `csv_*`, `invalid_yes_no`, `invalid_gender`, `ambiguous_name` | 400 | The CSV import. |
 
-`webapp/src/pages/organisers/organiserErrors.js` has `organiserError(t, result)`, which returns `{message, field}`:
+`webapp/src/pages/organisers/organiserErrors.js` has `organiserError(t, result)`, which returns `{message, field, language}`:
 - a known code gives its translated message;
 - an unknown code gives the API's message;
 - 401 and 403 give "You don't have permission to do this.";
 - no response, or a 5xx, gives "Something went wrong. Please try again."
 
-Forms show an error about the name or email under that input, and any other in the alert. They check the email format before sending, with the API's rule, and set `noValidate` so the browser's own message doesn't appear instead.
+Forms show an error about a name, heading or email under that input (for a name or heading, the input in the error's language), and any other in the alert. They check the email format before sending, with the API's rule, and set `noValidate` so the browser's own message doesn't appear instead.
 
-`PUT /api/v1/profile` uses the same shape for `public_not_allowed`.
+`PUT /api/v1/profile` uses the same shape for `public_not_allowed`. My Profile shows it translated, hides the public option and goes back to the saved choice.
 
 ### Merging `develop` again
 

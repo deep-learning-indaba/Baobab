@@ -181,7 +181,11 @@ function MyProfile(props) {
     };
     profileService.updateMyProfile(payload).then(function(result) {
       setIsSaving(false);
-      if (result.error) {
+      if (result.code === 'public_not_allowed') {
+        setError(t('Only organisers can show their profile on the public organisers list.'));
+        setVisibility(profile.visibility || 'community');
+        setProfile(function(prev) { return { ...prev, can_be_public: false }; });
+      } else if (result.error) {
         setError(result.error);
       } else {
         // Keep the photo fields from state: an upload may have finished while the save was in flight.
@@ -192,7 +196,7 @@ function MyProfile(props) {
         setTimeout(function() { setSaveSuccess(false); }, 3000);
       }
     });
-  }, [eventId, headline, about, pronouns, namePronunciation, city, country, affiliation, visibility, selectedInterests, links]);
+  }, [eventId, headline, about, pronouns, namePronunciation, city, country, affiliation, visibility, selectedInterests, links, profile, t]);
 
   if (isLoading) {
     return (
