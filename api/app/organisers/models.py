@@ -16,7 +16,7 @@ class OrganiserCommittee(db.Model):
     event_id = db.Column(db.Integer(), db.ForeignKey('event.id'), nullable=False, index=True)
     # {language code: text}, with at least the event's primary language.
     name = db.Column(db.JSON(), nullable=False)
-    # Optional section heading on the website, e.g. {"en": "Leadership", "fr": "Direction"}.
+    # Optional section heading, e.g. {"en": "Leadership", "fr": "Direction"}.
     heading = db.Column(db.JSON(none_as_null=True), nullable=True)
     # One level of nesting only: a parent never has a parent itself.
     parent_id = db.Column(db.Integer(), db.ForeignKey('organiser_committee.id'), nullable=True)
@@ -50,7 +50,7 @@ class Organiser(db.Model):
     event_id = db.Column(db.Integer(), db.ForeignKey('event.id'), nullable=False, index=True)
     # The name the admin typed. Shown while no usable account is linked.
     name = db.Column(db.String(200), nullable=False)
-    # Shown on the website when show_email is on: usually the Indaba address, but any address works.
+    # Contact address, listed publicly when show_email is on. Need not be the account's email.
     email = db.Column(db.String(255), nullable=True)
     user_id = db.Column(db.Integer(), db.ForeignKey('app_user.id'), nullable=True, index=True)
     show_email = db.Column(db.Boolean(), nullable=False, default=False)

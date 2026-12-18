@@ -360,6 +360,8 @@ rest_api.add_resource(organisers_api.OrganiserRoleAPI,
                       '/api/v1/events/<int:event_id>/organiser-roles/<int:role_id>')
 rest_api.add_resource(organisers_api.OrganiserCommitteeMemberListAPI,
                       '/api/v1/events/<int:event_id>/organiser-committees/<int:committee_id>/members')
+rest_api.add_resource(organisers_api.OrganiserCommitteeImportAPI,
+                      '/api/v1/events/<int:event_id>/organiser-committees/<int:committee_id>/members/import')
 rest_api.add_resource(organisers_api.OrganiserCommitteeMemberOrderAPI,
                       '/api/v1/events/<int:event_id>/organiser-committees/<int:committee_id>/members/order')
 rest_api.add_resource(organisers_api.OrganiserMembershipAPI,

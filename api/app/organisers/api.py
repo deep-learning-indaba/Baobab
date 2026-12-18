@@ -11,8 +11,11 @@ from sqlalchemy.orm import joinedload, selectinload
 from app import db
 from app.events.models import Event
 from app.forms.user_lookup import is_linkable_user, linkable_users_query, resolve_lookup_user
+from app.organisers.csv_import import CsvImportError, apply_import, plan_import
 from app.organisers.models import (Organiser, OrganiserCommittee, OrganiserGender, OrganiserMembership,
                                    OrganiserRole, localised)
+from app.organisers.rules import (PERSON_NAME_MAX_LENGTH, ROLE_NAME_MAX_LENGTH, account_status, display_name,
+                                  is_valid_email)
 from app.profiles.models import MemberProfile
 from app.users.models import AppUser
 from app.users.repository import UserRepository as user_repository
@@ -20,9 +23,6 @@ from app.utils import errors
 from app.utils.auth import get_user_from_request
 
 NAME_MAX_LENGTH = 100
-ROLE_NAME_MAX_LENGTH = 60
-EMAIL_MAX_LENGTH = 255
-PERSON_NAME_MAX_LENGTH = 200
 SEARCH_MIN_LENGTH = 3
 SEARCH_LIMIT = 8
 FILE_ID_PATTERN = re.compile(r'^[0-9a-f]{32}$')
@@ -65,27 +65,29 @@ def _is_int(value):
 def _clean_texts(value, event, label, max_length, primary_required):
     """Returns (cleaned {language: text} dict, None) or (None, error response)."""
     if not isinstance(value, dict):
-        return None, errors.ORGANISERS_INVALID('A {} is required.'.format(label))
+        return None, errors.ORGANISERS_INVALID('required', 'A {} is required.'.format(label), field=label)
 
     languages = event.effective_languages
     cleaned = {}
     for code, text in value.items():
         if code not in languages:
-            return None, errors.ORGANISERS_INVALID('Unknown language: {}.'.format(code))
+            return None, errors.ORGANISERS_INVALID('unknown_language', 'Unknown language: {}.'.format(code),
+                                                    field=label, language=code)
         if text is None:
             text = ''
         if not isinstance(text, str):
-            return None, errors.ORGANISERS_INVALID('The {} must be text.'.format(label))
+            return None, errors.ORGANISERS_INVALID('not_text', 'The {} must be text.'.format(label), field=label)
         text = text.strip()
         if len(text) > max_length:
             return None, errors.ORGANISERS_INVALID(
-                'The {} can be at most {} characters.'.format(label, max_length))
+                'too_long', 'The {} can be at most {} characters.'.format(label, max_length),
+                field=label, max=max_length)
         if text:
             cleaned[code] = text
 
     if primary_required and event.primary_language not in cleaned:
         return None, errors.ORGANISERS_INVALID(
-            'A {} in the primary language is required.'.format(label))
+            'required', 'A {} in the primary language is required.'.format(label), field=label)
     return cleaned, None
 
 
@@ -94,13 +96,12 @@ def _clean_email(value):
     if value is None:
         return None, None
     if not isinstance(value, str):
-        return None, errors.ORGANISERS_INVALID('The email must be text.')
+        return None, errors.ORGANISERS_INVALID('not_text', 'The email must be text.', field='email')
     value = value.strip()
     if not value:
         return None, None
-    local, _, domain = value.partition('@')
-    if len(value) > EMAIL_MAX_LENGTH or value.count('@') != 1 or not local or not domain:
-        return None, errors.ORGANISERS_INVALID('The email address is not valid.')
+    if not is_valid_email(value):
+        return None, errors.ORGANISERS_INVALID('invalid_email', 'The email address is not valid.', field='email')
     return value, None
 
 
@@ -156,16 +157,22 @@ def _validate_parent(event_id, parent_id, committee):
     if parent_id is None:
         return None, None
     if not _is_int(parent_id):
-        return None, errors.ORGANISERS_INVALID('parent_id must be a committee id or null.')
+        return None, errors.ORGANISERS_INVALID('invalid_request', 'parent_id must be a committee id or null.',
+                                             field='parent_id')
     if committee is not None and parent_id == committee.id:
-        return None, errors.ORGANISERS_INVALID('A committee cannot be its own parent.')
+        return None, errors.ORGANISERS_INVALID('own_parent', 'A committee cannot be its own parent.',
+                                             field='parent_id')
     parent = _find_committee(event_id, parent_id)
     if parent is None:
-        return None, errors.ORGANISERS_INVALID('The parent committee must belong to this event.')
+        return None, errors.ORGANISERS_INVALID('parent_not_found', 'The parent committee must belong to this event.',
+                                             field='parent_id')
     if parent.parent_id is not None:
-        return None, errors.ORGANISERS_INVALID('Committees can only be nested one level deep.')
+        return None, errors.ORGANISERS_INVALID('nesting_too_deep', 'Committees can only be nested one level deep.',
+                                             field='parent_id')
     if committee is not None and _event_committees(event_id, committee.id):
-        return None, errors.ORGANISERS_INVALID('A committee with sub-committees cannot have a parent.')
+        return None, errors.ORGANISERS_INVALID('subcommittees_cannot_nest',
+                                             'A committee with sub-committees cannot have a parent.',
+                                             field='parent_id')
     return parent_id, None
 
 
@@ -175,7 +182,7 @@ def _parse_committee(event, body, committee):
     On create (`committee` is None) the name is required; on update an absent key is unchanged.
     """
     if not isinstance(body, dict):
-        return None, errors.ORGANISERS_INVALID('A JSON body is required.')
+        return None, errors.ORGANISERS_INVALID('invalid_request', 'A JSON body is required.')
 
     changes = {}
     if committee is None or 'name' in body:
@@ -201,7 +208,7 @@ def _parse_committee(event, body, committee):
 
     if 'show_email' in body:
         if not isinstance(body['show_email'], bool):
-            return None, errors.ORGANISERS_INVALID('show_email must be true or false.')
+            return None, errors.ORGANISERS_INVALID('invalid_request', 'show_email must be true or false.', field='show_email')
         changes['show_email'] = body['show_email']
 
     if 'parent_id' in body:
@@ -228,24 +235,11 @@ def _ordered_committees(event_id):
     return ordered
 
 
-def _account_status(organiser):
-    """'none' without a linked account, 'inactive' for a deactivated or deleted one, else 'active'."""
-    user = organiser.user
-    if user is None:
-        return 'none'
-    return 'active' if user.active and not user.is_deleted else 'inactive'
-
-
-def _display_name(organiser):
-    """The account's name while it is usable, otherwise the name the admin typed."""
-    return organiser.user.full_name if _account_status(organiser) == 'active' else organiser.name
-
-
 def _organiser_json(organiser, public_user_ids):
-    status = _account_status(organiser)
+    status = account_status(organiser)
     return {
         'id': organiser.id,
-        'name': _display_name(organiser),
+        'name': display_name(organiser),
         'entered_name': organiser.name,
         'user_id': organiser.user_id,
         'account_email': organiser.user.email if organiser.user else None,
@@ -270,7 +264,7 @@ def _event_organisers_json(event_id):
     organisers = (Organiser.query.filter_by(event_id=event_id)
                   .options(joinedload(Organiser.user)).order_by(Organiser.id).all())
     public_user_ids = _public_user_ids([o.user_id for o in organisers])
-    organisers.sort(key=lambda o: (_display_name(o).lower(), o.id))
+    organisers.sort(key=lambda o: (display_name(o).lower(), o.id))
     return [_organiser_json(o, public_user_ids) for o in organisers]
 
 
@@ -281,11 +275,12 @@ def _single_organiser_json(organiser):
 def _clean_person_name(value):
     """Returns (name with whitespace collapsed, None) or (None, error response)."""
     if not isinstance(value, str) or not value.strip():
-        return None, errors.ORGANISERS_INVALID('A name is required.')
+        return None, errors.ORGANISERS_INVALID('required', 'A name is required.', field='name')
     value = ' '.join(value.split())
     if len(value) > PERSON_NAME_MAX_LENGTH:
         return None, errors.ORGANISERS_INVALID(
-            'The name can be at most {} characters.'.format(PERSON_NAME_MAX_LENGTH))
+            'too_long', 'The name can be at most {} characters.'.format(PERSON_NAME_MAX_LENGTH),
+            field='name', max=PERSON_NAME_MAX_LENGTH)
     return value, None
 
 
@@ -298,7 +293,7 @@ def _already_linked(event_id, user_id, exclude_id=None):
 
 
 def _already_linked_response(organiser):
-    return errors.ORGANISER_ACCOUNT_ALREADY_LINKED(organiser.id, _display_name(organiser))
+    return errors.ORGANISER_ACCOUNT_ALREADY_LINKED(organiser.id, display_name(organiser))
 
 
 def _find_membership(event_id, membership_id):
@@ -318,7 +313,8 @@ def _parse_role_id(event_id, body):
     """Returns (role id, None) or (None, error response)."""
     role_id = body.get('role_id') if isinstance(body, dict) else None
     if not _is_int(role_id) or _find_role(event_id, role_id) is None:
-        return None, errors.ORGANISERS_INVALID('role_id must be a role of this event.')
+        return None, errors.ORGANISERS_INVALID('role_not_found', 'role_id must be a role of this event.',
+                                             field='role_id')
     return role_id, None
 
 
@@ -410,17 +406,18 @@ class OrganiserCommitteeOrderAPI(restful.Resource):
     def put(self, event_id):
         body = request.get_json(silent=True)
         if not isinstance(body, dict) or 'parent_id' not in body:
-            return errors.ORGANISERS_INVALID('parent_id is required (use null for top-level committees).')
+            return errors.ORGANISERS_INVALID('invalid_request',
+                                           'parent_id is required (use null for top-level committees).')
         parent_id = body['parent_id']
         ordered_ids = body.get('ordered_ids')
         if not isinstance(ordered_ids, list) or not all(_is_int(i) for i in ordered_ids):
-            return errors.ORGANISERS_INVALID('ordered_ids must be a list of committee ids.')
+            return errors.ORGANISERS_INVALID('invalid_request', 'ordered_ids must be a list of committee ids.')
         if parent_id is not None and (not _is_int(parent_id) or _find_committee(event_id, parent_id) is None):
-            return errors.ORGANISERS_INVALID('The parent committee must belong to this event.')
+            return errors.ORGANISERS_INVALID('list_changed', 'The parent committee must belong to this event.')
 
         siblings = {c.id: c for c in _event_committees(event_id, parent_id)}
         if len(ordered_ids) != len(set(ordered_ids)) or set(ordered_ids) != set(siblings):
-            return errors.ORGANISERS_INVALID('ordered_ids must contain each committee exactly once.')
+            return errors.ORGANISERS_INVALID('list_changed', 'ordered_ids must contain each committee exactly once.')
 
         for index, committee_id in enumerate(ordered_ids):
             siblings[committee_id].sort_order = index
@@ -433,7 +430,7 @@ class OrganiserRoleListAPI(restful.Resource):
     def post(self, event_id):
         body = request.get_json(silent=True)
         if not isinstance(body, dict):
-            return errors.ORGANISERS_INVALID('A JSON body is required.')
+            return errors.ORGANISERS_INVALID('invalid_request', 'A JSON body is required.')
         name, error = _clean_texts(body.get('name'), g.organiser_event, 'name', ROLE_NAME_MAX_LENGTH, True)
         if error:
             return error
@@ -459,7 +456,7 @@ class OrganiserRoleAPI(restful.Resource):
 
         body = request.get_json(silent=True)
         if not isinstance(body, dict):
-            return errors.ORGANISERS_INVALID('A JSON body is required.')
+            return errors.ORGANISERS_INVALID('invalid_request', 'A JSON body is required.')
         name, error = _clean_texts(body.get('name'), g.organiser_event, 'name', ROLE_NAME_MAX_LENGTH, True)
         if error:
             return error
@@ -490,17 +487,17 @@ class OrganiserCommitteeMemberListAPI(restful.Resource):
 
         body = request.get_json(silent=True)
         if not isinstance(body, dict):
-            return errors.ORGANISERS_INVALID('A JSON body is required.')
+            return errors.ORGANISERS_INVALID('invalid_request', 'A JSON body is required.')
         role_id, error = _parse_role_id(event_id, body)
         if error:
             return error
         if ('organiser_id' in body) == ('name' in body):
-            return errors.ORGANISERS_INVALID('Send either organiser_id or name.')
+            return errors.ORGANISERS_INVALID('invalid_request', 'Send either organiser_id or name.')
 
         if 'organiser_id' in body:
             organiser_id = body['organiser_id']
             if not _is_int(organiser_id):
-                return errors.ORGANISERS_INVALID('organiser_id must be a person id.')
+                return errors.ORGANISERS_INVALID('invalid_request', 'organiser_id must be a person id.')
             organiser = Organiser.query.filter_by(id=organiser_id, event_id=event_id).first()
             if organiser is None:
                 return errors.ORGANISER_NOT_FOUND
@@ -541,6 +538,42 @@ class OrganiserCommitteeMemberListAPI(restful.Resource):
                 'organiser': _single_organiser_json(organiser)}, 201
 
 
+class OrganiserCommitteeImportAPI(restful.Resource):
+    """Adds people to a committee from CSV text. With dry_run, only reports what each row would do."""
+
+    @organiser_editor_required
+    def post(self, event_id, committee_id):
+        committee = _find_committee(event_id, committee_id)
+        if committee is None:
+            return errors.ORGANISER_COMMITTEE_NOT_FOUND
+
+        body = request.get_json(silent=True)
+        if not isinstance(body, dict):
+            return errors.ORGANISERS_INVALID('invalid_request', 'A JSON body is required.')
+        dry_run = body.get('dry_run', False)
+        if not isinstance(dry_run, bool):
+            return errors.ORGANISERS_INVALID('invalid_request', 'dry_run must be true or false.', field='dry_run')
+
+        try:
+            plan = plan_import(g.organiser_event, committee, body.get('csv'))
+        except CsvImportError as error:
+            return errors.ORGANISERS_INVALID(error.code, error.message, field='csv', **error.params)
+        if dry_run:
+            return plan, 200
+        if plan['errors']:
+            return dict(plan, message='Some rows have errors, so nobody was added.', code='csv_has_errors'), 400
+
+        apply_import(g.organiser_event, committee, plan)
+        try:
+            db.session.commit()
+        except IntegrityError:
+            # Someone else linked one of the accounts to a person on this event meanwhile.
+            db.session.rollback()
+            return {'message': 'The organisers changed while importing. Nobody was added; try again.',
+                    'code': 'list_changed'}, 409
+        return plan, 201
+
+
 class OrganiserCommitteeMemberOrderAPI(restful.Resource):
     @organiser_editor_required
     def put(self, event_id, committee_id):
@@ -551,11 +584,11 @@ class OrganiserCommitteeMemberOrderAPI(restful.Resource):
         body = request.get_json(silent=True)
         ordered_ids = body.get('ordered_ids') if isinstance(body, dict) else None
         if not isinstance(ordered_ids, list) or not all(_is_int(i) for i in ordered_ids):
-            return errors.ORGANISERS_INVALID('ordered_ids must be a list of membership ids.')
+            return errors.ORGANISERS_INVALID('invalid_request', 'ordered_ids must be a list of membership ids.')
 
         members = {m.id: m for m in committee.memberships}
         if len(ordered_ids) != len(set(ordered_ids)) or set(ordered_ids) != set(members):
-            return errors.ORGANISERS_INVALID('ordered_ids must contain each member exactly once.')
+            return errors.ORGANISERS_INVALID('list_changed', 'ordered_ids must contain each member exactly once.')
 
         for index, membership_id in enumerate(ordered_ids):
             members[membership_id].sort_order = index
@@ -610,7 +643,7 @@ class OrganiserAPI(restful.Resource):
 
         body = request.get_json(silent=True)
         if not isinstance(body, dict):
-            return errors.ORGANISERS_INVALID('A JSON body is required.')
+            return errors.ORGANISERS_INVALID('invalid_request', 'A JSON body is required.')
 
         changes = {}
         if 'name' in body:
@@ -625,17 +658,19 @@ class OrganiserAPI(restful.Resource):
             changes['email'] = email
         if 'show_email' in body:
             if not isinstance(body['show_email'], bool):
-                return errors.ORGANISERS_INVALID('show_email must be true or false.')
+                return errors.ORGANISERS_INVALID('invalid_request', 'show_email must be true or false.', field='show_email')
             changes['show_email'] = body['show_email']
         if 'gender' in body:
             if body['gender'] is not None and body['gender'] not in OrganiserGender.ALL:
-                return errors.ORGANISERS_INVALID('gender must be one of: {}.'.format(
-                    ', '.join(OrganiserGender.ALL)))
+                return errors.ORGANISERS_INVALID(
+                    'invalid_request', 'gender must be one of: {}.'.format(', '.join(OrganiserGender.ALL)),
+                    field='gender')
             changes['gender'] = body['gender']
         if 'user_id' in body:
             user_id = body['user_id']
             if user_id is not None and not _is_int(user_id):
-                return errors.ORGANISERS_INVALID('user_id must be an account id or null.')
+                return errors.ORGANISERS_INVALID('invalid_request', 'user_id must be an account id or null.',
+                                                 field='user_id')
             if user_id is not None and user_id != organiser.user_id:
                 if not is_linkable_user(AppUser.query.get(user_id), g.organiser_event.organisation_id):
                     return errors.ORGANISER_ACCOUNT_NOT_ELIGIBLE
@@ -676,7 +711,8 @@ class OrganiserAccountSearchAPI(restful.Resource):
         # Spaces don't count, so "a b" can't become a search on two single letters.
         if len(query_text.replace(' ', '')) < SEARCH_MIN_LENGTH:
             return errors.ORGANISERS_INVALID(
-                'Type at least {} characters.'.format(SEARCH_MIN_LENGTH))
+                'search_too_short', 'Type at least {} characters.'.format(SEARCH_MIN_LENGTH),
+                min=SEARCH_MIN_LENGTH)
 
         query = (linkable_users_query(g.organiser_event.organisation_id)
                  .options(joinedload(AppUser.residence_country)))
@@ -732,8 +768,8 @@ def _public_profile_json(profile):
 
 
 class PublicOrganisersAPI(restful.Resource):
-    # Intentionally unauthenticated: only fields meant for the public website are returned, and
-    # never the account email, user id, gender or the raw show_email flags.
+    # Intentionally unauthenticated: only fields meant to be public are returned, and never the
+    # account email, user id, gender or the raw show_email flags.
 
     def get(self, event_key):
         event = Event.query.filter_by(key=event_key, organisation_id=g.organisation.id).first()
@@ -761,10 +797,10 @@ class PublicOrganisersAPI(restful.Resource):
                 if organiser is None:
                     continue
                 role = roles.get(membership.role_id)
-                profile = profiles.get(organiser.user_id) if _account_status(organiser) == 'active' else None
+                profile = profiles.get(organiser.user_id) if account_status(organiser) == 'active' else None
                 members.append({
                     'organiser_id': organiser.id,
-                    'name': _display_name(organiser),
+                    'name': display_name(organiser),
                     'role': localised(role.name, language, primary) if role else '',
                     'email': organiser.email if organiser.show_email else None,
                     'profile': _public_profile_json(profile) if profile else None,

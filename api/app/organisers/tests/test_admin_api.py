@@ -36,6 +36,14 @@ class OrganiserApiTestBase(ApiTestCase):
     def data(self, response):
         return json.loads(response.data)
 
+    def assert_error(self, response, status, code, **fields):
+        """The response has this status, error code and these extra fields."""
+        data = self.data(response)
+        self.assertEqual((response.status_code, data.get('code')), (status, code), data)
+        self.assertIn('message', data)
+        for key, value in fields.items():
+            self.assertEqual(data.get(key), value, key)
+
     def committee(self, name='C', parent_id=None, sort_order=0, event_id=None):
         return self.add_organiser_committee(event_id or self.event_id, {'en': name}, parent_id=parent_id,
                                             sort_order=sort_order).id
@@ -123,17 +131,18 @@ class OrganiserAdminApiTest(OrganiserApiTestBase):
         child = self.committee('Child', parent_id=a)
         other = self.committee('Other', event_id=self.other_event_id)
         bodies = [
-            {'parent_id': None, 'ordered_ids': [b]},
-            {'parent_id': None, 'ordered_ids': [b, a, other]},
-            {'parent_id': None, 'ordered_ids': [b, a, a]},
-            {'parent_id': None, 'ordered_ids': [b, a, child]},
-            {'parent_id': a, 'ordered_ids': [b]},
-            {'parent_id': None},
-            {'ordered_ids': [b, a]},
+            ({'parent_id': None, 'ordered_ids': [b]}, 'list_changed'),
+            ({'parent_id': None, 'ordered_ids': [b, a, other]}, 'list_changed'),
+            ({'parent_id': None, 'ordered_ids': [b, a, a]}, 'list_changed'),
+            ({'parent_id': None, 'ordered_ids': [b, a, child]}, 'list_changed'),
+            ({'parent_id': a, 'ordered_ids': [b]}, 'list_changed'),
+            ({'parent_id': other, 'ordered_ids': []}, 'list_changed'),
+            ({'parent_id': None}, 'invalid_request'),
+            ({'ordered_ids': [b, a]}, 'invalid_request'),
         ]
-        for body in bodies:
+        for body, code in bodies:
             response = self.call('put', '/organiser-committees/order', body)
-            self.assertEqual(response.status_code, 400, body)
+            self.assert_error(response, 400, code)
         self.assertEqual(self.orders(), [(a, 0), (b, 1)])
 
     def test_nesting_rules_return_400(self):
@@ -142,15 +151,15 @@ class OrganiserAdminApiTest(OrganiserApiTestBase):
         b = self.committee('B')
         other = self.committee('Other', event_id=self.other_event_id)
         cases = [
-            (child, {'parent_id': child}),
-            (b, {'parent_id': child}),
-            (b, {'parent_id': other}),
-            (a, {'parent_id': b}),
-            (b, {'parent_id': 'x'}),
+            (child, {'parent_id': child}, 'own_parent'),
+            (b, {'parent_id': child}, 'nesting_too_deep'),
+            (b, {'parent_id': other}, 'parent_not_found'),
+            (a, {'parent_id': b}, 'subcommittees_cannot_nest'),
+            (b, {'parent_id': 'x'}, 'invalid_request'),
         ]
-        for committee_id, body in cases:
+        for committee_id, body, code in cases:
             response = self.call('put', '/organiser-committees/{}'.format(committee_id), body)
-            self.assertEqual(response.status_code, 400, body)
+            self.assert_error(response, 400, code, field='parent_id')
         for body in ({'name': {'en': 'X'}, 'parent_id': child}, {'name': {'en': 'X'}, 'parent_id': other}):
             self.assertEqual(self.call('post', '/organiser-committees', body).status_code, 400)
         db.session.expire_all()
@@ -322,24 +331,26 @@ class OrganiserAdminApiTest(OrganiserApiTestBase):
         for name in ({}, {'fr': 'Seulement'}, {'en': '  '}, {'en': None}, None, 'text'):
             for path in ('/organiser-committees', '/organiser-roles'):
                 response = self.call('post', path, {'name': name})
-                self.assertEqual(response.status_code, 400, (path, name))
+                self.assert_error(response, 400, 'required', field='name')
         self.assertEqual(self.call('post', '/organiser-committees').status_code, 400)
         self.assertEqual(OrganiserCommittee.query.count(), 0)
         self.assertEqual(OrganiserRole.query.count(), 0)
 
     def test_name_rejects_unknown_language(self):
         response = self.call('post', '/organiser-committees', {'name': {'en': 'A', 'de': 'B'}})
-        self.assertEqual(response.status_code, 400)
-        self.assertIn('message', self.data(response))
+        self.assert_error(response, 400, 'unknown_language', field='name', language='de')
         response = self.call('post', '/organiser-committees', {'name': {'en': 'A'}, 'heading': {'de': 'B'}})
-        self.assertEqual(response.status_code, 400)
+        self.assert_error(response, 400, 'unknown_language', field='heading', language='de')
 
     def test_name_length_limits(self):
-        self.assertEqual(self.call('post', '/organiser-committees',
-                                   {'name': {'en': 'x' * 101}}).status_code, 400)
+        self.assert_error(self.call('post', '/organiser-committees', {'name': {'en': 'x' * 101}}),
+                          400, 'too_long', field='name', max=100)
+        response = self.call('post', '/organiser-committees', {'name': {'en': 'A'}, 'heading': {'en': 'x' * 101}})
+        self.assert_error(response, 400, 'too_long', field='heading', max=100)
         self.assertEqual(self.call('post', '/organiser-committees',
                                    {'name': {'en': 'x' * 100}}).status_code, 201)
-        self.assertEqual(self.call('post', '/organiser-roles', {'name': {'en': 'x' * 61}}).status_code, 400)
+        self.assert_error(self.call('post', '/organiser-roles', {'name': {'en': 'x' * 61}}),
+                          400, 'too_long', field='name', max=60)
         self.assertEqual(self.call('post', '/organiser-roles', {'name': {'en': 'x' * 60}}).status_code, 201)
 
     def test_blank_secondary_language_is_dropped(self):
@@ -352,9 +363,11 @@ class OrganiserAdminApiTest(OrganiserApiTestBase):
         self.assertEqual(self.data(response)['name'], {'en': 'R'})
 
     def test_email_validation(self):
-        for email in ('nope', 'a@@b', '@b.org', 'a@', 'a' * 250 + '@b.org'):
+        for email in ('nope', 'a@@b', '@b.org', 'a@', 'a' * 250 + '@b.org', 'a b@x.org', 'a@x .org'):
             response = self.call('post', '/organiser-committees', {'name': {'en': 'A'}, 'email': email})
-            self.assertEqual(response.status_code, 400, email)
+            self.assert_error(response, 400, 'invalid_email', field='email')
+        response = self.call('post', '/organiser-committees', {'name': {'en': 'A'}, 'email': 5})
+        self.assert_error(response, 400, 'not_text', field='email')
 
 
 class OrganiserPeopleApiTest(OrganiserApiTestBase):
@@ -397,10 +410,10 @@ class OrganiserPeopleApiTest(OrganiserApiTestBase):
 
     def test_add_new_person_with_unmatched_email_stays_unlinked(self):
         committee_id = self.committee()
-        response = self.add_member(committee_id, self.role(), name='Kofi', email=' kofi@indaba.org ')
+        response = self.add_member(committee_id, self.role(), name='Kofi', email=' kofi@example.org ')
         person = self.data(response)['organiser']
         self.assertEqual((person['email'], person['account_status'], person['show_email']),
-                         ('kofi@indaba.org', 'none', False))
+                         ('kofi@example.org', 'none', False))
 
     def test_add_new_person_auto_links_on_exact_email_match(self):
         committee_id = self.committee()
@@ -590,17 +603,17 @@ class OrganiserPeopleApiTest(OrganiserApiTestBase):
         committee_id = self.committee()
         organiser_id, _ = self.seat(self.person(), committee_id, self.role())
         path = '/organisers/{}'.format(organiser_id)
-        response = self.call('put', path, {'email': 'a@indaba.com', 'show_email': True, 'gender': 'female',
+        response = self.call('put', path, {'email': 'a@example.com', 'show_email': True, 'gender': 'female',
                                            'name': '  Typed   Name '})
         self.assertEqual(response.status_code, 200)
         data = self.data(response)
         self.assertEqual((data['email'], data['show_email'], data['gender'], data['entered_name']),
-                         ('a@indaba.com', True, 'female', 'Typed Name'))
+                         ('a@example.com', True, 'female', 'Typed Name'))
         self.assertEqual(set(data), {'id', 'name', 'entered_name', 'user_id', 'account_email', 'account_status',
                                      'email', 'show_email', 'gender', 'profile_public', 'committee_ids'})
         data = self.data(self.call('put', path, {'show_email': False}))
         self.assertEqual((data['email'], data['show_email'], data['gender']),
-                         ('a@indaba.com', False, 'female'))
+                         ('a@example.com', False, 'female'))
         data = self.data(self.call('put', path, {'email': None, 'gender': None}))
         self.assertEqual((data['email'], data['gender']), (None, None))
 
@@ -645,6 +658,8 @@ class OrganiserPeopleApiTest(OrganiserApiTestBase):
             ('put', '/organiser-memberships/{}'.format(membership_id), {'role_id': role_id}),
             ('delete', '/organiser-memberships/{}'.format(membership_id), None),
             ('put', '/organisers/{}'.format(organiser_id), {'show_email': True}),
+            ('post', '/organiser-committees/{}/members/import'.format(committee_id),
+             {'csv': 'name,role\nNew Person,Chair\n'}),
         ]
 
     def check_people_calls(self, status, header):
@@ -743,7 +758,7 @@ class OrganiserLinkingApiTest(OrganiserApiTestBase):
         self.assertEqual(self.data(self.put(organiser_id, {'name': 'New  Name'}))['name'], 'New Name')
         self.assertEqual(self.put(organiser_id, {'name': None}).status_code, 400)
         self.assertEqual(self.put(organiser_id, {'name': '  '}).status_code, 400)
-        self.assertEqual(self.put(organiser_id, {'name': 'x' * 201}).status_code, 400)
+        self.assert_error(self.put(organiser_id, {'name': 'x' * 201}), 400, 'too_long', field='name', max=200)
 
     def test_link_unlink_and_relink(self):
         first = self.account('a@x.com', 'Ada', 'Lovelace')
@@ -831,7 +846,7 @@ class OrganiserLinkingApiTest(OrganiserApiTestBase):
 
     def test_search_requires_three_characters(self):
         for q in ('', 'ab', '%20ab%20', 'ab%20%20', 'a%20b', 'z%20%20z'):
-            self.assertEqual(self.search(q).status_code, 400, q)
+            self.assert_error(self.search(q), 400, 'search_too_short', min=3)
         self.assertEqual(self.search('abc').status_code, 200)
         self.assertEqual(self.search('a%20b%20c').status_code, 200)
 

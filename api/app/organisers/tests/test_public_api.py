@@ -73,24 +73,24 @@ class PublicOrganisersApiTest(OrganiserApiTestBase):
         hidden = self.add_organiser_committee(self.event_id, {'en': 'B'}, email='b@x.org', show_email=False,
                                               sort_order=1).id
         role_id = self.role()
-        self.person('on@x.com', shown, role_id, 0, email='on@indaba.com', show_email=True)
-        self.person('off@x.com', shown, role_id, 1, email='off@indaba.com', show_email=False)
+        self.person('on@x.com', shown, role_id, 0, email='on@example.org', show_email=True)
+        self.person('off@x.com', shown, role_id, 1, email='off@example.org', show_email=False)
         self.person('none@x.com', shown, role_id, 2, show_email=True)
         committees = self.data(self.get())['committees']
         self.assertEqual([c['id'] for c in committees], [shown, hidden])
         self.assertEqual(committees[0]['email'], 'a@x.org')
         self.assertIsNone(committees[1]['email'])
-        self.assertEqual([m['email'] for m in committees[0]['members']], ['on@indaba.com', None, None])
+        self.assertEqual([m['email'] for m in committees[0]['members']], ['on@example.org', None, None])
 
     def test_private_fields_never_returned(self):
         committee_id = self.committee()
         user_id, _ = self.person('secret@account.org', committee_id, gender='female',
-                                 email='pub@indaba.com', show_email=False)
+                                 email='pub@example.org', show_email=False)
         self.profile(user_id)
         text = self.get().get_data(as_text=True)
         for hidden in ('secret@account.org', 'female', 'user_id', 'gender', 'show_email', 'account_email'):
             self.assertNotIn(hidden, text)
-        self.assertNotIn('pub@indaba.com', text)
+        self.assertNotIn('pub@example.org', text)
 
     def test_profile_null_unless_public(self):
         committee_id = self.committee()
@@ -161,7 +161,7 @@ class PublicOrganisersApiTest(OrganiserApiTestBase):
         deleted_user, deleted = self.person(
             'd@x.com', committee_id, role_id, 2, name='Typed deleted',
             user_kwargs={'post_create_fn': lambda u: setattr(u, 'is_deleted', True)})
-        unlinked = self.add_organiser(self.event_id, name='Kofi Nolink', email='kofi@indaba.com',
+        unlinked = self.add_organiser(self.event_id, name='Kofi Nolink', email='kofi@example.org',
                                       show_email=True).id
         self.add_organiser_membership(unlinked, committee_id, role_id, 3)
         for user_id in (inactive_user, deleted_user):
@@ -171,7 +171,7 @@ class PublicOrganisersApiTest(OrganiserApiTestBase):
         self.assertEqual([m['name'] for m in members],
                          ['User Lastname', 'Typed inactive', 'Typed deleted', 'Kofi Nolink'])
         self.assertEqual([m['profile'] for m in members], [None] * 4)
-        self.assertEqual(members[3]['email'], 'kofi@indaba.com')
+        self.assertEqual(members[3]['email'], 'kofi@example.org')
 
     def test_unknown_key_is_404(self):
         self.assertEqual(self.get('/api/v1/public/organisers/NOPE').status_code, 404)
