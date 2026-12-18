@@ -16,14 +16,15 @@ export const organisersService = {
   updateMember,
   removeMember,
   reorderMembers,
+  importMembers,
   updateOrganiser,
   linkOrganiser,
   unlinkOrganiser,
   searchAccounts
 };
 
-// Resolves to {data, error, statusCode, body}; callers map statusCode to their own messages.
-// `body` is the parsed error response, for the few errors that carry fields.
+// Resolves to {data, error, statusCode, body}. `body` is the parsed error response, whose `code`
+// organiserErrors.js turns into a message.
 function request(promise) {
   return promise
     .then(response => ({
@@ -102,6 +103,15 @@ export function updateMember(eventId, membershipId, roleId) {
 export function removeMember(eventId, membershipId) {
   return request(
     axios.delete(`${eventUrl(eventId)}/organiser-memberships/${membershipId}`, { headers: authHeader() }));
+}
+
+// With dryRun, only reports what each row of the CSV text would do.
+export function importMembers(eventId, committeeId, csv, dryRun) {
+  return request(
+    axios.post(
+      `${eventUrl(eventId)}/organiser-committees/${committeeId}/members/import`,
+      { csv, dry_run: dryRun },
+      { headers: authHeader() }));
 }
 
 export function reorderMembers(eventId, committeeId, orderedIds) {

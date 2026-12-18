@@ -11,6 +11,7 @@ import FormTextBox from '../../components/form/FormTextBox';
 import FormSelect from '../../components/form/FormSelect';
 import CommitteeMembers from './CommitteeMembers';
 import OrganiserPeople from './OrganiserPeople';
+import { isValidEmail, organiserError } from './organiserErrors';
 
 const ErrorBox = ({ children }) => (
   <div role="alert" className="rounded-lg border border-error/30 bg-error/5 px-4 py-3 text-sm text-error">
@@ -46,7 +47,13 @@ const compactTexts = (languages, values) => {
   return result;
 };
 
-/** Inline form for a new or existing committee. */
+// The message of a {message, field} error when it is about `field`, else ''.
+const messageFor = (error, field) => (error && error.field === field ? error.message : '');
+
+// The message of a {message, field} error that is not about any of `fields`, else null.
+const otherMessage = (error, fields) => (error && !fields.includes(error.field) ? error.message : null);
+
+/** Inline form for a new or existing committee. `error` is {message, field} from the last save. */
 const CommitteeForm = ({ idPrefix, languages, initial, parentOptions, canHaveParent, onSave, onCancel, saving, error }) => {
   const { t } = useTranslation();
   const primary = languages[0].code;
@@ -56,13 +63,17 @@ const CommitteeForm = ({ idPrefix, languages, initial, parentOptions, canHavePar
   const [email, setEmail] = useState((initial && initial.email) || '');
   const [showEmail, setShowEmail] = useState(initial ? !!initial.show_email : true);
   const [showRequired, setShowRequired] = useState(false);
+  const [emailInvalid, setEmailInvalid] = useState(false);
+
+  const nameError = showRequired && !name[primary].trim() ? t('This field is required.') : messageFor(error, 'name');
+  const emailError = emailInvalid ? t('Enter a valid email address, like name@example.org.') : messageFor(error, 'email');
 
   const submit = (e) => {
     e.preventDefault();
-    if (!name[primary].trim()) {
-      setShowRequired(true);
-      return;
-    }
+    const badEmail = !!email.trim() && !isValidEmail(email.trim());
+    setShowRequired(!name[primary].trim());
+    setEmailInvalid(badEmail);
+    if (!name[primary].trim() || badEmail) return;
     const headingTexts = compactTexts(languages, heading);
     const payload = {
       name: compactTexts(languages, name),
@@ -79,7 +90,7 @@ const CommitteeForm = ({ idPrefix, languages, initial, parentOptions, canHavePar
   const selectedParent = parentOptions.find((o) => o.value === parentId) || parentOptions[0];
 
   return (
-    <form onSubmit={submit} className="space-y-3">
+    <form onSubmit={submit} className="space-y-3" noValidate>
       {languages.map((l, index) => (
         <FormTextBox
           key={`name-${l.code}`}
@@ -88,8 +99,8 @@ const CommitteeForm = ({ idPrefix, languages, initial, parentOptions, canHavePar
           label={`${t('Committee name')} (${t(l.description)})${index === 0 ? ' *' : ''}`}
           value={name[l.code]}
           required={index === 0}
-          showError={showRequired && index === 0 && !name[l.code].trim()}
-          errorText={showRequired && index === 0 && !name[l.code].trim() ? t('This field is required.') : ''}
+          showError={index === 0 && !!nameError}
+          errorText={index === 0 ? nameError : ''}
           onChange={(e) => setName({ ...name, [l.code]: e.target.value })}
         />
       ))}
@@ -98,7 +109,7 @@ const CommitteeForm = ({ idPrefix, languages, initial, parentOptions, canHavePar
           key={`heading-${l.code}`}
           id={`${idPrefix}-heading-${l.code}`}
           name={`${idPrefix}-heading-${l.code}`}
-          label={`${t('Heading on the website (optional)')} (${t(l.description)})`}
+          label={`${t('Section heading (optional)')} (${t(l.description)})`}
           value={heading[l.code]}
           onChange={(e) => setHeading({ ...heading, [l.code]: e.target.value })}
         />
@@ -118,13 +129,15 @@ const CommitteeForm = ({ idPrefix, languages, initial, parentOptions, canHavePar
         type="email"
         label={t('Committee email')}
         value={email}
-        onChange={(e) => setEmail(e.target.value)}
+        showError={!!emailError}
+        errorText={emailError}
+        onChange={(e) => { setEmail(e.target.value); setEmailInvalid(false); }}
       />
       <label className="flex items-center gap-2 text-sm text-foreground">
         <input type="checkbox" checked={showEmail} onChange={(e) => setShowEmail(e.target.checked)} />
-        {t('Show on the website')}
+        {t('Show publicly')}
       </label>
-      {error && <ErrorBox>{error}</ErrorBox>}
+      {otherMessage(error, ['name', 'email']) && <ErrorBox>{otherMessage(error, ['name', 'email'])}</ErrorBox>}
       <div className="flex gap-2">
         <Button type="submit" disabled={saving}>{t('Save')}</Button>
         <Button type="button" variant="outline" onClick={onCancel}>{t('Cancel')}</Button>
@@ -133,12 +146,13 @@ const CommitteeForm = ({ idPrefix, languages, initial, parentOptions, canHavePar
   );
 };
 
-/** Inline rename form for a role: one input per event language. */
+/** Inline rename form for a role: one input per event language. `error` is {message, field}. */
 const RoleForm = ({ idPrefix, languages, initial, onSave, onCancel, saving, error }) => {
   const { t } = useTranslation();
   const primary = languages[0].code;
   const [name, setName] = useState(() => emptyTexts(languages, initial));
   const [showRequired, setShowRequired] = useState(false);
+  const nameError = showRequired && !name[primary].trim() ? t('This field is required.') : messageFor(error, 'name');
 
   const submit = (e) => {
     e.preventDefault();
@@ -159,12 +173,12 @@ const RoleForm = ({ idPrefix, languages, initial, onSave, onCancel, saving, erro
           label={`${t('Role name')} (${t(l.description)})${index === 0 ? ' *' : ''}`}
           value={name[l.code]}
           required={index === 0}
-          showError={showRequired && index === 0 && !name[l.code].trim()}
-          errorText={showRequired && index === 0 && !name[l.code].trim() ? t('This field is required.') : ''}
+          showError={index === 0 && !!nameError}
+          errorText={index === 0 ? nameError : ''}
           onChange={(e) => setName({ ...name, [l.code]: e.target.value })}
         />
       ))}
-      {error && <ErrorBox>{error}</ErrorBox>}
+      {otherMessage(error, ['name']) && <ErrorBox>{otherMessage(error, ['name'])}</ErrorBox>}
       <div className="flex gap-2">
         <Button type="submit" disabled={saving}>{t('Save')}</Button>
         <Button type="button" variant="outline" onClick={onCancel}>{t('Cancel')}</Button>
@@ -195,14 +209,6 @@ const OrganisersAdmin = ({ event, organisation }) => {
   const primary = languages[0].code;
 
   const localised = (texts) => pickTranslation(texts, uiLanguage, primary);
-
-  // Maps a failed request to a translated message by status code and operation.
-  const errorMessage = (result, operation) => {
-    if (result.statusCode === 409 && operation === 'deleteCommittee') {
-      return t('Move or delete its sub-committees first.');
-    }
-    return t('Something went wrong. Please try again.');
-  };
 
   const load = useCallback(() => {
     if (!eventId) return Promise.resolve();
@@ -258,7 +264,7 @@ const OrganisersAdmin = ({ event, organisation }) => {
     request.then((result) => {
       if (result.error) {
         setSaving(false);
-        setFormError(errorMessage(result, 'saveCommittee'));
+        setFormError(organiserError(t, result));
         return;
       }
       // A changed parent renumbers other committees too, so take the whole list from the server.
@@ -275,7 +281,7 @@ const OrganisersAdmin = ({ event, organisation }) => {
     setActionError(null);
     organisersService.deleteCommittee(eventId, committee.id).then((result) => {
       if (result.error) {
-        setActionError(errorMessage(result, 'deleteCommittee'));
+        setActionError(organiserError(t, result).message);
         return;
       }
       load();
@@ -300,13 +306,9 @@ const OrganisersAdmin = ({ event, organisation }) => {
     ids.splice(index + offset, 0, committee.id);
     setActionError(null);
     organisersService.reorderCommittees(eventId, committee.parent_id || null, ids).then((result) => {
-      if (result.statusCode === 400) {
-        load();
-        setActionError(t('The list changed; please try again.'));
-        return;
-      }
       if (result.error) {
-        setActionError(errorMessage(result, 'reorderCommittees'));
+        if (result.body && result.body.code === 'list_changed') load();
+        setActionError(organiserError(t, result).message);
         return;
       }
       const position = {};
@@ -326,7 +328,7 @@ const OrganisersAdmin = ({ event, organisation }) => {
     organisersService.updateRole(eventId, role.id, name).then((result) => {
       setSaving(false);
       if (result.error) {
-        setFormError(errorMessage(result, 'saveRole'));
+        setFormError(organiserError(t, result));
         return;
       }
       setData((d) => ({
@@ -341,7 +343,7 @@ const OrganisersAdmin = ({ event, organisation }) => {
     setActionError(null);
     organisersService.deleteRole(eventId, role.id).then((result) => {
       if (result.error) {
-        setActionError(errorMessage(result, 'deleteRole'));
+        setActionError(organiserError(t, result).message);
         return;
       }
       setData((d) => ({ ...d, roles: d.roles.filter((r) => r.id !== role.id) }));
@@ -360,7 +362,7 @@ const OrganisersAdmin = ({ event, organisation }) => {
     organisersService.createRole(eventId, name).then((result) => {
       setSaving(false);
       if (result.error) {
-        setFormError(errorMessage(result, 'createRole'));
+        setFormError(organiserError(t, result));
         return;
       }
       addRole({ in_use: false, ...result.data });
@@ -393,7 +395,7 @@ const OrganisersAdmin = ({ event, organisation }) => {
       <div className="space-y-2">
         <h1 className="font-heading text-2xl font-semibold text-foreground">{t('Organisers')}</h1>
         <p className="text-sm text-muted-foreground">
-          {t('Set up the committees and roles of the people who organise this event. The public website reads this list from the address below.')}
+          {t('Set up the committees and roles of the people who organise this event. The list is published as JSON at the address below.')}
         </p>
         <p className="text-sm text-foreground">
           <span className="font-semibold">{t('Public data address')}: </span>

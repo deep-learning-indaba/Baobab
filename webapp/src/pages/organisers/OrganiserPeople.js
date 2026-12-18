@@ -6,6 +6,7 @@ import { Badge } from '../../components/ui/badge';
 import { ConfirmModal } from '../../components/Modal';
 import FormTextBox from '../../components/form/FormTextBox';
 import FormSelect from '../../components/form/FormSelect';
+import { isValidEmail, organiserError } from './organiserErrors';
 
 const normalise = (text) => (text || '').trim().replace(/\s+/g, ' ').toLowerCase();
 
@@ -33,18 +34,14 @@ const FindAccount = ({ eventId, organiser, initialQuery, organisers, onLinked })
     setHasMore(false);
     setMessage(null);
     if (q.replace(/ /g, '').length < 3) {
-      setMessage(t('Type at least 3 characters.'));
+      setMessage(t('Type at least {{min}} characters.', { min: 3 }));
       return;
     }
     setSearching(true);
     organisersService.searchAccounts(eventId, q).then((result) => {
       setSearching(false);
-      if (result.statusCode === 400) {
-        setMessage(t('Type at least 3 characters.'));
-        return;
-      }
       if (result.error) {
-        setMessage(t('Something went wrong. Please try again.'));
+        setMessage(organiserError(t, result).message);
         return;
       }
       const found = result.data.results || [];
@@ -58,19 +55,15 @@ const FindAccount = ({ eventId, organiser, initialQuery, organisers, onLinked })
     setToLink(null);
     setLinkError(null);
     organisersService.linkOrganiser(eventId, organiser.id, account.user_id).then((result) => {
-      if (result.statusCode === 409) {
-        setLinkError(t('That account is already linked to someone else on this event.'));
-        return;
-      }
       if (result.error) {
-        setLinkError(t('Something went wrong. Please try again.'));
+        setLinkError(organiserError(t, result).message);
         return;
       }
       onLinked();
     });
   };
 
-  // Compared with the saved name, which is what the website shows until the link is made.
+  // Compared with the saved name, which is what the public list shows until the link is made.
   const choose = (account) => {
     if (normalise(account.name) !== normalise(organiser.name)) {
       setToLink(account);
@@ -143,7 +136,7 @@ const FindAccount = ({ eventId, organiser, initialQuery, organisers, onLinked })
         onCancel={() => setToLink(null)}
       >
         <p>
-          {t('The website will show "{{account}}" instead of "{{typed}}".', {
+          {t('The public list will show "{{account}}" instead of "{{typed}}".', {
             account: toLink ? toLink.name : '',
             typed: organiser.name,
           })}
@@ -163,8 +156,10 @@ const PersonRow = ({ eventId, organiser, organisers, committeeNames, onSaved, on
   const [gender, setGender] = useState(organiser.gender || null);
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
+  // {message, field} from the last save or unlink.
   const [error, setError] = useState(null);
   const [nameMissing, setNameMissing] = useState(false);
+  const [emailInvalid, setEmailInvalid] = useState(false);
   const [finding, setFinding] = useState(false);
 
   const genderOptions = [
@@ -176,12 +171,17 @@ const PersonRow = ({ eventId, organiser, organisers, committeeNames, onSaved, on
   ];
   const selectedGender = genderOptions.find((o) => o.value === gender);
 
+  const fieldError = (field) => (error && error.field === field ? error.message : '');
+  const nameError = nameMissing ? t('This field is required.') : fieldError('name');
+  const emailError = emailInvalid ? t('Enter a valid email address, like name@example.org.') : fieldError('email');
+  const otherError = error && !['name', 'email'].includes(error.field) ? error.message : null;
+
   const save = () => {
-    if (editableName && !name.trim()) {
-      setNameMissing(true);
-      return;
-    }
-    setNameMissing(false);
+    const missing = editableName && !name.trim();
+    const badEmail = !!email.trim() && !isValidEmail(email.trim());
+    setNameMissing(missing);
+    setEmailInvalid(badEmail);
+    if (missing || badEmail) return;
     setSaving(true);
     setSaved(false);
     setError(null);
@@ -190,7 +190,7 @@ const PersonRow = ({ eventId, organiser, organisers, committeeNames, onSaved, on
     organisersService.updateOrganiser(eventId, organiser.id, fields).then((result) => {
       setSaving(false);
       if (result.error) {
-        setError(t('Something went wrong. Please try again.'));
+        setError(organiserError(t, result));
         return;
       }
       onSaved({ ...organiser, ...result.data });
@@ -203,7 +203,7 @@ const PersonRow = ({ eventId, organiser, organisers, committeeNames, onSaved, on
     setError(null);
     organisersService.unlinkOrganiser(eventId, organiser.id).then((result) => {
       if (result.error) {
-        setError(t('Something went wrong. Please try again.'));
+        setError(organiserError(t, result));
         return;
       }
       onReload();
@@ -223,7 +223,7 @@ const PersonRow = ({ eventId, organiser, organisers, committeeNames, onSaved, on
       </div>
       {status === 'active' && (
         <p className="text-sm text-foreground break-words">
-          {t('Shown on the website as {{name}}', { name: organiser.name })}
+          {t('Listed publicly as {{name}}', { name: organiser.name })}
         </p>
       )}
       {status !== 'none' && organiser.account_email && (
@@ -237,8 +237,8 @@ const PersonRow = ({ eventId, organiser, organisers, committeeNames, onSaved, on
           label={`${t('Name')} *`}
           value={name}
           required
-          showError={nameMissing}
-          errorText={nameMissing ? t('This field is required.') : ''}
+          showError={!!nameError}
+          errorText={nameError}
           onChange={(e) => setName(e.target.value)}
         />
       )}
@@ -272,13 +272,15 @@ const PersonRow = ({ eventId, organiser, organisers, committeeNames, onSaved, on
         id={`organiser-${organiser.id}-email`}
         name={`organiser-${organiser.id}-email`}
         type="email"
-        label={t('Email shown on the website')}
+        label={t('Contact email')}
         value={email}
-        onChange={(e) => setEmail(e.target.value)}
+        showError={!!emailError}
+        errorText={emailError}
+        onChange={(e) => { setEmail(e.target.value); setEmailInvalid(false); }}
       />
       <label className="flex items-center gap-2 text-sm text-foreground">
         <input type="checkbox" checked={showEmail} onChange={(e) => setShowEmail(e.target.checked)} />
-        {t('Show on the website')}
+        {t('Show publicly')}
       </label>
       <FormSelect
         id={`organiser-${organiser.id}-gender`}
@@ -287,7 +289,7 @@ const PersonRow = ({ eventId, organiser, organisers, committeeNames, onSaved, on
         options={genderOptions}
         onChange={(id, option) => setGender(option.value)}
       />
-      {error && <ErrorBox>{error}</ErrorBox>}
+      {otherError && <ErrorBox>{otherError}</ErrorBox>}
       <div className="flex items-center gap-3">
         <Button disabled={saving} onClick={save}>{t('Save')}</Button>
         {saved && <span role="status" className="text-sm text-muted-foreground">{t('Saved')}</span>}

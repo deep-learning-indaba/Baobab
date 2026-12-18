@@ -436,22 +436,24 @@ function MyProfile(props) {
             />
             {t('Other attendees')}
           </label>
-          <label className="flex items-start gap-2 text-sm text-foreground">
-            <input
-              type="radio"
-              name="profile-visibility"
-              className="mt-1"
-              checked={visibility === 'public'}
-              onChange={function() { setVisibility('public'); }}
-              aria-describedby="profile-visibility-public-hint"
-            />
-            <span>
-              {t('Other attendees and the public website')}
-              <span id="profile-visibility-public-hint" className="block text-foreground/60">
-                {t('The public website lists only organisers. It shows your photo, pronouns, affiliation, country and LinkedIn.')}
+          {profile && profile.can_be_public && (
+            <label className="flex items-start gap-2 text-sm text-foreground">
+              <input
+                type="radio"
+                name="profile-visibility"
+                className="mt-1"
+                checked={visibility === 'public'}
+                onChange={function() { setVisibility('public'); }}
+                aria-describedby="profile-visibility-public-hint"
+              />
+              <span>
+                {t('Other attendees and the public organisers list')}
+                <span id="profile-visibility-public-hint" className="block text-foreground/60">
+                  {t('Your photo, pronouns, affiliation, country and LinkedIn are added to the public list of organisers.')}
+                </span>
               </span>
-            </span>
-          </label>
+            </label>
+          )}
         </fieldset>
       </div>
 

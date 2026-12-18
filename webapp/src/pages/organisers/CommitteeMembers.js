@@ -5,6 +5,8 @@ import { organisersService } from '../../services/organisers';
 import { Button } from '../../components/ui/button';
 import { ConfirmModal } from '../../components/Modal';
 import FormTextBox from '../../components/form/FormTextBox';
+import CommitteeCsvImport from './CommitteeCsvImport';
+import { isValidEmail, organiserError } from './organiserErrors';
 
 const ErrorBox = ({ children }) => (
   <div role="alert" className="rounded-lg border border-error/30 bg-error/5 px-4 py-3 text-sm text-error">
@@ -61,7 +63,10 @@ const CommitteeMembers = ({
   const { t } = useTranslation();
   const [expanded, setExpanded] = useState(false);
   const [error, setError] = useState(null);
+  // {message, field} from the last "Add person".
   const [addError, setAddError] = useState(null);
+  const [emailInvalid, setEmailInvalid] = useState(false);
+  const [importing, setImporting] = useState(false);
   const [toRemove, setToRemove] = useState(null);
   const [email, setEmail] = useState('');
   // The Name picker's choice: {existingId} for a listed person, {newName} for a new one.
@@ -97,7 +102,7 @@ const CommitteeMembers = ({
   // Creates the role (or gets the existing one when its name matches) and hands back its id.
   const createRole = (text) => organisersService.createRole(eventId, { [primary]: text }).then((result) => {
     if (result.error) {
-      setError(t('Something went wrong. Please try again.'));
+      setError(organiserError(t, result).message);
       return null;
     }
     onRoleCreated({ in_use: false, ...result.data });
@@ -108,7 +113,7 @@ const CommitteeMembers = ({
     setError(null);
     organisersService.updateMember(eventId, member.id, newRoleId).then((result) => {
       if (result.error) {
-        setError(t('Something went wrong. Please try again.'));
+        setError(organiserError(t, result).message);
         return;
       }
       onReload();
@@ -121,11 +126,9 @@ const CommitteeMembers = ({
     ids.splice(index + offset, 0, moved);
     setError(null);
     organisersService.reorderMembers(eventId, committee.id, ids).then((result) => {
-      if (result.statusCode === 400) {
-        setError(t('The list changed; please try again.'));
-      } else if (result.error) {
-        setError(t('Something went wrong. Please try again.'));
-        return;
+      if (result.error) {
+        setError(organiserError(t, result).message);
+        if (!result.body || result.body.code !== 'list_changed') return;
       }
       onReload();
     });
@@ -137,7 +140,7 @@ const CommitteeMembers = ({
     setError(null);
     organisersService.removeMember(eventId, member.id).then((result) => {
       if (result.error) {
-        setError(t('Something went wrong. Please try again.'));
+        setError(organiserError(t, result).message);
         return;
       }
       onReload();
@@ -147,13 +150,18 @@ const CommitteeMembers = ({
   const addPerson = (e) => {
     e.preventDefault();
     if (!currentChoice || roleId === null) {
-      setAddError(t('Choose a person and a role.'));
+      setAddError({ message: t('Choose a person and a role.'), field: null });
       return;
     }
     let body;
     if (currentChoice.existingId !== undefined) {
       body = { organiser_id: currentChoice.existingId, role_id: roleId };
     } else {
+      if (email.trim() && !isValidEmail(email.trim())) {
+        setAddError(null);
+        setEmailInvalid(true);
+        return;
+      }
       body = { name: currentChoice.newName, role_id: roleId };
       if (email.trim()) body.email = email.trim();
     }
@@ -161,20 +169,25 @@ const CommitteeMembers = ({
     setAddError(null);
     organisersService.addMember(eventId, committee.id, body).then((result) => {
       setAdding(false);
-      if (result.statusCode === 409 && result.body && onCommittee.has(result.body.organiser_id)) {
-        setAddError(t('That email belongs to {{name}}, who is already on this committee.', { name: result.body.name }));
+      const code = result.body && result.body.code;
+      if (code === 'account_already_linked' && onCommittee.has(result.body.organiser_id)) {
+        setAddError({
+          message: t('That email belongs to {{name}}, who is already on this committee.', { name: result.body.name }),
+          field: 'email',
+        });
         return;
       }
-      if (result.statusCode === 409 && result.body && result.body.organiser_id) {
-        setAddError(t('That email belongs to {{name}}, who is already an organiser. Pick them from the list.', { name: result.body.name }));
-        return;
-      }
-      if (result.statusCode === 409) {
-        setAddError(t('They are already on this committee.'));
+      if (code === 'account_already_linked') {
+        setAddError({
+          message: t('That email belongs to {{name}}, who is already an organiser. Pick them from the list.', {
+            name: result.body.name,
+          }),
+          field: 'email',
+        });
         return;
       }
       if (result.error) {
-        setAddError(t('Something went wrong. Please try again.'));
+        setAddError(organiserError(t, result));
         return;
       }
       setEmail('');
@@ -182,6 +195,11 @@ const CommitteeMembers = ({
       onReload();
     });
   };
+
+  const emailError = emailInvalid
+    ? t('Enter a valid email address, like name@example.org.')
+    : (addError && addError.field === 'email' ? addError.message : '');
+  const otherAddError = addError && addError.field !== 'email' ? addError.message : null;
 
   const removing = toRemove ? organiserOf(toRemove) : {};
   const lastSeat = !!toRemove && (removing.committee_ids || []).length <= 1;
@@ -256,7 +274,7 @@ const CommitteeMembers = ({
               );
             })}
           </ul>
-          <form onSubmit={addPerson} className="space-y-2 rounded-lg border border-border p-3">
+          <form onSubmit={addPerson} className="space-y-2 rounded-lg border border-border p-3" noValidate>
             <h4 className="font-semibold text-foreground text-sm">{t('Add person')}</h4>
             <div>
               <label htmlFor={`committee-${committee.id}-add-name`} className="block text-foreground mb-1">
@@ -289,12 +307,14 @@ const CommitteeMembers = ({
                   id={`committee-${committee.id}-add-email`}
                   name={`committee-${committee.id}-add-email`}
                   type="email"
-                  label={t('Email shown on the website')}
+                  label={t('Contact email')}
                   value={email}
-                  onChange={(e) => setEmail(e.target.value)}
+                  showError={!!emailError}
+                  errorText={emailError}
+                  onChange={(e) => { setEmail(e.target.value); setEmailInvalid(false); }}
                 />
                 <p className="text-xs text-muted-foreground">
-                  {t("Usually their Indaba email. Leave empty if they don't have one yet.")}
+                  {t('Optional. If someone has an account with this email, it is linked.')}
                 </p>
               </div>
             )}
@@ -312,11 +332,24 @@ const CommitteeMembers = ({
                 onCreate={(text) => createRole(text).then((id) => id !== null && setRoleId(id))}
               />
             </div>
-            {addError && <ErrorBox>{addError}</ErrorBox>}
+            {otherAddError && <ErrorBox>{otherAddError}</ErrorBox>}
             <Button type="submit" disabled={adding}>
               {t('Add')}
             </Button>
           </form>
+          {importing ? (
+            <CommitteeCsvImport
+              eventId={eventId}
+              committeeId={committee.id}
+              onImported={onReload}
+              onClose={() => setImporting(false)}
+            />
+          ) : (
+            <Button variant="outline" size="sm" onClick={() => setImporting(true)}>
+              <i className="fas fa-file-upload" aria-hidden="true" />
+              {t('Add several people from a CSV file')}
+            </Button>
+          )}
         </div>
       )}
       <ConfirmModal
