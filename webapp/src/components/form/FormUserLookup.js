@@ -136,7 +136,7 @@ const FormUserLookup = ({
 
   const countText = max !== null && !Number.isNaN(max)
     ? t('{{count}} of {{max}} people added', { count: people.length, max })
-    : (people.length > 0 ? t('{{count}} people added', { count: people.length }) : '');
+    : (people.length > 0 ? t('{{count}} person added', { count: people.length }) : '');
 
   const popupOpen = status === 'found' && !!found;
   const liveMessage = status === 'loading' ? t('Looking up...') : message;
