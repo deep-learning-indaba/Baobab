@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from "react";
+import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
 import { ConfirmModal } from "./Modal";
 
@@ -28,7 +29,9 @@ export default function DeclineInvitationModal({
 
   const hasOffer = offerStatus === "pending" || offerStatus === "accepted";
 
-  return (
+  // Portalled to the body: on the event home the modal sits inside the status
+  // card, whose styling would otherwise clip the dialog and its backdrop.
+  return createPortal(
     <ConfirmModal
       visible={!!show}
       onOK={() => !busy && onConfirm({ note: note.trim(), declineOffer: hasOffer && declineOffer })}
@@ -86,6 +89,7 @@ export default function DeclineInvitationModal({
           </div>
         )}
       </div>
-    </ConfirmModal>
+    </ConfirmModal>,
+    document.body
   );
 }

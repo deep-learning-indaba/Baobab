@@ -163,8 +163,8 @@ export default function GuestInvitation(props) {
   };
 
   const wrap = children => (
-    <div className="guest-invitation-wrap flex flex-col items-center justify-center min-h-[75vh] py-12 px-4 text-left">
-      <div className="guest-invitation-card bg-white rounded-2xl shadow-sm border border-border p-8 space-y-6">
+    <div className="guest-invitation-wrap flex flex-col items-center min-h-[75vh] py-12 px-4 text-left">
+      <div className="guest-invitation-card my-auto bg-white rounded-2xl shadow-sm border border-border p-8 space-y-6">
         {children}
       </div>
     </div>
