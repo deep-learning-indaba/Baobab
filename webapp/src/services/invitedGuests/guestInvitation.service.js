@@ -16,7 +16,7 @@ function get(token, language) {
     .then(response => ({ data: response.data, error: null }))
     .catch(error => ({
       data: null,
-      error: error.response ? error.response.status : 0
+      error: error.response ? error.response.status : -1
     }));
 }
 
@@ -33,7 +33,7 @@ function accept(token, fields) {
     })
     .catch(error => ({
       data: null,
-      error: error.response ? error.response.status : 0,
+      error: error.response ? error.response.status : -1,
       message: error.response && error.response.data ? error.response.data.message : null
     }));
 }
@@ -48,6 +48,6 @@ function reject(token, { note, declineOffer }) {
     .then(response => ({ data: response.data, error: null }))
     .catch(error => ({
       data: null,
-      error: error.response ? error.response.status : 0
+      error: error.response ? error.response.status : -1
     }));
 }

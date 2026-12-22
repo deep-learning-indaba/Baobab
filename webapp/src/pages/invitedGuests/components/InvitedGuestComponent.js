@@ -29,6 +29,18 @@ const extraFieldValidations = [
   ruleRunner(validationFields.lastName, requiredText),
 ]
 
+
+// Guest-supplied text (names, notes) must not run as a spreadsheet formula
+// when the export is opened, so cells starting with a formula character get
+// a leading apostrophe before CSV quoting.
+const csvCell = value => {
+  let text = value === null || value === undefined ? "" : String(value);
+  if (/^[=+\-@\t\r]/.test(text)) {
+    text = "'" + text;
+  }
+  return '"' + text.replace(/"/g, '""') + '"';
+};
+
 class InvitedGuests extends Component {
   constructor(props) {
     super(props);
@@ -126,8 +138,15 @@ class InvitedGuests extends Component {
     for (var i = 0; i < guestList.length; i++) {
       const tags = guestList[i].tags.map(t=>t.name).join("; ");
       const fullname = formatUserName(guestList[i].user.user_title, guestList[i].user.firstname, guestList[i].user.lastname)
-      const note = '"' + (guestList[i].rejection_note || "").replace(/"/g, '""') + '"';
-      str += fullname + ',' + guestList[i].user.email + ',' + guestList[i].role + ',' + tags + ',' + guestList[i].status + ',' + note;
+      const row = [
+        fullname,
+        guestList[i].user.email,
+        guestList[i].role,
+        tags,
+        guestList[i].status,
+        guestList[i].rejection_note
+      ];
+      str += row.map(csvCell).join(',');
       str += "\r\n";
     }
     return str;

@@ -2,6 +2,8 @@ import React, { useState, useEffect } from "react";
 import { useTranslation } from "react-i18next";
 import "./GuestInvitation.css";
 import { guestInvitationService } from "../../services/invitedGuests/guestInvitation.service";
+import { eventService } from "../../services/events/events.service";
+import { userService } from "../../services/user/user.service";
 import { getTitleOptions } from "../../utils/validation/contentHelpers";
 import DeclineInvitationModal from "../../components/DeclineInvitationModal";
 import Loading from "../../components/Loading";
@@ -84,7 +86,28 @@ export default function GuestInvitation(props) {
     window.location.assign(target);
   };
 
-  const continueToRegistration = () => goToRegistration(invitation.event);
+  // The token never logs in an existing account. If someone else is signed
+  // in, continuing would register them instead of the invitee, so they are
+  // signed out and sent to the login page first.
+  const continueAsInvitee = event => {
+    const target = event.is_registration_open ? event.registration_url : "/" + event.key;
+    if (!localStorage.getItem("user")) {
+      goToRegistration(event);
+      return;
+    }
+    eventService.getByKey(event.key).then(result => {
+      const status = result.event && result.event.status;
+      if (status && status.invited_guest && status.invited_guest_status !== "rejected") {
+        goToRegistration(event);
+        return;
+      }
+      userService.logout();
+      if (props.loggedIn) props.loggedIn();
+      props.history.push({ pathname: "/login", state: { from: { pathname: target } } });
+    });
+  };
+
+  const continueToRegistration = () => continueAsInvitee(invitation.event);
 
   const accept = () => {
     setSubmitting(true);
@@ -110,8 +133,12 @@ export default function GuestInvitation(props) {
         }
         return;
       }
-      if (props.loggedIn && result.data.login) props.loggedIn();
-      goToRegistration(invitation.event);
+      if (result.data.login) {
+        if (props.loggedIn) props.loggedIn();
+        goToRegistration(invitation.event);
+        return;
+      }
+      continueAsInvitee(invitation.event);
     });
   };
 
