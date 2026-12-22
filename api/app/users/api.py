@@ -102,9 +102,6 @@ class UserAPI(SignupMixin, restful.Resource):
 
         LOGGER.info("Registering email: {}".format(email))
 
-        # Emails are matched case-insensitively when logging in or resetting a
-        # password, so an address that differs only in case must not create a
-        # second account in the same organisation.
         if user_repository.get_by_email(email, g.organisation.id) is not None:
             LOGGER.info("email: {} already in use".format(email))
             return EMAIL_IN_USE
