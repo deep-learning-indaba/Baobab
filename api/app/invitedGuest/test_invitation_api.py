@@ -2,7 +2,7 @@ import json
 from datetime import datetime, timedelta
 
 from app import db
-from app.forms.models import FormResponse
+from app.forms.models import Form, FormResponse
 from app.forms.tests.test_new_form_system import NewFormSystemTestCase
 from app.invitedGuest.models import InvitedGuest, InvitedGuestStatus, GuestRegistration
 from app.invoice.models import Invoice, PaymentStatus
@@ -546,6 +546,19 @@ class ImplicitAcceptTest(InvitationTestCase):
         self._set_status(InvitedGuestStatus.ACCEPTED)
         self._register()
         self.assertEqual(self._invitation().status, InvitedGuestStatus.ACCEPTED)
+
+    def test_test_registration_leaves_invitation_pending(self):
+        self.add_event_role('form-tester', self.guest_id, self.event_id)
+        form = db.session.query(Form).filter_by(id=self.reg_form_id).first()
+        form.is_open = False
+        form.test_mode = True
+        db.session.commit()
+
+        response, _ = self._register()
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(db.session.query(FormResponse).filter_by(
+            form_id=self.reg_form_id, user_id=self.guest_id).one().is_test)
+        self.assertEqual(self._invitation().status, InvitedGuestStatus.PENDING)
 
     def test_declined_guest_with_accepted_offer_stays_declined_on_registering(self):
         self.add_offer(self.guest_id, self.event_id, candidate_response=True)

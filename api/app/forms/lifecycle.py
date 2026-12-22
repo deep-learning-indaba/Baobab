@@ -144,7 +144,7 @@ def on_submitted(response):
         return
     user = response.user
     event = form.event
-    if form.form_type == form_system.REGISTRATION:
+    if form.form_type == form_system.REGISTRATION and not response.is_test:
         accept_on_registration(user.id, event.id)
     language = user_language_for_event(user, event)
     sections = answer_sections(response, language)
