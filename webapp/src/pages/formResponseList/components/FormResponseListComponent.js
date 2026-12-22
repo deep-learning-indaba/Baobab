@@ -2,6 +2,7 @@ import React, { Component } from "react";
 import { withTranslation } from "react-i18next";
 import { formResponseService } from "../../../services/formResponse";
 import { formServices } from "../../../services/form/form.service";
+import DeleteTestResponsesDialog from "../../../components/form/DeleteTestResponsesDialog";
 
 const STATUS_FILTERS = {
   '': { is_submitted: '', is_withdrawn: '' },
@@ -29,12 +30,17 @@ class FormResponseListComponent extends Component {
         is_submitted: '',
         is_withdrawn: '',
         email: '',
-        name: ''
+        name: '',
+        is_test: ''
       },
       exporting: null,
       exportError: null,
       exportSheetUrl: null,
-      stats: null
+      stats: null,
+      confirmDeleteTests: false,
+      deletingTests: false,
+      testDeleteError: null,
+      deletedTestCount: null
     };
   }
 
@@ -142,6 +148,28 @@ class FormResponseListComponent extends Component {
     );
   };
 
+  handleDeleteTestResponses = async () => {
+    const eventId = this.props.event ? this.props.event.id : null;
+    const formId = this.getFormId();
+    this.setState({ confirmDeleteTests: false, deletingTests: true, testDeleteError: null });
+    const result = await formResponseService.deleteTestResponses(eventId, formId);
+    if (result.error) {
+      this.setState({ deletingTests: false, testDeleteError: result.error });
+      return;
+    }
+    this.setState(
+      prevState => ({
+        deletingTests: false,
+        deletedTestCount: result.deleted,
+        pagination: { ...prevState.pagination, page: 1 }
+      }),
+      () => {
+        this.loadResponses();
+        this.loadStats();
+      }
+    );
+  };
+
   handleSearchSubmit = (e) => {
     e.preventDefault();
     this.setState(
@@ -222,7 +250,8 @@ class FormResponseListComponent extends Component {
 
   render() {
     const { t } = this.props;
-    const { responses, loading, error, pagination, filters, exporting, exportError, exportSheetUrl, stats } = this.state;
+    const { responses, loading, error, pagination, filters, exporting, exportError, exportSheetUrl, stats, confirmDeleteTests, deletingTests, testDeleteError, deletedTestCount } = this.state;
+    const testCount = stats && stats.test ? stats.test : 0;
     const deletedResponse = this.props.location && this.props.location.state && this.props.location.state.deletedResponse;
 
     if (loading && responses.length === 0) {
@@ -256,7 +285,17 @@ class FormResponseListComponent extends Component {
                   the generic title shows until the name has loaded. */}
               <h1 className="font-heading text-2xl font-bold text-foreground">{this.state.formName || t("Response List")}</h1>
             </div>
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-2 flex-wrap">
+              {testCount > 0 && (
+                <button
+                  onClick={() => this.setState({ confirmDeleteTests: true })}
+                  disabled={deletingTests}
+                  className="inline-flex items-center gap-1 px-4 py-2 rounded-lg text-sm font-semibold border border-error/40 text-error hover:bg-error/5 transition-colors disabled:opacity-40"
+                >
+                  <i className="fas fa-trash-alt" />
+                  {deletingTests ? t("Deleting…") : t("Delete test responses")}
+                </button>
+              )}
               <button
                 onClick={this.handleExportCsv}
                 disabled={!!exporting || pagination.total === 0}
@@ -335,14 +374,35 @@ class FormResponseListComponent extends Component {
           )}
 
           {deletedResponse && (
-            <div className={`px-4 py-3 rounded-xl text-sm border ${deletedResponse.emailSent
+            <div className={`px-4 py-3 rounded-xl text-sm border ${deletedResponse.emailSent || deletedResponse.isTest
               ? 'bg-green-50 text-green-700 border-green-200'
               : 'bg-amber-50 text-amber-700 border-amber-200'}`}>
-              {deletedResponse.emailSent
-                ? t("Response deleted. The respondent has been emailed to let them know.")
-                : t("Response deleted, but the email to the respondent could not be sent. Please let them know yourself.")}
+              {deletedResponse.isTest
+                ? t("Test response deleted.")
+                : deletedResponse.emailSent
+                  ? t("Response deleted. The respondent has been emailed to let them know.")
+                  : t("Response deleted, but the email to the respondent could not be sent. Please let them know yourself.")}
             </div>
           )}
+
+          {deletedTestCount !== null && (
+            <div role="status" className="px-4 py-3 rounded-xl text-sm border bg-green-50 text-green-700 border-green-200">
+              {t("{{count}} test responses deleted.", { count: deletedTestCount })}
+            </div>
+          )}
+
+          {testDeleteError && (
+            <div className="bg-error/10 text-error border border-error/20 px-4 py-3 rounded-xl text-sm">
+              {testDeleteError}
+            </div>
+          )}
+
+          <DeleteTestResponsesDialog
+            visible={confirmDeleteTests}
+            count={testCount}
+            onOK={this.handleDeleteTestResponses}
+            onCancel={() => this.setState({ confirmDeleteTests: false })}
+          />
 
           {exportError && (
             <div className="bg-error/10 text-error border border-error/20 px-4 py-3 rounded-xl text-sm">
@@ -360,7 +420,7 @@ class FormResponseListComponent extends Component {
             </div>
           )}
 
-          <form onSubmit={this.handleSearchSubmit} className="grid grid-cols-1 md:grid-cols-4 gap-4">
+          <form onSubmit={this.handleSearchSubmit} className="grid grid-cols-1 md:grid-cols-5 gap-4">
             <div className="space-y-2">
               <label className="block text-sm font-semibold text-foreground/90">{t("Filter by email")}</label>
               <input
@@ -397,6 +457,19 @@ class FormResponseListComponent extends Component {
               </select>
             </div>
 
+            <div className="space-y-2">
+              <label className="block text-sm font-semibold text-foreground/90">{t("Test responses")}</label>
+              <select
+                className="w-full px-3 py-2 rounded-lg border border-border text-sm bg-white focus:outline-none focus:ring-2 focus:ring-primary/30"
+                value={filters.is_test}
+                onChange={(e) => this.handleFilterChange('is_test', e.target.value)}
+              >
+                <option value="">{t("All")}</option>
+                <option value="false">{t("Real only")}</option>
+                <option value="true">{t("Tests only")}</option>
+              </select>
+            </div>
+
             <div className="flex items-end pb-0">
               <button type="submit"
                       className="w-full inline-flex items-center justify-center px-5 py-2.5 rounded-lg text-sm font-semibold bg-primary text-primary-foreground hover:bg-primary/90 transition-colors shadow-sm">
@@ -430,6 +503,11 @@ class FormResponseListComponent extends Component {
                           className={`border-b border-border/40 hover:bg-surface-low/50 transition-colors ${response.is_withdrawn ? 'opacity-60' : ''}`}>
                         <td className="py-2 pr-4 font-medium">
                           {response.user.user_title} {response.user.firstname} {response.user.lastname}
+                          {response.is_test && (
+                            <span className="ml-2 inline-flex items-center px-2 py-0.5 rounded-full text-xs font-semibold border bg-amber-50 text-amber-700 border-amber-200">
+                              {t("Test")}
+                            </span>
+                          )}
                         </td>
                         <td className="py-2 pr-4 text-muted-foreground">{response.user.email}</td>
                         <td className="py-2 pr-4">

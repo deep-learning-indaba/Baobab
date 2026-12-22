@@ -105,6 +105,11 @@
   color: #4b5563;
 }
 
+.badge-testing {
+  background-color: #fef3c7;
+  color: #92400e;
+}
+
 .form-card-description {
   color: #6b7280;
   margin-bottom: 1rem;

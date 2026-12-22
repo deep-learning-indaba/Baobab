@@ -46,7 +46,8 @@ class UserRepository():
         if form_system.event_uses_new_forms(event_id):
             app_form = form_system.get_application_form(event_id)
             form_id = app_form.id if app_form else None
-            return FormResponse, db.session.query(FormResponse).filter(FormResponse.form_id == form_id)
+            return FormResponse, form_system.exclude_test(
+                db.session.query(FormResponse).filter(FormResponse.form_id == form_id))
         return Response, (db.session.query(Response)
                           .join(ApplicationForm, ApplicationForm.id == Response.application_form_id)
                           .filter(ApplicationForm.event_id == event_id))

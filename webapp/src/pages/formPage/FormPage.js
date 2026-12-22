@@ -360,6 +360,11 @@ const FormPage = (props) => {
           <i className="fas fa-check-circle text-5xl text-green-500"></i>
           <h2 className="font-heading text-xl font-bold text-foreground">{t('Form Submitted Successfully!')}</h2>
           <p className="text-muted-foreground text-sm">{t('Thank you for your submission.')}</p>
+          {currentResponse && currentResponse.is_test && (
+            <p role="status" className="px-4 py-2 rounded-lg text-sm border bg-amber-50 text-amber-800 border-amber-200">
+              {t('This is a test response.')}
+            </p>
+          )}
 
           <div className="flex flex-wrap gap-3 justify-center">
             {form && form.multiple_responses && (

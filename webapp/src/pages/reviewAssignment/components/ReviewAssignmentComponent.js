@@ -9,6 +9,7 @@ import 'react-table/react-table.css'
 
 import FormTextBox from "../../../components/form/FormTextBox";
 import { tagsService } from '../../../services/tags/tags.service';
+import { formServices } from '../../../services/form';
 import TagSelectorDialog from '../../../components/TagSelectorDialog';
 import { ConfirmModal } from "../../../components/Modal";
 
@@ -26,7 +27,9 @@ class ReviewAssignmentComponent extends Component {
       newReviewerEmail: "",
       reviewSummary: {},
       tags: [],
-      filteredTags: []
+      filteredTags: [],
+      reviewFormTesting: false,
+      assignAsTest: false
     };
   }
 
@@ -47,12 +50,15 @@ class ReviewAssignmentComponent extends Component {
       Promise.all([
         tagsService.getTagList(event_id),
         reviewService.getFormReviewAssignments(reviewFormId, event_id),
-        reviewService.getFormReviewSummary(reviewFormId, event_id, [])
+        reviewService.getFormReviewSummary(reviewFormId, event_id, []),
+        formServices.getForm(reviewFormId)
       ]).then(responses => {
         const tagList = (responses[0].tags || []).filter(
           tag => this.filterable_tag_types.includes(tag.tag_type)
         ).map(tag => ({ ...tag, active: false }));
+        const reviewForm = responses[3].form;
         this.setState({
+          reviewFormTesting: !!(reviewForm && !reviewForm.is_open && reviewForm.test_mode),
           tags: tagList,
           reviewers: responses[1].reviewers || [],
           filteredReviewers: responses[1].reviewers || [],
@@ -97,7 +103,8 @@ class ReviewAssignmentComponent extends Component {
       const reviewFormId = this.props.event.review_form_id;
       const activeTags = this.state.tags.filter(tag => tag.active).map(tag => tag.id);
       reviewService.assignFormReviews(
-        reviewFormId, event_id, email, toAssign, activeTags
+        reviewFormId, event_id, email, toAssign, activeTags,
+        this.state.reviewFormTesting && this.state.assignAsTest
       ).then(result => {
         return Promise.all([
           reviewService.getFormReviewAssignments(reviewFormId, event_id),
@@ -470,6 +477,23 @@ class ReviewAssignmentComponent extends Component {
           <div className="text-xs text-muted-foreground leading-relaxed italic bg-slate-50 border border-border/50 p-4 rounded-xl">
             {t("review-assignment-filter-note")}
           </div>
+
+          {this.state.reviewFormTesting && (
+            <div className="bg-amber-50 border border-amber-200 rounded-xl p-4 space-y-1">
+              <label htmlFor="assignAsTest" className="flex items-center gap-2 text-sm font-semibold text-amber-800 cursor-pointer">
+                <input
+                  id="assignAsTest"
+                  type="checkbox"
+                  checked={this.state.assignAsTest}
+                  onChange={e => this.setState({ assignAsTest: e.target.checked })}
+                />
+                {t("Assign as test reviews")}
+              </label>
+              <p className="text-xs text-amber-700">
+                {t("Test reviews can be of any application, don't count towards the required number of reviews, and can be deleted later.")}
+              </p>
+            </div>
+          )}
 
           <div className="react-table">
             <ReactTable
