@@ -1,14 +1,14 @@
 """Add status, token and response fields to invited_guest.
 
 Revision ID: c4e8a2b6d913
-Revises: b3d7e91a5c28
+Revises: 8bcf731dfb90
 Create Date: 2026-12-13 15:30:00.000000
 
 """
 
 # revision identifiers, used by Alembic.
 revision = 'c4e8a2b6d913'
-down_revision = 'b3d7e91a5c28'
+down_revision = '8bcf731dfb90'
 
 import uuid
 
