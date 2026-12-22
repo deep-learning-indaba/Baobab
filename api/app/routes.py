@@ -7,6 +7,7 @@ from .files import api as files_api
 from .events import api as events_api
 from .reviews import api as reviews_api
 from .invitedGuest import api as invitedGuest_api
+from .invitedGuest import invitation_api
 from .references import api as reference_api
 from .registration import api as registration_api
 from .offer import api as offer_api
@@ -95,6 +96,11 @@ rest_api.add_resource(invitedGuest_api.CreateUser,
                       '/api/v1/invitedGuest/create')
 rest_api.add_resource(invitedGuest_api.InvitedGuestList,
                       '/api/v1/invitedGuestList')
+rest_api.add_resource(invitation_api.GuestInvitationAPI, '/api/v1/guest-invitation')
+rest_api.add_resource(invitation_api.GuestInvitationAcceptAPI, '/api/v1/guest-invitation/accept')
+rest_api.add_resource(invitation_api.GuestInvitationRejectAPI, '/api/v1/guest-invitation/reject')
+rest_api.add_resource(invitation_api.InvitedGuestRespondAPI, '/api/v1/invitedGuest/respond')
+rest_api.add_resource(invitation_api.InvitedGuestResetAPI, '/api/v1/invitedGuest/reset')
 rest_api.add_resource(invitedGuest_api.CheckIfInvitedGuest,
                       '/api/v1/checkIfInvitedGuest')
 rest_api.add_resource(reference_api.ReferenceRequestListAPI,

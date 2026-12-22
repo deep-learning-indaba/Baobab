@@ -23,6 +23,7 @@ from app.registration.repository import RegistrationRepository as registration_r
 from app.registration.repository import RegistrationFormRepository as registration_form_repository
 from app.guestRegistrations.repository import GuestRegistrationRepository as guest_registration_repository
 from app.invitedGuest.repository import InvitedGuestRepository as invited_guest_repository
+from app.invitedGuest.responses import accept_on_registration
 from app import LOGGER
 
 from app import db
@@ -122,6 +123,9 @@ class GuestRegistrationApi(restful.Resource):
             if not registration_form:
                 return errors.REGISTRATION_FORM_NOT_FOUND
 
+            if not invited_guest_repository.get_active_for_event_and_user(registration_form.event_id, user_id):
+                return errors.INVITED_GUEST_NOT_FOUND
+
             registration = GuestRegistration(
                 registration_form_id=args['registration_form_id'],
                 user_id=user_id,
@@ -134,6 +138,7 @@ class GuestRegistrationApi(restful.Resource):
             db.session.commit()
 
             event = event_repository.get_by_id(registration_form.event_id)
+            accept_on_registration(user_id, event.id)
             for answer_args in args['answers']:
                 if db.session.query(RegistrationQuestion).filter(
                         RegistrationQuestion.id == answer_args['registration_question_id']).first():
@@ -178,6 +183,11 @@ class GuestRegistrationApi(restful.Resource):
                 GuestRegistration.id == args['guest_registration_id']).one_or_none()
             if registration is None:
                 return 'Registration not found', 404
+            target_form = registration_form_repository.get_by_id(args['registration_form_id'])
+            if not target_form:
+                return errors.REGISTRATION_FORM_NOT_FOUND
+            if not invited_guest_repository.get_active_for_event_and_user(target_form.event_id, user_id):
+                return errors.INVITED_GUEST_NOT_FOUND
             registration.registration_form_id = args['registration_form_id']
             db.session.commit()
 
@@ -302,7 +312,7 @@ class GuestRegistrationFormAPI(GuestRegistrationFormMixin, restful.Resource):
             if not registration_form:
                 return errors.REGISTRATION_FORM_NOT_FOUND
 
-            invited_guest = invited_guest_repository.get_for_event_and_user(event_id, g.current_user['id'])
+            invited_guest = invited_guest_repository.get_active_for_event_and_user(event_id, g.current_user['id'])
             if not invited_guest:
                 return errors.INVITED_GUEST_NOT_FOUND
 

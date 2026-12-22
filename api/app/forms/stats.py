@@ -6,6 +6,7 @@ from app import db
 from app.forms.models import FormResponse
 from app.forms.system import exclude_test, review_setting
 from app.invitedGuest.models import InvitedGuest
+from app.invitedGuest.repository import InvitedGuestRepository
 from app.utils.timeseries import daily_counts
 
 
@@ -84,7 +85,8 @@ def review_stats(review_form):
 def registration_stats(event_id, registration_form):
     """Submitted registrations, split into invited guests and everyone else
     (who registers through an accepted offer)."""
-    guests = db.session.query(InvitedGuest.user_id).filter(InvitedGuest.event_id == event_id)
+    guests = db.session.query(InvitedGuest.user_id).filter(
+        InvitedGuest.event_id == event_id, InvitedGuestRepository.active_filter())
     num_guests = guests.count()
     if registration_form is None:
         return {'registrations': 0, 'guests': num_guests, 'registered_guests': 0}

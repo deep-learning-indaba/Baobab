@@ -16,7 +16,7 @@ from app import LOGGER, app, db
 from app.applicationModel.models import (ApplicationForm, Question, QuestionTranslation, Section,
                                          SectionTranslation)
 from app.events.models import Event, EventType, EventRole, EventFee, EventGroup
-from app.invitedGuest.models import InvitedGuest, InvitedGuestTag
+from app.invitedGuest.models import InvitedGuest, InvitedGuestTag, InvitedGuestStatus
 from app.organisers.models import Organiser, OrganiserCommittee, OrganiserMembership, OrganiserRole
 from app.invoice.models import Invoice, InvoiceLineItem
 from app.organisation.models import Organisation
@@ -535,9 +535,9 @@ class ApiTestCase(unittest.TestCase):
         db.session.commit()
         return offer
 
-    def add_invited_guest(self, user_id, event_id=1, role='Guest', tags=[]):
+    def add_invited_guest(self, user_id, event_id=1, role='Guest', tags=[], status=InvitedGuestStatus.PENDING):
         print(('Adding invited guest for user: {}, event: {}, role: {}'.format(user_id, event_id, role)))
-        guest = InvitedGuest(event_id, user_id, role)
+        guest = InvitedGuest(event_id, user_id, role, status)
         db.session.add(guest)
         db.session.commit()
 

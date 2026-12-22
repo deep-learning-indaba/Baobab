@@ -548,27 +548,40 @@ class GuestView(View):
         'registration_url': Field(URL, _text('Link to the guest registration form',
                                              "Lien vers le formulaire d'inscription des invités"),
                                   'https://baobab.deeplearningindaba.com/indaba2026/registration'),
+        'invitation_url': Field(URL, _text('Link to respond to the invitation (single use per guest, expires '
+                                           'when the event ends)',
+                                           "Lien pour répondre à l'invitation (propre à chaque invité, expire "
+                                           "à la fin de l'événement)"),
+                                'https://baobab.deeplearningindaba.com/invitation/3f2c9a'),
     }
 
     @classmethod
-    def values(cls, role, ctx):
-        return {'role': role or '', 'registration_url': ctx.event_url(ctx.event, 'registration')}
+    def values(cls, invited_guest, ctx):
+        """`invited_guest` is an InvitedGuest, or just the role as a string when the
+        invitation no longer exists (guest-removal), which leaves invitation_url empty."""
+        if isinstance(invited_guest, str) or invited_guest is None:
+            role, invitation_url = invited_guest, ''
+        else:
+            role = invited_guest.role
+            invitation_url = ctx.url('invitation/{}'.format(invited_guest.invitation_token))
+        return {'role': role or '', 'registration_url': ctx.event_url(ctx.event, 'registration'),
+                'invitation_url': invitation_url}
 
 
 class AccountSetupView(View):
     label = _text('Account setup', 'Création du compte')
     fields = {
-        'set_password_url': Field(URL, _text('Link to set a password (contains a one-time code)',
-                                             'Lien pour définir un mot de passe (contient un code à usage unique)'),
-                                  'https://baobab.deeplearningindaba.com/resetPassword?resetToken=abc123'),
+        'set_password_url': Field(URL, _text('Link to the invitation, where the guest sets a password',
+                                             "Lien vers l'invitation, où l'invité définit un mot de passe"),
+                                  'https://baobab.deeplearningindaba.com/invitation/3f2c9a'),
         'profile_url': Field(URL, _text('Link to the profile page', 'Lien vers la page de profil'),
                              'https://baobab.deeplearningindaba.com/profile'),
     }
 
     @classmethod
-    def values(cls, reset_code, ctx):
+    def values(cls, invited_guest, ctx):
         return {
-            'set_password_url': ctx.url('resetPassword?resetToken={}'.format(reset_code)),
+            'set_password_url': ctx.url('invitation/{}'.format(invited_guest.invitation_token)),
             'profile_url': ctx.url('profile'),
         }
 

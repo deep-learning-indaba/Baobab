@@ -3,10 +3,10 @@ from app.applicationModel.models import ApplicationForm
 from app.events.models import EventRole
 from app.responses.models import Response
 from app.users.models import AppUser
-from app.invitedGuest.models import InvitedGuest
+from app.invitedGuest.models import InvitedGuest, InvitedGuestStatus
 from app.organisation.models import Organisation
 from sqlalchemy import func
-from sqlalchemy import or_
+from sqlalchemy import or_, and_
 
 class UserRepository():
 
@@ -73,7 +73,8 @@ class UserRepository():
         at all. Invited guests are left out: they don't apply."""
         model, responses = UserRepository._application_responses(event.id)
         applied = responses.with_entities(model.user_id)
-        guests = db.session.query(InvitedGuest.user_id).filter(InvitedGuest.event_id == event.id)
+        guests = db.session.query(InvitedGuest.user_id).filter(InvitedGuest.event_id == event.id,
+                                                                  InvitedGuest.status != InvitedGuestStatus.REJECTED)
         return (db.session.query(AppUser)
                 .filter(AppUser.active == True, AppUser.is_deleted == False,
                         AppUser.organisation_id == event.organisation_id,
@@ -97,7 +98,8 @@ class UserRepository():
             db.session.query(AppUser, Response, InvitedGuest)
                 .filter_by(active=True, is_deleted=False)
                 .join(Response, Response.user_id==AppUser.id, isouter=True)
-                .join(InvitedGuest, InvitedGuest.user_id==AppUser.id, isouter=True)
+                .join(InvitedGuest, and_(InvitedGuest.user_id==AppUser.id,
+                                           InvitedGuest.status != InvitedGuestStatus.REJECTED), isouter=True)
                 .filter(or_(InvitedGuest != None, Response != None))
                 .join(ApplicationForm, ApplicationForm.id==Response.application_form_id, isouter=True)
 

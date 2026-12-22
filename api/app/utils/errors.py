@@ -53,6 +53,18 @@ INVITED_GUEST_FOR_EVENT_EXISTS = (
     {'message': 'Invited guest already exists for this event.'}, 409)
 INVITED_GUEST_NOT_FOUND = (
     {'message': 'No invited guest exists with that email'}, 404)
+INVITATION_NOT_FOUND = (
+    {'message': 'No invitation exists for that link.'}, 404)
+INVITATION_EXPIRED = (
+    {'message': 'This invitation has expired.'}, 410)
+INVITATION_REJECTED = (
+    {'message': 'This invitation was declined.'}, 409)
+INVITATION_NOT_REJECTED = (
+    {'message': 'Only a declined invitation can be reset.'}, 409)
+INVITATION_ACCOUNT_SETUP_INVALID = (
+    {'message': 'First name, last name, password and agreement to the privacy policy are required.'}, 400)
+INVITATION_NOTE_TOO_LONG = (
+    {'message': 'The note must be at most 1000 characters.'}, 400)
 VERIFY_EMAIL_INVITED_GUEST = (
     {'message': 'Unable to verify email of invited guest.'}, 500)
 
