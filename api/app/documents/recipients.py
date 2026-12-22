@@ -9,6 +9,7 @@ from app import db
 from app.offer.models import Offer, OfferTag
 from app.invitedGuest.models import InvitedGuest, InvitedGuestTag, InvitedGuestStatus
 from app.forms.models import FormResponse
+from app.forms.system import exclude_test
 from app.users.models import AppUser
 
 
@@ -40,7 +41,7 @@ def _user_ids_with_tag(event_id, tag_id):
 
 
 def _user_ids_with_form_submitted(form_id):
-    return {row[0] for row in db.session.query(FormResponse.user_id).filter(
+    return {row[0] for row in exclude_test(db.session.query(FormResponse.user_id)).filter(
         FormResponse.form_id == form_id,
         FormResponse.is_submitted == True,   # noqa: E712
         FormResponse.is_withdrawn == False,  # noqa: E712

@@ -442,7 +442,7 @@ def _submitted_applicants(event_id):
         app_form = form_system.get_application_form(event_id)
         if not app_form:
             return []
-        form_responses = db.session.query(FormResponse).filter_by(
+        form_responses = form_system.exclude_test(db.session.query(FormResponse)).filter_by(
             form_id=app_form.id, is_submitted=True, is_withdrawn=False).all()
         return [r.user for r in form_responses]
 

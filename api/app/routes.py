@@ -201,6 +201,7 @@ rest_api.add_resource(forms_api.FormResponseListAdminAPI, '/api/v1/forms/<int:fo
 rest_api.add_resource(forms_api.FormResponseExportAPI, '/api/v1/forms/<int:form_id>/responses/export')
 rest_api.add_resource(forms_api.FormResponseStatsAPI, '/api/v1/forms/<int:form_id>/responses/stats')
 rest_api.add_resource(forms_api.FormResponseDetailAdminAPI, '/api/v1/forms/<int:form_id>/responses/<int:response_id>/admin')
+rest_api.add_resource(forms_api.FormTestResponsesAPI, '/api/v1/forms/<int:form_id>/test-responses')
 # Programme routes
 rest_api.add_resource(programme_api.SessionListAPI, '/api/v1/programme/sessions')
 rest_api.add_resource(programme_api.SessionAPI, '/api/v1/programme/sessions/<int:session_id>')
