@@ -203,7 +203,7 @@ const FormRenderer = ({
     );
     setValidationErrors(errors);
     setHasValidated(true);
-    return !hasErrors(errors);
+    return errors;
   }, [answers, answersDict, currentSection, isQuestionVisible, language, pagePerSection, t, visibleSections]);
 
   const handleSave = useCallback(async () => {
@@ -219,8 +219,19 @@ const FormRenderer = ({
     } finally { setIsSaving(false); }
   }, [answers, isSaving, onSave, isReadOnly, t]);
 
+  const scrollToFirstError = useCallback((errors) => {
+    const questionId = firstErrorQuestionId(visibleSections, errors);
+    if (!questionId) return;
+    const el = document.getElementById(`question-block-${questionId}`);
+    if (el && el.scrollIntoView) el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  }, [visibleSections]);
+
   const handleNextSection = useCallback(() => {
-    if (!validate(true)) return;
+    const errors = validate(true);
+    if (hasErrors(errors)) {
+      window.requestAnimationFrame(() => scrollToFirstError(errors));
+      return;
+    }
     if (currentSectionIndex < visibleSections.length - 1) {
       setCurrentSectionIndex(prev => prev + 1);
       scrollToTop(rootRef.current);
@@ -228,7 +239,7 @@ const FormRenderer = ({
       setShowConfirmationPage(true);
       scrollToTop(rootRef.current);
     }
-  }, [currentSectionIndex, showConfirmation, validate, visibleSections.length]);
+  }, [currentSectionIndex, scrollToFirstError, showConfirmation, validate, visibleSections.length]);
 
   const handlePreviousSection = useCallback(() => {
     if (showConfirmationPage) setShowConfirmationPage(false);
@@ -243,13 +254,6 @@ const FormRenderer = ({
     ),
     [isQuestionVisible, visibleSections]
   );
-
-  const scrollToFirstError = useCallback((errors) => {
-    const questionId = firstErrorQuestionId(visibleSections, errors);
-    if (!questionId) return;
-    const el = document.getElementById(`question-block-${questionId}`);
-    if (el && el.scrollIntoView) el.scrollIntoView({ behavior: 'smooth', block: 'center' });
-  }, [visibleSections]);
 
   /**
    * The single submit path, shared by the direct-submit and
@@ -455,7 +459,16 @@ const FormRenderer = ({
   const renderNavigation = () => {
     if (showConfirmationPage) return null;
     return (
-      <div className="flex flex-col md:flex-row justify-between items-center pt-8 border-t border-border mt-8 gap-4">
+      <div className="flex flex-col md:flex-row justify-between items-center md:flex-wrap pt-8 border-t border-border mt-8 gap-4">
+        {hasValidated && errorCount > 0 && (
+          <div role="alert" className="flex items-center gap-3 w-full md:basis-full p-3 bg-warning-bg text-warning rounded-lg border border-warning/20">
+            <i className="fas fa-exclamation-circle"></i>
+            <span className="flex-1">{t('{{count}} validation error(s) found. Please fix them before continuing.', { count: errorCount })}</span>
+            <button type="button" className="underline font-medium whitespace-nowrap" onClick={() => scrollToFirstError(validationErrors)}>
+              {t('Go to first error')}
+            </button>
+          </div>
+        )}
         <div className="flex gap-3 w-full md:w-auto justify-center md:justify-start">
           {pagePerSection && currentSectionIndex > 0 && (
             <button type="button" className={btnSecondary} onClick={handlePreviousSection}>

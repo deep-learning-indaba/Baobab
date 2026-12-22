@@ -244,6 +244,17 @@ def _get_question_ids_for_form(form_id):
     }
 
 
+def _get_inactive_question_ids_for_form(form_id):
+    """Set of removed (soft-deleted) question ids belonging to a form."""
+    return {
+        row[0]
+        for row in db.session.query(FormQuestion.id).filter(
+            FormQuestion.form_id == form_id,
+            FormQuestion.is_active == False  # noqa: E712
+        ).all()
+    }
+
+
 def _get_response_for_event(response_id, form_id, event_id):
     """Load a FormResponse, checking it belongs to a form owned by event_id.
 
@@ -997,9 +1008,15 @@ class FormResponseAPI(restful.Resource):
             # Add answers
             if 'answers' in args:
                 valid_question_ids = _get_question_ids_for_form(form_id)
+                removed_question_ids = _get_inactive_question_ids_for_form(form_id)
                 for answer_data in args['answers']:
                     question_id = answer_data['question_id']
                     value = answer_data['value']
+
+                    # Answers to questions since removed from this form are
+                    # ignored but left stored; the form may still send them.
+                    if question_id in removed_question_ids:
+                        continue
 
                     # Only accept answers to this form's own active questions -
                     # the FK alone would happily let a caller write answers
@@ -1077,9 +1094,15 @@ class FormResponseAPI(restful.Resource):
             # Update answers
             if 'answers' in args:
                 valid_question_ids = _get_question_ids_for_form(form_id)
+                removed_question_ids = _get_inactive_question_ids_for_form(form_id)
                 for answer_data in args['answers']:
                     question_id = answer_data['question_id']
                     value = answer_data['value']
+
+                    # Answers to questions since removed from this form are
+                    # ignored but left stored; the form may still send them.
+                    if question_id in removed_question_ids:
+                        continue
 
                     if question_id not in valid_question_ids:
                         return {

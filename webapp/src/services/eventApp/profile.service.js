@@ -25,7 +25,10 @@ function updateMyProfile(payload) {
   return axios
     .put(baseUrl + '/api/v1/profile', payload, { headers: authHeader() })
     .then(function(response) { return { data: response.data, error: '' }; })
-    .catch(function(error) { return { data: null, error: extractErrorMessage(error) }; });
+    .catch(function(error) {
+      var body = error.response && error.response.data;
+      return { data: null, error: extractErrorMessage(error), code: (body && body.code) || null };
+    });
 }
 
 function viewProfile(eventId, userId) {

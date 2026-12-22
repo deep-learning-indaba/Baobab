@@ -69,6 +69,18 @@ class ConnectionApiTest(ApiTestCase):
         self.assertEqual(data['target']['user_id'], self.user_b_id)
         self.assertEqual(data['connection']['state'], 'none')
 
+    def test_resolve_shows_public_profile_in_full(self):
+        from app.profiles.models import MemberProfile
+        db.session.add(MemberProfile(user_id=self.user_b_id, visibility='public', headline='hi'))
+        db.session.commit()
+        resp = self.app.get(
+            '/api/v1/connection/resolve?event_id={}&t={}'.format(self.event_id, self.token_b),
+            headers=self.hdr_a,
+        )
+        target = json.loads(resp.data)['target']
+        self.assertFalse(target['hidden'])
+        self.assertEqual(target['headline'], 'hi')
+
     def test_resolve_self_returns_is_self(self):
         resp = self.app.get(
             '/api/v1/connection/resolve?event_id={}&t={}'.format(self.event_id, self.token_a),
