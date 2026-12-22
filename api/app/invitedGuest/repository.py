@@ -38,21 +38,39 @@ class InvitedGuestRepository():
         return InvitedGuest.status != InvitedGuestStatus.REJECTED
 
     @staticmethod
-    def set_status(invited_guest, status, note=None):
+    def set_status(invited_guest, status, note=None, commit=True):
         invited_guest.status = status
         invited_guest.responded_at = datetime.now()
         invited_guest.rejection_note = note if status == InvitedGuestStatus.REJECTED else None
-        db.session.commit()
+        if commit:
+            db.session.commit()
         return invited_guest
 
     @staticmethod
     def reset(invited_guest):
+        """Return the invitation to pending with a new token. The caller commits, so the
+        reset and the email carrying the new link can succeed or fail together."""
         invited_guest.status = InvitedGuestStatus.PENDING
         invited_guest.rejection_note = None
         invited_guest.responded_at = None
         invited_guest.invitation_token = make_code()
-        db.session.commit()
         return invited_guest
+
+    @staticmethod
+    def consume_account_setup(invited_guest_id):
+        """Atomically clear `account_setup_required`; True only for the one caller that cleared it.
+        Does not commit."""
+        updated = (db.session.query(InvitedGuest)
+                   .filter(InvitedGuest.id == invited_guest_id, InvitedGuest.account_setup_required == True)  # noqa: E712
+                   .update({InvitedGuest.account_setup_required: False}, synchronize_session=False))
+        return updated == 1
+
+    @staticmethod
+    def clear_account_setup_for_user(user_id):
+        """The user has chosen a password some other way, so no invitation link may set one. Does not commit."""
+        (db.session.query(InvitedGuest)
+         .filter(InvitedGuest.user_id == user_id, InvitedGuest.account_setup_required == True)  # noqa: E712
+         .update({InvitedGuest.account_setup_required: False}, synchronize_session=False))
 
     @staticmethod
     def get_registration_for_event_and_user(event_id, user_id):

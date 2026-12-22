@@ -121,18 +121,31 @@ class GuestInvitationAcceptAPI(restful.Resource):
             if not (args['firstname'] and args['lastname'] and args['password'] and args['policy_agreed']):
                 return errors.INVITATION_ACCOUNT_SETUP_INVALID
             user = db.session.query(AppUser).get(invited_guest.user_id)
-            user.firstname = args['firstname']
-            user.lastname = args['lastname']
-            if args['user_title'] is not None:
-                user.user_title = args['user_title']
-            user.set_password(args['password'])
-            user.agree_to_policy()
-            invited_guest.account_setup_required = False
-            db.session.commit()
+            if user is None or user.is_deleted:
+                return errors.INVITATION_NOT_FOUND
+            invitation_id = invited_guest.id
+            # Only the request that clears the flag may set the password.
+            if invited_guest_repository.consume_account_setup(invitation_id):
+                user.firstname = args['firstname']
+                user.lastname = args['lastname']
+                if args['user_title'] is not None:
+                    user.user_title = args['user_title']
+                user.set_password(args['password'])
+                user.agree_to_policy()
+                error = responses.accept_invitation(invited_guest, commit=False)
+                if error:
+                    db.session.rollback()
+                    return error
+                db.session.commit()
+            else:
+                db.session.rollback()
+                user = None
+                db.session.refresh(invited_guest)
 
-        error = responses.accept_invitation(invited_guest)
-        if error:
-            return error
+        if user is None:
+            error = responses.accept_invitation(invited_guest)
+            if error:
+                return error
 
         body = {'status': invited_guest.status.value}
         if user is not None:
@@ -209,8 +222,10 @@ class InvitedGuestResetAPI(restful.Resource):
             return error
         user = user_repository.get_by_id(invited_guest.user_id)
         try:
+            # Commits the reset together with the queued email.
             responses.send_invitation_email(invited_guest, user, invited_guest.event)
         except Exception as e:
+            db.session.rollback()
             LOGGER.error('Failed to send invitation email to guest with user Id {}, due to {}'.format(user.id, e))
             return errors.INVITED_GUEST_EMAIL_FAILED
         return InvitedGuestAPI._serialize_invited_guest(invited_guest, args['language'] or 'en'), 200

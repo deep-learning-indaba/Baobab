@@ -18,6 +18,7 @@ from app.users.mixins import (AuthenticateMixin, PrivacyPolicyMixin,
                               UserProfileMixin, EventAttendeeMixin)
 from app.users.models import AppUser, PasswordReset, UserComment
 from app.users.repository import UserRepository as user_repository
+from app.invitedGuest.repository import InvitedGuestRepository as invited_guest_repository
 from app.utils import errors, misc
 from app.utils.auth import admin_required, auth_required, generate_token, get_user_from_request
 from app.email_template.service import queue_email
@@ -390,6 +391,7 @@ class PasswordResetConfirmAPI(restful.Resource):
             return RESET_PASSWORD_CODE_EXPIRED
 
         password_reset.user.set_password(args['password'])
+        invited_guest_repository.clear_account_setup_for_user(password_reset.user.id)
         db.session.delete(password_reset)
         db.session.commit()
 

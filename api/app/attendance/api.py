@@ -131,6 +131,8 @@ class AttendanceAPI(AttendanceMixin, restful.Resource):
             tags = invited_guest.invited_guest_tags
         else:
             offer = attendance_repository.get_offer(event_id, user_id)
+            if offer is None:
+                return NOT_A_GUEST
             confirmed = offer.is_confirmed
             invitedguest_role = "General Attendee"
             is_invited_guest = False

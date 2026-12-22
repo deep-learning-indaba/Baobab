@@ -41,13 +41,13 @@ def offer_state(offer):
     return None if offer.is_expired() else 'pending'
 
 
-def accept_invitation(invited_guest):
+def accept_invitation(invited_guest, commit=True):
     """Move a pending invitation to accepted. Accepting again is a no-op.
-    Returns an error response, or None on success."""
+    Returns an error response, or None on success. `commit=False` leaves the commit to the caller."""
     if invited_guest.status == InvitedGuestStatus.REJECTED:
         return errors.INVITATION_REJECTED
     if invited_guest.status == InvitedGuestStatus.PENDING:
-        invited_guest_repository.set_status(invited_guest, InvitedGuestStatus.ACCEPTED)
+        invited_guest_repository.set_status(invited_guest, InvitedGuestStatus.ACCEPTED, commit=commit)
     return None
 
 

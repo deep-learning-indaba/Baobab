@@ -95,7 +95,7 @@ class InvitedGuestAPI(restful.Resource):
             return FORBIDDEN
     
         invited_guest = invited_guest_repository.get_by_id(invited_guest_id)
-        if not invited_guest:
+        if not invited_guest or invited_guest.event_id != event_id:
             return INVITED_GUEST_NOT_FOUND
 
         return InvitedGuestAPI._serialize_invited_guest(invited_guest, language)
@@ -157,9 +157,9 @@ class InvitedGuestAPI(restful.Resource):
         invited_guest_id = args['invited_guest_id']
 
         invited_guest = invited_guest_repository.get_by_id(invited_guest_id)
-        role = invited_guest.role
-        if not invited_guest:
+        if not invited_guest or invited_guest.event_id != event_id:
             return INVITED_GUEST_NOT_FOUND
+        role = invited_guest.role
 
         event = event_repository.get_by_id(event_id)
         user = user_repository.get_by_id(invited_guest.user_id)
@@ -181,22 +181,28 @@ class InvitedGuestAPI(restful.Resource):
 class InvitedGuestTagAPI(restful.Resource, InvitedGuestTagMixin):
     @event_admin_required
     def post(self, event_id):
-        del event_id
         args = self.req_parser.parse_args()
         tag_id = args['tag_id']
         invited_guest_id = args['invited_guest_id']
         language = args['language']
+
+        invited_guest = invited_guest_repository.get_by_id(invited_guest_id)
+        if not invited_guest or invited_guest.event_id != event_id:
+            return INVITED_GUEST_NOT_FOUND
 
         invited_guest_tag = invited_guest_repository.tag_invited_guest(invited_guest_id, tag_id)
         return _serialize_tag(invited_guest_tag.tag, language), 201
 
     @event_admin_required
     def delete(self, event_id):
-        del event_id
         args = self.req_parser.parse_args()
 
         tag_id = args['tag_id']
         invited_guest_id = args['invited_guest_id']
+
+        invited_guest = invited_guest_repository.get_by_id(invited_guest_id)
+        if not invited_guest or invited_guest.event_id != event_id:
+            return INVITED_GUEST_NOT_FOUND
 
         invited_guest_repository.remove_tag_from_invited_guest(invited_guest_id, tag_id)
 
@@ -285,8 +291,7 @@ class CheckIfInvitedGuest(InvitedGuestListMixin, restful.Resource):
         event_id = args['event_id']
         current_user_id = g.current_user['id']
 
-        existing_invited_guest = db.session.query(InvitedGuest).filter(
-            InvitedGuest.event_id == event_id).filter(InvitedGuest.user_id == current_user_id).first()
+        existing_invited_guest = invited_guest_repository.get_active_for_event_and_user(event_id, current_user_id)
 
         try:
             if existing_invited_guest is None:

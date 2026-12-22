@@ -171,7 +171,7 @@ _TYPES = [
                  'Contains the link to respond to the invitation.',
                  "Envoyé lorsqu'un utilisateur existant est ajouté à la liste des invités, et lorsqu'une "
                  "invitation refusée est réinitialisée. Contient le lien pour répondre à l'invitation."),
-              Group.GUESTS, Scope.EVENT, {'guest': v.GuestView}),
+              Group.GUESTS, Scope.EVENT, {'guest': v.GuestView}, sensitive=True),
     EmailType('new-guest', _t('Guest invitation (new account)', "Invitation d'un invité (nouveau compte)"),
               _t('Sent when a guest is invited who has no account yet; the link to respond to the invitation also '
                  'lets them set a password.',
