@@ -374,7 +374,7 @@
     "Event information not available": "Informations sur l'événement non disponibles",
     "Event key for URLs (e.g. indaba2023)": "Clé de l’événement pour les adresses URL (par exemple indaba2023)",
     "Event key is required": "La clé de l'événement est obligatoire",
-    "Event key must be less than 16 characters and contain no spaces": "La clé de l'événement doit comporter moins de 16 caractères et ne doit pas contenir d'espaces",
+    "Event key must be at most 32 characters and contain no spaces": "La clé de l'événement doit comporter au plus 32 caractères et ne doit pas contenir d'espaces",
     "Event must contain at least one translation for 'name' and 'description'": "L'événement doit contenir au moins une traduction pour 'nom' et 'description'",
     "Event must contain same translations for 'name' and 'description'": "L'événement doit contenir les mêmes traductions pour 'nom' et 'description'",
     "Event name in English is required": "Le nom de l'événement en anglais est obligatoire",

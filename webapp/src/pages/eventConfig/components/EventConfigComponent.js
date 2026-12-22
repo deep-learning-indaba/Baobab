@@ -343,8 +343,8 @@ class EventConfigComponent extends Component {
     if (this.state.updatedEvent.key.trim().length === 0) {
       errors.push(this.props.t("Event key is required"));
     }
-    if (this.state.updatedEvent.key.length > 16 || this.state.updatedEvent.key.includes(" ")) {
-      errors.push(this.props.t("Event key must be less than 16 characters and contain no spaces"));
+    if (this.state.updatedEvent.key.length > 32 || this.state.updatedEvent.key.includes(" ")) {
+      errors.push(this.props.t("Event key must be at most 32 characters and contain no spaces"));
     }
     if (this.state.updatedEvent.event_type.length === 0) {
       errors.push(this.props.t("Event type is required"));
