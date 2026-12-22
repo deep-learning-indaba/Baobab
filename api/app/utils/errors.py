@@ -217,5 +217,36 @@ EVENT_GROUP_NOT_FOUND = ({'message': 'No event group exists with that ID.'}, 404
 def EVENT_GROUP_INVALID(message):
     return {'message': message}, 400
 
-
 EVENT_VENUE_MAP_INVALID_FILE = ({'message': 'The venue map must be a PDF, PNG, JPEG, WebP or GIF file.'}, 400)
+
+
+# Organisers. Each error has a stable `code` that the page translates; `message` is the English fallback.
+ORGANISER_COMMITTEE_NOT_FOUND = (
+    {'message': 'No committee exists with that ID.', 'code': 'committee_not_found'}, 404)
+ORGANISER_ROLE_NOT_FOUND = ({'message': 'No organiser role exists with that ID.', 'code': 'role_not_found'}, 404)
+ORGANISER_NOT_FOUND = ({'message': 'No organiser exists with that ID.', 'code': 'organiser_not_found'}, 404)
+ORGANISER_MEMBERSHIP_NOT_FOUND = (
+    {'message': 'No committee membership exists with that ID.', 'code': 'membership_not_found'}, 404)
+ORGANISER_ALREADY_MEMBER = (
+    {'message': 'This person is already a member of that committee.', 'code': 'already_member'}, 409)
+ORGANISER_ACCOUNT_NOT_ELIGIBLE = ({'message': 'That account cannot be linked: it must belong to this '
+                                              'organisation, be active and have a verified email.',
+                                   'code': 'account_not_eligible'}, 400)
+ORGANISER_ROLE_IN_USE = (
+    {'message': 'This role is assigned to at least one committee member.', 'code': 'role_in_use'}, 409)
+ORGANISER_COMMITTEE_HAS_SUBCOMMITTEES = (
+    {'message': 'Remove or move the sub-committees first.', 'code': 'committee_has_subcommittees'}, 409)
+
+
+def ORGANISER_ACCOUNT_ALREADY_LINKED(organiser_id, name):
+    return {'message': 'That account is already linked to someone else on this event.',
+            'code': 'account_already_linked', 'organiser_id': organiser_id, 'name': name}, 409
+
+
+def ORGANISERS_INVALID(code, message, field=None, **params):
+    """A 400 with a stable `code`, the `field` it is about if any, and the values its message uses."""
+    body = {'message': message, 'code': code}
+    if field is not None:
+        body['field'] = field
+    body.update(params)
+    return body, 400

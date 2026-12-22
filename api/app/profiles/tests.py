@@ -117,6 +117,65 @@ class ProfileAPITest(ApiTestCase):
         data = json.loads(response.data)
         self.assertEqual(data['visibility'], 'hidden')
 
+    def make_guest_an_organiser(self, event_id=None):
+        self.add_organiser(event_id or self.event_id, user_id=self.guest_id)
+
+    def get_own_profile(self):
+        header = self.get_auth_header_for('guest@test.com')
+        response = self.app.get('/api/v1/profile?event_id={}'.format(self.event_id), headers=header)
+        return json.loads(response.data)
+
+    def test_update_visibility_to_public_and_back(self):
+        self.seed_static_data()
+        self.make_guest_an_organiser()
+        for visibility in ('public', 'community'):
+            response = self._put_profile({'visibility': visibility})
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(json.loads(response.data)['visibility'], visibility)
+            self.assertEqual(self.get_own_profile()['visibility'], visibility)
+
+    def test_only_organisers_can_be_public(self):
+        self.seed_static_data()
+        self.assertFalse(self.get_own_profile()['can_be_public'])
+        response = self._put_profile({'visibility': 'public', 'headline': 'Unchanged'})
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(json.loads(response.data)['code'], 'public_not_allowed')
+        profile = self.get_own_profile()
+        self.assertEqual(profile['visibility'], 'community')
+        self.assertIsNone(profile['headline'])
+
+        self.make_guest_an_organiser()
+        self.assertTrue(self.get_own_profile()['can_be_public'])
+        self.assertEqual(self._put_profile({'visibility': 'public'}).status_code, 200)
+
+    def test_organiser_of_another_organisations_event_cannot_be_public(self):
+        self.seed_static_data()
+        other_org = self.add_organisation(name='Other Org', domain='other')
+        other_event = self.add_event({'en': 'Other'}, {'en': 'Desc'}, datetime(2025, 6, 1),
+                                     datetime(2025, 6, 10), 'OTHEREV', organisation_id=other_org.id)
+        self.make_guest_an_organiser(other_event.id)
+        self.assertFalse(self.get_own_profile()['can_be_public'])
+
+    def test_public_profile_stays_allowed_until_a_non_organiser_leaves_it(self):
+        self.seed_static_data()
+        db.session.add(MemberProfile(user_id=self.guest_id, visibility='public'))
+        db.session.commit()
+        self.assertTrue(self.get_own_profile()['can_be_public'])
+        self.assertEqual(self._put_profile({'visibility': 'public'}).status_code, 200)
+
+        self.assertEqual(self._put_profile({'visibility': 'community'}).status_code, 200)
+        self.assertFalse(self.get_own_profile()['can_be_public'])
+        response = self._put_profile({'visibility': 'public'})
+        self.assertEqual((response.status_code, json.loads(response.data)['code']), (400, 'public_not_allowed'))
+
+    def test_unknown_visibility_is_ignored(self):
+        self.seed_static_data()
+        self.make_guest_an_organiser()
+        self._put_profile({'visibility': 'public'})
+        response = self._put_profile({'visibility': 'everyone'})
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(json.loads(response.data)['visibility'], 'public')
+
     PHOTO_ID = 'a' * 32
 
     def _put_profile(self, payload):
@@ -302,6 +361,31 @@ class ProfileAPITest(ApiTestCase):
         user_ids = [p['user_id'] for p in data]
         self.assertIn(self.guest_id, user_ids)
         self.assertNotIn(second_guest_id, user_ids)
+
+    def test_public_profiles_are_visible_to_attendees(self):
+        self.seed_static_data()
+        second_guest_id = self.add_user('guest2@test.com', 'Second', 'Guest').id
+        db.session.add(Offer(
+            user_id=second_guest_id,
+            event_id=self.event_id,
+            offer_date=datetime.now(),
+            expiry_date=datetime.now() + timedelta(days=15),
+            payment_required=False,
+            candidate_response=True,
+        ))
+        db.session.add(MemberProfile(user_id=second_guest_id, visibility='public', headline='Hi'))
+        db.session.commit()
+
+        header = self.get_auth_header_for('guest@test.com')
+        response = self.app.get('/api/v1/profile/list?event_id={}'.format(self.event_id), headers=header)
+        self.assertIn(second_guest_id, [p['user_id'] for p in json.loads(response.data)])
+        response = self.app.get(
+            '/api/v1/profile/view?event_id={}&user_id={}'.format(self.event_id, second_guest_id),
+            headers=header,
+        )
+        data = json.loads(response.data)
+        self.assertEqual(data['headline'], 'Hi')
+        self.assertFalse(data.get('hidden', False))
 
     def test_view_another_profile(self):
         self.seed_static_data()
