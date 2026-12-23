@@ -375,7 +375,7 @@
     "Event information not available": "Event information not available",
     "Event key for URLs (e.g. indaba2023)": "Event key for URLs (e.g. indaba2023)",
     "Event key is required": "Event key is required",
-    "Event key must be less than 16 characters and contain no spaces": "Event key must be less than 16 characters and contain no spaces",
+    "Event key must be at most 32 characters and contain no spaces": "Event key must be at most 32 characters and contain no spaces",
     "Event must contain at least one translation for 'name' and 'description'": "Event must contain at least one translation for 'name' and 'description'",
     "Event must contain same translations for 'name' and 'description'": "Event must contain same translations for 'name' and 'description'",
     "Event name in English is required": "Event name in English is required",
