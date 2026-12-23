@@ -1,6 +1,8 @@
 import React, { useState, useEffect } from 'react';
 import VisibilityExpressionEditor from './VisibilityExpressionEditor';
 import { formServices } from '../../../services/form/form.service';
+import { formResponseService } from '../../../services/formResponse';
+import DeleteTestResponsesDialog from '../../../components/form/DeleteTestResponsesDialog';
 
 // Matches REVIEW_SETTING_DEFAULTS in api/app/forms/system.py, which applies
 // when the setting has never been saved.
@@ -43,7 +45,51 @@ const ReviewsRequiredField = ({ value, onChange, t }) => {
   );
 };
 
-const FormSettingsPanel = ({ form, onChange, onClose, t, eventId }) => {
+const FORM_STATUSES = ['closed', 'testing', 'open'];
+
+const getFormStatus = (form) => {
+  if (form.is_open) return 'open';
+  return form.test_mode ? 'testing' : 'closed';
+};
+
+const TestLinkField = ({ url, t }) => {
+  const [copied, setCopied] = useState(false);
+
+  const handleCopy = () => {
+    if (!navigator.clipboard) return;
+    navigator.clipboard.writeText(url).then(() => {
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    });
+  };
+
+  return (
+    <div className="mt-3">
+      <label htmlFor="form-test-link" className="block text-sm font-medium text-foreground mb-2">{t('Test link')}</label>
+      <div className="flex gap-2">
+        <input
+          id="form-test-link"
+          type="text"
+          readOnly
+          value={url}
+          onFocus={(e) => e.target.select()}
+          className="flex-1 min-w-0 px-3 py-2 border border-border rounded-md text-sm bg-surface focus:outline-none focus:ring-2 focus:ring-ring"
+        />
+        <button
+          type="button"
+          onClick={handleCopy}
+          className="px-4 py-2 border border-border rounded-md text-sm font-medium bg-white hover:bg-surface-low transition-colors"
+        >
+          {copied ? t('Copied') : t('Copy')}
+        </button>
+      </div>
+    </div>
+  );
+};
+
+const FormSettingsPanel = ({ form, onChange, onClose, t, eventId, eventKey }) => {
+  const [confirmDeleteTests, setConfirmDeleteTests] = useState(false);
+  const [deleteTestsError, setDeleteTestsError] = useState(null);
   const [availableForms, setAvailableForms] = useState([]);
   const [loadingForms, setLoadingForms] = useState(false);
 
@@ -70,6 +116,30 @@ const FormSettingsPanel = ({ form, onChange, onClose, t, eventId }) => {
   const handleChange = (field, value) => onChange(field, value);
   const handleSettingsChange = (settingKey, value) =>
     onChange('settings', { ...form.settings, [settingKey]: value });
+
+  const statusLabels = {
+    closed: { title: t('Closed'), description: t('Nobody can submit responses.') },
+    testing: { title: t('Testing'), description: t('Only event admins and form testers can submit. Their responses are marked as tests.') },
+    open: { title: t('Open'), description: t("Anyone allowed by the form's rules can submit.") }
+  };
+  const formStatus = getFormStatus(form);
+  const testResponseCount = form.test_response_count || 0;
+
+  const handleStatusChange = (status) => {
+    onChange('is_open', status === 'open');
+    onChange('test_mode', status === 'testing');
+  };
+
+  const handleDeleteTestResponses = async () => {
+    setConfirmDeleteTests(false);
+    setDeleteTestsError(null);
+    const result = await formResponseService.deleteTestResponses(eventId, form.id);
+    if (result.error) {
+      setDeleteTestsError(result.error);
+      return;
+    }
+    onChange('test_response_count', 0);
+  };
 
   const sectionHeadingCls = "text-base font-semibold text-foreground mt-0 mb-4 pb-2 border-b-2 border-border";
 
@@ -178,12 +248,51 @@ const FormSettingsPanel = ({ form, onChange, onClose, t, eventId }) => {
 
           <section className="mb-8">
             <h3 className={sectionHeadingCls}>{t('Form Status')}</h3>
-            <ToggleRow
-              checked={form.is_open || false}
-              onChange={(v) => handleChange('is_open', v)}
-              title={t('Form is open')}
-              description={t('Users can submit responses to this form')}
-            />
+            <fieldset className="border-0 p-0 m-0 mb-3">
+              <legend className="text-sm font-medium text-foreground mb-2 p-0">{t('Form status')}</legend>
+              {FORM_STATUSES.map((status) => (
+                <label
+                  key={status}
+                  className="flex items-start gap-3 p-4 border border-border rounded-lg cursor-pointer hover:bg-surface-low transition-colors mb-2 last:mb-0"
+                >
+                  <input
+                    type="radio"
+                    name="form-status"
+                    value={status}
+                    checked={formStatus === status}
+                    onChange={() => handleStatusChange(status)}
+                    className="mt-1"
+                  />
+                  <div className="flex flex-col gap-0.5 flex-1">
+                    <span className="font-medium text-foreground text-sm">{statusLabels[status].title}</span>
+                    <span className="text-sm text-muted-foreground leading-snug">{statusLabels[status].description}</span>
+                  </div>
+                </label>
+              ))}
+            </fieldset>
+            {formStatus === 'testing' && form.id && (
+              <div className="mb-3">
+                <TestLinkField url={`${window.location.origin}/${eventKey}/forms/${form.id}`} t={t} />
+              </div>
+            )}
+            {formStatus === 'open' && testResponseCount > 0 && (
+              <div role="status" className="mb-3 px-4 py-3 rounded-lg text-sm border bg-amber-50 text-amber-700 border-amber-200">
+                {t("This form still has {{count}} test responses. They're excluded from statistics and review assignment, but you may want to delete them first.", { count: testResponseCount })}
+                {' '}
+                <button
+                  type="button"
+                  onClick={() => setConfirmDeleteTests(true)}
+                  className="font-medium underline bg-transparent border-none p-0 cursor-pointer text-amber-700"
+                >
+                  {t('Delete test responses')}
+                </button>
+              </div>
+            )}
+            {deleteTestsError && (
+              <div className="mb-3 px-4 py-3 rounded-lg text-sm border bg-error/10 text-error border-error/20">
+                {deleteTestsError}
+              </div>
+            )}
             <ToggleRow
               checked={form.is_active || false}
               onChange={(v) => handleChange('is_active', v)}
@@ -203,6 +312,12 @@ const FormSettingsPanel = ({ form, onChange, onClose, t, eventId }) => {
             {t('Close')}
           </button>
         </div>
+        <DeleteTestResponsesDialog
+          visible={confirmDeleteTests}
+          count={testResponseCount}
+          onOK={handleDeleteTestResponses}
+          onCancel={() => setConfirmDeleteTests(false)}
+        />
       </div>
     </div>
   );

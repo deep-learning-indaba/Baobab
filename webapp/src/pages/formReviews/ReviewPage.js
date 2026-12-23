@@ -11,7 +11,7 @@ import { userService } from "../../services/user/user.service";
 import { resolveContentLanguage } from "../../utils/eventLanguages";
 import { scrollToTop } from "../../utils/scroll";
 import {
-  STATUS, ReviewStatusBadge, identifierText, weightedScore, weightedQuestions, formatScore, PageMessage, Spinner,
+  STATUS, ReviewStatusBadge, identifierText, weightedScore, weightedQuestions, formatScore, PageMessage, Spinner, TestBadge,
 } from "./reviewUtils";
 
 function FlagModal({ visible, onClose, eventId, applicantUserId, t }) {
@@ -87,6 +87,12 @@ export default function ReviewPage({ event, match, history }) {
     return { ...application, answers: [...application.answers, ...(application.dependency_answers || [])] };
   }, [data]);
 
+  // The renderer reads `test_access` from the form it is given.
+  const reviewForm = useMemo(
+    () => (data ? { ...data.review_form, test_access: data.test_access } : null),
+    [data]
+  );
+
   const save = useCallback(async ({ answers: formAnswers }) => {
     const result = await formResponseService.updateResponse(reviewFormId, reviewResponseId, { answers: formAnswers });
     if (result.error) return { success: false, error: result.error };
@@ -132,7 +138,10 @@ export default function ReviewPage({ event, match, history }) {
           <Link to={`/${event.key}/reviews`} className="text-sm font-medium text-action hover:underline">
             ← {t('All reviews')}
           </Link>
-          <h1 className="font-heading text-2xl font-bold text-foreground break-words">{title}</h1>
+          <h1 className="font-heading text-2xl font-bold text-foreground break-words">
+            {title}
+            {data.review_response.is_test && <TestBadge t={t} />}
+          </h1>
           <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
             <ReviewStatusBadge status={isSubmitted ? STATUS.SUBMITTED : data.status} t={t} />
             {navigation.position && (
@@ -204,7 +213,7 @@ export default function ReviewPage({ event, match, history }) {
         <section className={`${mobileTab === 'review' ? '' : 'hidden'} lg:block bg-white rounded-2xl border border-border shadow-sm`}>
           <FormRenderer
             key={data.review_response.id}
-            form={data.review_form}
+            form={reviewForm}
             response={data.review_response}
             linkedResponse={dependencyResponse}
             language={language}
@@ -212,7 +221,7 @@ export default function ReviewPage({ event, match, history }) {
             onSubmit={submit}
             onAnswersChange={setAnswers}
             showConfirmation={false}
-            readOnly={!data.review_form.is_open}
+            readOnly={!(data.review_form.is_open || data.test_access)}
             autoSaveInterval={isSubmitted ? 0 : 30000}
           />
         </section>

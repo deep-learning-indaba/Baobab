@@ -1,5 +1,5 @@
 from app import db
-from app.invitedGuest.models import InvitedGuest, GuestRegistration, GuestRegistrationAnswer
+from app.invitedGuest.models import InvitedGuest, GuestRegistration, GuestRegistrationAnswer, InvitedGuestStatus
 from app.users.models import AppUser
 from app.events.models import Event
 from app.registration.models import RegistrationForm, RegistrationQuestion
@@ -7,6 +7,11 @@ from app.attendance.models import Attendance
 from sqlalchemy.sql import exists
 from app import LOGGER
 from sqlalchemy import and_, func, cast, Date
+
+
+def _active_guest():
+    """Excludes guests who declined their invitation."""
+    return InvitedGuest.status != InvitedGuestStatus.REJECTED
 
 
 class GuestRegistrationRepository():
@@ -18,6 +23,8 @@ class GuestRegistrationRepository():
             AppUser, InvitedGuest.user_id == AppUser.id
         ).filter(
             InvitedGuest.event_id == event_id
+        ).filter(
+            _active_guest()
         ).outerjoin(
             GuestRegistration, InvitedGuest.user_id == GuestRegistration.user_id
         ).filter(stmt).all()
@@ -31,6 +38,8 @@ class GuestRegistrationRepository():
             AppUser, InvitedGuest.user_id == AppUser.id
         ).filter(
             InvitedGuest.event_id == event_id
+        ).filter(
+            _active_guest()
         ).outerjoin(
             GuestRegistration, and_(InvitedGuest.user_id == GuestRegistration.user_id, GuestRegistration.registration_form_id == registration_form_id)
         ).all()
@@ -48,6 +57,8 @@ class GuestRegistrationRepository():
             InvitedGuest, InvitedGuest.user_id == GuestRegistration.user_id
         ).filter(
             InvitedGuest.event_id == event_id
+        ).filter(
+            _active_guest()
         ).join(
             AppUser, InvitedGuest.user_id == AppUser.id
         ).all()
@@ -66,6 +77,8 @@ class GuestRegistrationRepository():
             InvitedGuest, InvitedGuest.user_id == GuestRegistration.user_id
         ).filter(
             InvitedGuest.event_id == event_id
+        ).filter(
+            _active_guest()
         ).join(
             AppUser, InvitedGuest.user_id == AppUser.id
         ).filter(stmt).all()
@@ -74,6 +87,7 @@ class GuestRegistrationRepository():
     def count_guests(event_id):
         count = (db.session.query(InvitedGuest)
                         .filter_by(event_id=event_id)
+                        .filter(_active_guest())
                         .count())
         return count
 
@@ -82,6 +96,9 @@ class GuestRegistrationRepository():
         count = (db.session.query(GuestRegistration)
                         .join(RegistrationForm, GuestRegistration.registration_form_id == RegistrationForm.id)
                         .filter_by(event_id=event_id)
+                        .join(InvitedGuest, and_(InvitedGuest.user_id == GuestRegistration.user_id,
+                                                 InvitedGuest.event_id == event_id))
+                        .filter(_active_guest())
                         .count())
         return count
     
@@ -90,6 +107,9 @@ class GuestRegistrationRepository():
         timeseries = (db.session.query(cast(GuestRegistration.created_at, Date), func.count(GuestRegistration.created_at))
                         .join(RegistrationForm, GuestRegistration.registration_form_id == RegistrationForm.id)
                         .filter_by(event_id=event_id)
+                        .join(InvitedGuest, and_(InvitedGuest.user_id == GuestRegistration.user_id,
+                                                 InvitedGuest.event_id == event_id))
+                        .filter(_active_guest())
                         .group_by(cast(GuestRegistration.created_at, Date))
                         .order_by(cast(GuestRegistration.created_at, Date))
                         .all())

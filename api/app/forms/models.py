@@ -280,6 +280,9 @@ class Form(db.Model):
     # Basic form properties
     is_active = db.Column(db.Boolean(), nullable=False, default=True)
     is_open = db.Column(db.Boolean(), nullable=False, default=True)
+    # True while the form is closed to the public but open to testers.
+    # Ignored when is_open is True.
+    test_mode = db.Column(db.Boolean(), nullable=False, default=False, server_default='false')
     multiple_responses = db.Column(db.Boolean(), nullable=False, default=False)
     allow_edits = db.Column(db.Boolean(), nullable=False, default=True)
     linked_form_id = db.Column(db.Integer(), db.ForeignKey('form.id'), nullable=True)
@@ -318,12 +321,13 @@ class Form(db.Model):
                             name='uq_event_form_type_stage'),
     )
     
-    def __init__(self, event_id, created_by_user_id, is_open=True, is_active=True, 
+    def __init__(self, event_id, created_by_user_id, is_open=True, is_active=True, test_mode=False,
                  linked_form_id=None, multiple_responses=False, allow_edits=True, 
                  visibility_expression=None, settings=None, form_type=None, stage=None):
         self.event_id = event_id
         self.created_by_user_id = created_by_user_id
         self.is_open = is_open
+        self.test_mode = test_mode
         self.is_active = is_active
         self.linked_form_id = linked_form_id
         self.multiple_responses = multiple_responses
@@ -598,6 +602,8 @@ class FormResponse(db.Model):
     is_withdrawn = db.Column(db.Boolean(), nullable=False, default=False)
     withdrawn_timestamp = db.Column(db.DateTime(), nullable=True)
     started_timestamp = db.Column(db.DateTime(), nullable=False)
+    # Set once, at creation, when the response was created through test access.
+    is_test = db.Column(db.Boolean(), nullable=False, default=False, server_default='false')
     
     language = db.Column(db.String(2), nullable=False, default='en')
     
@@ -637,6 +643,7 @@ class FormResponse(db.Model):
         self.linked_response_id = linked_response_id
         self.is_submitted = False
         self.is_withdrawn = False
+        self.is_test = False
         self.started_timestamp = datetime.now()
     
     def calculate_score(self):

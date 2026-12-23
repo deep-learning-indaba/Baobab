@@ -33,6 +33,14 @@ export function ReviewStatusBadge({ status, t }) {
   return <Badge variant="secondary">{t('Not started')}</Badge>;
 }
 
+export function TestBadge({ t }) {
+  return (
+    <span className="ml-2 inline-flex items-center px-2 py-0.5 rounded-full text-xs font-semibold bg-amber-50 text-amber-700 border border-amber-200 align-middle">
+      {t('Test')}
+    </span>
+  );
+}
+
 export function personName(person) {
   if (!person) return '';
   return formatUserName(person.user_title, person.firstname, person.lastname);

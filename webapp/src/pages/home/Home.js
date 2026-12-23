@@ -8,6 +8,7 @@ import { Card, CardTitle } from '../../components/ui/card';
 import { Badge } from '../../components/ui/badge';
 import { buttonVariants } from '../../components/ui/button';
 import { cn } from '../../utils/styling/styling';
+import { canCreateEvents } from '../../utils/user';
 import { getEventLanguages, isEventInLanguage } from '../../utils/eventLanguages';
 
 /* ── Guest hero ─────────────────────────────────────────────── */
@@ -562,12 +563,13 @@ class Home extends Component {
               </section>
             )}
 
-            {user.is_admin && (
+            {canCreateEvents(user) && (
               <div>
                 <a href="../eventConfig" className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-sm font-semibold transition-colors shadow-sm border border-transparent !text-white !bg-action hover:!bg-action-container">
                   <i className="fas fa-plus" style={{ fontSize: 14 }} />
                   {t('Create New Event')}
                 </a>
+                {user.is_admin && (<>
                 <a href="../emailSettings" className="ml-2 inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-sm font-semibold transition-colors border border-action !text-action hover:bg-surface-low">
                   <i className="fas fa-envelope" style={{ fontSize: 14 }} />
                   {t('Email settings')}
@@ -580,6 +582,7 @@ class Home extends Component {
                   <i className="fas fa-layer-group" style={{ fontSize: 14 }} />
                   {t('Event groups')}
                 </a>
+                </>)}
               </div>
             )}
 

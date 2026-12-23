@@ -376,6 +376,10 @@ class GoogleWorkspaceClient:
     # Rows per values().update() call, to stay under Google's per-request payload limit.
     _SHEETS_WRITE_BATCH_ROWS = 500
 
+    # Grid size of a newly created Sheet.
+    _SHEETS_DEFAULT_ROWS = 1000
+    _SHEETS_DEFAULT_COLUMNS = 26
+
     def create_spreadsheet(self, title, rows, share_with_email):
         """Create a new Sheet, write `rows` (a list of lists, header first),
         share it with `share_with_email` as a writer, and return its URL.
@@ -397,6 +401,8 @@ class GoogleWorkspaceClient:
             spreadsheet_id = spreadsheet['spreadsheetId']
             spreadsheet_url = spreadsheet['spreadsheetUrl']
 
+        self._ensure_grid_fits(spreadsheet_id, rows)
+
         for start in range(0, len(rows), self._SHEETS_WRITE_BATCH_ROWS):
             self._write_rows_batch(spreadsheet_id, start, rows[start:start + self._SHEETS_WRITE_BATCH_ROWS])
 
@@ -408,6 +414,29 @@ class GoogleWorkspaceClient:
         ).execute())
 
         return spreadsheet_url
+
+    def _ensure_grid_fits(self, spreadsheet_id, rows):
+        """A new sheet has a fixed grid (1000 rows x 26 columns) and values
+        written outside it are rejected, so grow it to fit `rows` first."""
+        needed_rows = len(rows)
+        needed_columns = max((len(row) for row in rows), default=0)
+        if needed_rows <= self._SHEETS_DEFAULT_ROWS and needed_columns <= self._SHEETS_DEFAULT_COLUMNS:
+            return
+
+        spreadsheet = self._call(lambda: self.sheets.spreadsheets().get(
+            spreadsheetId=spreadsheet_id, fields='sheets.properties.sheetId').execute())
+        sheet_id = spreadsheet['sheets'][0]['properties']['sheetId']
+        grid = {
+            'rowCount': max(needed_rows, self._SHEETS_DEFAULT_ROWS),
+            'columnCount': max(needed_columns, self._SHEETS_DEFAULT_COLUMNS),
+        }
+        self._call(lambda: self.sheets.spreadsheets().batchUpdate(
+            spreadsheetId=spreadsheet_id,
+            body={'requests': [{'updateSheetProperties': {
+                'properties': {'sheetId': sheet_id, 'gridProperties': grid},
+                'fields': 'gridProperties.rowCount,gridProperties.columnCount',
+            }}]},
+        ).execute())
 
     def _write_rows_batch(self, spreadsheet_id, start_row_offset, chunk):
         self._call(lambda: self.sheets.spreadsheets().values().update(

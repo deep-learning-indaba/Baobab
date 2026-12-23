@@ -7,6 +7,7 @@ from .files import api as files_api
 from .events import api as events_api
 from .reviews import api as reviews_api
 from .invitedGuest import api as invitedGuest_api
+from .invitedGuest import invitation_api
 from .references import api as reference_api
 from .registration import api as registration_api
 from .offer import api as offer_api
@@ -33,6 +34,7 @@ from .outbox import history as outbox_history_api
 from .email_template import api as email_template_api
 from .documents import api as documents_api
 from .events import event_groups_api
+from .organisers import api as organisers_api
 
 rest_api.add_resource(users_api.UserAPI, '/api/v1/user')
 rest_api.add_resource(users_api.UserCommentAPI, '/api/v1/user-comment')
@@ -94,6 +96,11 @@ rest_api.add_resource(invitedGuest_api.CreateUser,
                       '/api/v1/invitedGuest/create')
 rest_api.add_resource(invitedGuest_api.InvitedGuestList,
                       '/api/v1/invitedGuestList')
+rest_api.add_resource(invitation_api.GuestInvitationAPI, '/api/v1/guest-invitation')
+rest_api.add_resource(invitation_api.GuestInvitationAcceptAPI, '/api/v1/guest-invitation/accept')
+rest_api.add_resource(invitation_api.GuestInvitationRejectAPI, '/api/v1/guest-invitation/reject')
+rest_api.add_resource(invitation_api.InvitedGuestRespondAPI, '/api/v1/invitedGuest/respond')
+rest_api.add_resource(invitation_api.InvitedGuestResetAPI, '/api/v1/invitedGuest/reset')
 rest_api.add_resource(invitedGuest_api.CheckIfInvitedGuest,
                       '/api/v1/checkIfInvitedGuest')
 rest_api.add_resource(reference_api.ReferenceRequestListAPI,
@@ -194,6 +201,7 @@ rest_api.add_resource(forms_api.FormResponseListAdminAPI, '/api/v1/forms/<int:fo
 rest_api.add_resource(forms_api.FormResponseExportAPI, '/api/v1/forms/<int:form_id>/responses/export')
 rest_api.add_resource(forms_api.FormResponseStatsAPI, '/api/v1/forms/<int:form_id>/responses/stats')
 rest_api.add_resource(forms_api.FormResponseDetailAdminAPI, '/api/v1/forms/<int:form_id>/responses/<int:response_id>/admin')
+rest_api.add_resource(forms_api.FormTestResponsesAPI, '/api/v1/forms/<int:form_id>/test-responses')
 # Programme routes
 rest_api.add_resource(programme_api.SessionListAPI, '/api/v1/programme/sessions')
 rest_api.add_resource(programme_api.SessionAPI, '/api/v1/programme/sessions/<int:session_id>')
@@ -342,6 +350,34 @@ rest_api.add_resource(documents_api.DerivedPlaceholderAPI,
 
 rest_api.add_resource(event_groups_api.EventGroupListAPI, '/api/v1/event-groups')
 rest_api.add_resource(event_groups_api.EventGroupAPI, '/api/v1/event-groups/<int:group_id>')
+rest_api.add_resource(event_groups_api.EventGroupCreatorListAPI, '/api/v1/event-groups/<int:group_id>/creators')
+rest_api.add_resource(event_groups_api.EventGroupCreatorAPI,
+                      '/api/v1/event-groups/<int:group_id>/creators/<int:user_id>')
 rest_api.add_resource(event_groups_api.EventGroupOrderAPI, '/api/v1/event-groups/order')
 rest_api.add_resource(event_groups_api.EventGroupEventListAPI, '/api/v1/event-groups/events')
 rest_api.add_resource(event_groups_api.EventGroupEventAPI, '/api/v1/event-groups/events/<int:event_id>')
+
+rest_api.add_resource(organisers_api.OrganiserEditorAPI, '/api/v1/events/<int:event_id>/organisers')
+rest_api.add_resource(organisers_api.OrganiserCommitteeListAPI,
+                      '/api/v1/events/<int:event_id>/organiser-committees')
+rest_api.add_resource(organisers_api.OrganiserCommitteeOrderAPI,
+                      '/api/v1/events/<int:event_id>/organiser-committees/order')
+rest_api.add_resource(organisers_api.OrganiserCommitteeAPI,
+                      '/api/v1/events/<int:event_id>/organiser-committees/<int:committee_id>')
+rest_api.add_resource(organisers_api.OrganiserRoleListAPI,
+                      '/api/v1/events/<int:event_id>/organiser-roles')
+rest_api.add_resource(organisers_api.OrganiserRoleAPI,
+                      '/api/v1/events/<int:event_id>/organiser-roles/<int:role_id>')
+rest_api.add_resource(organisers_api.OrganiserCommitteeMemberListAPI,
+                      '/api/v1/events/<int:event_id>/organiser-committees/<int:committee_id>/members')
+rest_api.add_resource(organisers_api.OrganiserCommitteeImportAPI,
+                      '/api/v1/events/<int:event_id>/organiser-committees/<int:committee_id>/members/import')
+rest_api.add_resource(organisers_api.OrganiserCommitteeMemberOrderAPI,
+                      '/api/v1/events/<int:event_id>/organiser-committees/<int:committee_id>/members/order')
+rest_api.add_resource(organisers_api.OrganiserMembershipAPI,
+                      '/api/v1/events/<int:event_id>/organiser-memberships/<int:membership_id>')
+rest_api.add_resource(organisers_api.OrganiserAPI,
+                      '/api/v1/events/<int:event_id>/organisers/<int:organiser_id>')
+rest_api.add_resource(organisers_api.PublicOrganisersAPI, '/api/v1/public/organisers/<string:event_key>')
+rest_api.add_resource(organisers_api.OrganiserAccountSearchAPI,
+                      '/api/v1/events/<int:event_id>/organiser-account-search')

@@ -38,6 +38,8 @@ const FormEditor = ({
       description: languages.reduce((acc, lang) => { acc[lang.code] = ''; return acc; }, {}),
       is_active: true,
       is_open: true,
+      test_mode: false,
+      test_response_count: 0,
       multiple_responses: false,
       allow_edits: true,
       visibility_expression: null,
@@ -344,6 +346,7 @@ const FormEditor = ({
           onClose={() => setShowSettings(false)}
           t={t}
           eventId={eventId}
+          eventKey={eventKey}
         />
       )}
 

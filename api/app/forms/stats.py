@@ -4,15 +4,16 @@ from sqlalchemy.orm import aliased
 
 from app import db
 from app.forms.models import FormResponse
-from app.forms.system import review_setting
+from app.forms.system import exclude_test, review_setting
 from app.invitedGuest.models import InvitedGuest
+from app.invitedGuest.repository import InvitedGuestRepository
 from app.utils.timeseries import daily_counts
 
 
 def application_stats(app_form):
     if app_form is None:
         return {'total': 0, 'submitted': 0, 'withdrawn': 0, 'submitted_timeseries': []}
-    responses = db.session.query(FormResponse).filter(FormResponse.form_id == app_form.id)
+    responses = exclude_test(db.session.query(FormResponse).filter(FormResponse.form_id == app_form.id))
     submitted = responses.filter(FormResponse.is_submitted == True)  # noqa: E712
     return {
         'total': responses.count(),
@@ -29,11 +30,11 @@ def count_unallocated_reviews(review_form, tag_ids=()):
         return 0
     num_reviews_required = review_setting(review_form, 'num_reviews_required')
 
-    applications = db.session.query(FormResponse).filter(
+    applications = exclude_test(db.session.query(FormResponse).filter(
         FormResponse.form_id == review_form.linked_form_id,
         FormResponse.is_submitted == True,  # noqa: E712
         FormResponse.is_withdrawn == False,  # noqa: E712
-    ).all()
+    )).all()
     if tag_ids:
         applications = [
             a for a in applications
@@ -44,10 +45,10 @@ def count_unallocated_reviews(review_form, tag_ids=()):
         return 0
 
     assignment_counts = dict(
-        db.session.query(FormResponse.linked_response_id, func.count(FormResponse.id))
-        .filter(FormResponse.form_id == review_form.id,
-                FormResponse.linked_response_id.in_(application_ids),
-                FormResponse.is_withdrawn == False)  # noqa: E712
+        exclude_test(db.session.query(FormResponse.linked_response_id, func.count(FormResponse.id))
+                     .filter(FormResponse.form_id == review_form.id,
+                             FormResponse.linked_response_id.in_(application_ids),
+                             FormResponse.is_withdrawn == False))  # noqa: E712
         .group_by(FormResponse.linked_response_id)
         .all()
     )
@@ -67,10 +68,10 @@ def _unfinished_reviews_of_live_applications(reviews):
 def review_stats(review_form):
     if review_form is None:
         return {'required': 0, 'completed': 0, 'incomplete': 0, 'unallocated': 0, 'timeseries': []}
-    reviews = db.session.query(FormResponse).filter(
+    reviews = exclude_test(db.session.query(FormResponse).filter(
         FormResponse.form_id == review_form.id,
         FormResponse.is_withdrawn == False,  # noqa: E712
-    )
+    ))
     completed = reviews.filter(FormResponse.is_submitted == True)  # noqa: E712
     return {
         'required': review_setting(review_form, 'num_reviews_required'),
@@ -84,15 +85,16 @@ def review_stats(review_form):
 def registration_stats(event_id, registration_form):
     """Submitted registrations, split into invited guests and everyone else
     (who registers through an accepted offer)."""
-    guests = db.session.query(InvitedGuest.user_id).filter(InvitedGuest.event_id == event_id)
+    guests = db.session.query(InvitedGuest.user_id).filter(
+        InvitedGuest.event_id == event_id, InvitedGuestRepository.active_filter())
     num_guests = guests.count()
     if registration_form is None:
         return {'registrations': 0, 'guests': num_guests, 'registered_guests': 0}
-    submitted = db.session.query(FormResponse).filter(
+    submitted = exclude_test(db.session.query(FormResponse).filter(
         FormResponse.form_id == registration_form.id,
         FormResponse.is_submitted == True,  # noqa: E712
         FormResponse.is_withdrawn == False,  # noqa: E712
-    )
+    ))
     registered_guests = submitted.filter(FormResponse.user_id.in_(guests.subquery())).count()
     return {
         'registrations': submitted.count() - registered_guests,
