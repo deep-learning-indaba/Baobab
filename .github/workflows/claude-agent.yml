@@ -312,6 +312,12 @@ jobs:
           anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
           github_token: ${{ github.token }}
           prompt: ${{ needs.pick.outputs.prompt }}
+          # When the triggering event is on a PR, the action denies node, pnpm, python
+          # and similar commands unless the PR author has write access. The agent's own
+          # PRs are authored by github-actions[bot], which never qualifies, and the
+          # picked work is unrelated to the triggering PR anyway: the job checks out
+          # develop and only works on maintainer-labelled issues and claude/* branches.
+          restrict_untrusted_prs: "false"
           claude_args: >-
             --model ${{ needs.pick.outputs.model }}
             --max-turns ${{ needs.pick.outputs.max_turns }}
