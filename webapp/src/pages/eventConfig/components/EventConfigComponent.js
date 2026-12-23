@@ -10,6 +10,8 @@ import FormDate from "../../../components/form/FormDate";
 import FormSelect from "../../../components/form/FormSelect";
 import { getEventLanguages } from "../../../utils/eventLanguages";
 import VenueMapField from "./VenueMapField";
+import { userService } from "../../../services/user";
+import { canCreateEvents, creatableGroupIds } from "../../../utils/user";
 
 const APPLICATION_DATES = ["application_open", "application_close"];
 const REVIEW_DATES = ["review_open", "review_close"];
@@ -89,10 +91,23 @@ class EventConfigComponent extends Component {
     };
   }
 
+  // Event creators who are not org admins must put the new event in one of their groups.
+  isGroupRestricted = () =>
+    this.state.isNewEvent && !(this.props.user && this.props.user.is_admin);
+
   componentDidMount() {
     eventGroupService.getGroups().then(result => {
       if (!result.error) {
-        this.setState({ eventGroups: result.data || [] });
+        let groups = result.data || [];
+        if (this.isGroupRestricted()) {
+          const allowed = creatableGroupIds(this.props.user);
+          groups = groups.filter(g => allowed.includes(g.id));
+        }
+        this.setState({ eventGroups: groups }, () => {
+          if (this.isGroupRestricted() && groups.length > 0 && !this.state.updatedEvent.event_group_id) {
+            this.updateEventState({ ...this.state.updatedEvent, event_group_id: groups[0].id });
+          }
+        });
       }
     });
     if (this.props.event) {
@@ -146,7 +161,15 @@ class EventConfigComponent extends Component {
           });
         }
         else {
-          this.props.history.goBack();
+          // The session payload lists the creator's roles on the new event, so refresh it
+          // before navigating to the event; the stored session is kept if the refresh fails.
+          const eventKey = result.event ? result.event.key : event_with_times.key;
+          userService.authRefresh().then(user => {
+            if (user && !user.error) {
+              localStorage.setItem("user", JSON.stringify(user));
+            }
+            window.location.assign("/" + eventKey);
+          });
         }});
     }
     else {
@@ -340,6 +363,9 @@ class EventConfigComponent extends Component {
         errors.push(this.props.t(error_text));
       }
     });
+    if (this.isGroupRestricted() && !this.state.updatedEvent.event_group_id) {
+      errors.push(this.props.t("Choose an event group"));
+    }
     if (this.state.updatedEvent.key.trim().length === 0) {
       errors.push(this.props.t("Event key is required"));
     }
@@ -550,6 +576,16 @@ class EventConfigComponent extends Component {
     }
 
     const t = this.props.t;
+
+    if (isNewEvent && !canCreateEvents(this.props.user)) {
+      return (
+        <div className="bg-error/10 text-error border border-error/20 p-4 rounded-xl text-sm w-full text-center mt-6">
+          {t("You don't have permission to view this page.")}
+        </div>
+      );
+    }
+
+    const groupRestricted = this.isGroupRestricted();
     const languages = this.getLanguages();
     const isMultiLingual = languages.length > 1;
 
@@ -643,9 +679,9 @@ class EventConfigComponent extends Component {
               </div>
             </div>
 
-            {this.state.eventGroups.length > 0 && (() => {
+            {(this.state.eventGroups.length > 0 || groupRestricted) && (() => {
               const groupOptions = [
-                { value: null, label: t("No group") },
+                ...(groupRestricted ? [] : [{ value: null, label: t("No group") }]),
                 ...this.state.eventGroups.map(g => ({
                   value: g.id,
                   label: groupDisplayName(g, this.props.i18n && this.props.i18n.language)
@@ -657,6 +693,7 @@ class EventConfigComponent extends Component {
                   <label
                     className="block text-sm font-semibold text-foreground/90"
                     htmlFor="event_group_id">
+                    {groupRestricted && <span className="text-error mr-1">*</span>}
                     {t("Event group")}
                   </label>
                   <FormSelect
