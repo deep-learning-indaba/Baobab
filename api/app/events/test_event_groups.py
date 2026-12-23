@@ -3,6 +3,7 @@ from datetime import datetime, timedelta
 
 from app import db
 from app.events.models import Event, EventGroup
+from app.users.models import AppUser
 from app.organisation.resolver import OrganisationResolver
 from app.utils.testing import ApiTestCase
 
@@ -259,3 +260,28 @@ class EventGroupsApiTest(ApiTestCase):
         self.assertIsNone(self.data(response)['event_group_id'])
         db.session.expire_all()
         self.assertIsNone(Event.query.get(event_id).event_group_id)
+
+
+class IsEventCreatorTest(ApiTestCase):
+    def setUp(self):
+        super().setUp()
+        self.admin_id = self.add_user(email='admin@user.com', is_admin=True).id
+        self.creator_id = self.add_user(email='creator@user.com').id
+        self.other_group_creator_id = self.add_user(email='othergroup@user.com').id
+        self.plain_id = self.add_user(email='plain@user.com').id
+        self.group_id = self.add_event_group({'en': 'Group A'}).id
+        self.other_group_id = self.add_event_group({'en': 'Group B'}).id
+        self.add_event_group_role(self.creator_id, self.group_id)
+        self.add_event_group_role(self.other_group_creator_id, self.other_group_id)
+
+    def test_org_admin_without_role(self):
+        self.assertTrue(AppUser.query.get(self.admin_id).is_event_creator(self.group_id))
+
+    def test_user_with_role_on_group(self):
+        self.assertTrue(AppUser.query.get(self.creator_id).is_event_creator(self.group_id))
+
+    def test_user_with_role_on_other_group(self):
+        self.assertFalse(AppUser.query.get(self.other_group_creator_id).is_event_creator(self.group_id))
+
+    def test_user_without_role(self):
+        self.assertFalse(AppUser.query.get(self.plain_id).is_event_creator(self.group_id))
