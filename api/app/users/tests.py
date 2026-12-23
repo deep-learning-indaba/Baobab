@@ -14,6 +14,7 @@ from app.utils.errors import POLICY_ALREADY_AGREED, POLICY_NOT_AGREED
 from app.utils.testing import ApiTestCase
 from app.outbox.models import OutboxMessage
 from mock import patch
+from sqlalchemy import func
 
 USER_DATA = {
         'email': 'something@email.com',
@@ -78,6 +79,21 @@ class UserApiTest(ApiTestCase):
 
         response = self.app.post('/api/v1/user', data=USER_DATA)
         assert response.status_code == 409
+
+    def test_duplicate_registration_different_case(self):
+        self.seed_static_data()
+        response = self.app.post('/api/v1/user', data=USER_DATA)
+        assert response.status_code == 201
+
+        user_data = copy.deepcopy(USER_DATA)
+        user_data['email'] = USER_DATA['email'].upper()
+        response = self.app.post('/api/v1/user', data=user_data)
+        assert response.status_code == 409
+
+        data = json.loads(response.data)
+        assert 'already exists' in data['message']
+        assert AppUser.query.filter(
+            func.lower(AppUser.email) == USER_DATA['email']).count() == 1
 
     def test_policy_not_agreed(self):
         self.seed_static_data()
