@@ -350,6 +350,9 @@ rest_api.add_resource(documents_api.DerivedPlaceholderAPI,
 
 rest_api.add_resource(event_groups_api.EventGroupListAPI, '/api/v1/event-groups')
 rest_api.add_resource(event_groups_api.EventGroupAPI, '/api/v1/event-groups/<int:group_id>')
+rest_api.add_resource(event_groups_api.EventGroupCreatorListAPI, '/api/v1/event-groups/<int:group_id>/creators')
+rest_api.add_resource(event_groups_api.EventGroupCreatorAPI,
+                      '/api/v1/event-groups/<int:group_id>/creators/<int:user_id>')
 rest_api.add_resource(event_groups_api.EventGroupOrderAPI, '/api/v1/event-groups/order')
 rest_api.add_resource(event_groups_api.EventGroupEventListAPI, '/api/v1/event-groups/events')
 rest_api.add_resource(event_groups_api.EventGroupEventAPI, '/api/v1/event-groups/events/<int:event_id>')

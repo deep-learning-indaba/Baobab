@@ -224,6 +224,7 @@ EMAIL_CONTENT_UNAVAILABLE = ({'message': 'This email cannot be resent: its conte
 
 # Event groups
 EVENT_GROUP_NOT_FOUND = ({'message': 'No event group exists with that ID.'}, 404)
+EVENT_GROUP_CREATOR_NOT_FOUND = ({'message': 'This user is not an event creator for this group.'}, 404)
 
 
 def EVENT_GROUP_INVALID(message):
