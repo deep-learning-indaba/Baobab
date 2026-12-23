@@ -279,6 +279,29 @@ class UserApiTest(ApiTestCase):
             {'event_id': self.event2_id, 'role': 'reviewer'},
         ])
 
+    def test_authentication_and_refresh_include_event_group_roles(self):
+        self.seed_static_data()
+        response = self.app.post('/api/v1/user', data=USER_DATA)
+        user_id = json.loads(response.data)['id']
+        user = db.session.query(AppUser).filter(AppUser.id == user_id).first()
+        self.app.get('/api/v1/verify-email?token=' + user.verify_token)
+
+        response = self.app.post('/api/v1/authenticate', data=AUTH_DATA)
+        data = json.loads(response.data)
+        self.assertEqual(data['event_group_roles'], [])
+        headers = {'Authorization': data['token']}
+        response = self.app.get('/api/v1/authenticationrefresh', headers=headers)
+        self.assertEqual(json.loads(response.data)['event_group_roles'], [])
+
+        group_id = self.add_event_group({'en': 'Group'}).id
+        self.add_event_group_role(user_id, group_id)
+        expected = [{'event_group_id': group_id, 'role': 'event-creator'}]
+
+        response = self.app.post('/api/v1/authenticate', data=AUTH_DATA)
+        self.assertEqual(json.loads(response.data)['event_group_roles'], expected)
+        response = self.app.get('/api/v1/authenticationrefresh', headers=headers)
+        self.assertEqual(json.loads(response.data)['event_group_roles'], expected)
+
     def test_password_reset_user_does_not_exist(self):
         response = self.app.post('/api/v1/password-reset/request', data={
             'email': 'something@email.com'
