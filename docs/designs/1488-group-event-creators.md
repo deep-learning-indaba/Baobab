@@ -182,6 +182,7 @@ The panel loads `GET .../creators` when first opened. New service functions in `
    - A: Only events they create. No new permission paths; everything else uses the existing event admin role. A group's creators can't see or change each other's events.
    - B: Group admin: `is_event_admin(event_id)` also passes for every event whose `event_group_id` is a group where the user has the role. Fits a regional coordinator overseeing all IndabaX events. But `_has_admin_role` would need the event's group (an extra query on every permission check), the frontend `isEventAdmin` would need the event's group, and moving an event between groups would grant or remove access, so changing an event's group would need to be locked down.
    - Recommendation: A. It's what the issue asks for, and B can be added later as a second role value in the same table.
+   - **Resolved: A** (maintainer, design PR #1512).
 
 2. **Is a yearly event group the right unit for the permission?**
    Groups from #1469 are display headings like "IndabaX 2027", so a creator would have to be re-added to "IndabaX 2028" each year.
@@ -189,6 +190,7 @@ The panel loads `GET .../creators` when first opened. New service functions in `
    - B: Add a "copy event creators from" option when creating a group. Small addition to A.
    - C: A separate, long-lived "event category" for permissions. More model and UI for a problem that may not exist.
    - Recommendation: A. B can be added later if re-adding people becomes a chore.
+   - **Resolved: A** (maintainer, design PR #1512).
 
 ## 6. Implementation plan
 
