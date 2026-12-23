@@ -6,6 +6,7 @@ import random
 import unicodedata
 import unittest
 from datetime import datetime, timedelta
+from unittest import mock
 
 import six
 from sqlalchemy import event
@@ -73,6 +74,17 @@ class ApiTestCase(unittest.TestCase):
         db.drop_all()
         db.create_all()
         LOGGER.setLevel('ERROR')
+
+        # Issuing an invoice otherwise posts to the real Invoice-Generator.com API,
+        # which is rate-limited and fails the suite once the monthly quota runs out.
+        # The caller reads and deletes the file, so the stub has to write one.
+        def _fake_invoice_download(_generator, file_path):
+            with open(file_path, 'wb') as f:
+                f.write(b'%PDF-1.4 test invoice')
+        invoice_patcher = mock.patch('app.invoice.generator.InvoiceGenerator.download',
+                                     autospec=True, side_effect=_fake_invoice_download)
+        invoice_patcher.start()
+        self.addCleanup(invoice_patcher.stop)
 
         # Add dummy metadata
         self.user_category = UserCategory('Postdoc')
