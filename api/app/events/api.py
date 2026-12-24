@@ -69,6 +69,9 @@ def status_info(status):
 
     return {
         'invited_guest': status.invited_guest,
+        'invited_guest_status': status.invited_guest_status,
+        'has_open_offer': status.has_open_offer,
+        'open_offer_status': status.open_offer_status,
         'application_status': status.application_status,
         'registration_status': status.registration_status,
         'offer_status': status.offer_status,
@@ -403,8 +406,13 @@ class EventAPI(EventMixin, restful.Resource):
 
         user_id = g.current_user["id"]
         current_user = user_repository.get_by_id(user_id)
+        _, group_id, group_error = _resolve_event_group(args['organisation_id'])
         if not current_user.is_admin:
-            return FORBIDDEN
+            # Event creators must create the event in a group they create in, in their own organisation.
+            if (group_error or group_id is None
+                    or str(args['organisation_id']) != str(current_user.organisation_id)
+                    or not current_user.is_event_creator(group_id)):
+                return FORBIDDEN
 
         if event_repository.exists_by_key(args['key']):
             return EVENT_KEY_IN_USE
@@ -446,9 +454,8 @@ class EventAPI(EventMixin, restful.Resource):
             args['registration_close'])) and (EventType[args['event_type'].upper()] != EventType.JOURNAL):
             return EVENT_MUST_HAVE_DATES
         
-        _, group_id, error = _resolve_event_group(args['organisation_id'])
-        if error:
-            return error
+        if group_error:
+            return group_error
 
         if EventType[args['event_type'].upper()] == EventType.JOURNAL:
             event = make_journal_event(

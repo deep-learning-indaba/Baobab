@@ -4,6 +4,7 @@ Form visibility evaluation based on user tags.
 from app import db, LOGGER
 from app.offer.models import Offer, OfferTag
 from app.invitedGuest.models import InvitedGuest, InvitedGuestTag
+from app.invitedGuest.repository import InvitedGuestRepository as invited_guest_repository
 from app.tags.models import Tag
 from app.forms.models import DependencyOperator
 
@@ -43,8 +44,7 @@ class VisibilityEvaluator:
                 if offer_tag.tag and offer_tag.tag.active:
                     tag_ids.add(offer_tag.tag_id)
 
-        invited_guest = db.session.query(InvitedGuest).filter_by(
-            user_id=user_id, event_id=event_id).first()
+        invited_guest = invited_guest_repository.get_active_for_event_and_user(event_id, user_id)
         if invited_guest:
             for guest_tag in invited_guest.invited_guest_tags:
                 if guest_tag.tag and guest_tag.tag.active:
@@ -88,10 +88,7 @@ class VisibilityEvaluator:
                     user_tags.add(tag_name)
         
         # Check if user is an invited guest
-        invited_guest = db.session.query(InvitedGuest).filter_by(
-            user_id=user_id,
-            event_id=event_id
-        ).first()
+        invited_guest = invited_guest_repository.get_active_for_event_and_user(event_id, user_id)
         
         if invited_guest:
             # Add automatic tag

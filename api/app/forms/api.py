@@ -177,6 +177,7 @@ def serialize_form(form, language='en', include_inactive=False):
         'description': description_i18n,
         'is_active': form.is_active,
         'is_open': form.is_open,
+        'test_mode': form.test_mode,
         'multiple_responses': form.multiple_responses,
         'allow_edits': form.allow_edits,
         'visibility_expression': form.visibility_expression,
@@ -202,18 +203,35 @@ def _error(message, status):
     return {'error': message, 'message': message}, status
 
 
-def serialize_form_summary(form):
+def _test_response_counts(form_ids):
+    """{form_id: number of test responses}, in one query."""
+    if not form_ids:
+        return {}
+    return dict(
+        db.session.query(FormResponse.form_id, db.func.count(FormResponse.id))
+        .filter(FormResponse.form_id.in_(form_ids), FormResponse.is_test == True)  # noqa: E712
+        .group_by(FormResponse.form_id)
+        .all()
+    )
+
+
+def serialize_form_summary(form, test_response_counts=None):
     """Serialize a form without its sections or questions.
 
     For list views and form pickers. serialize_form walks every section and
     question and their (lazy='dynamic') translations, so using it for a list
     means a query per section and per question, per form.
+
+    `test_response_counts` is a {form_id: count} map from _test_response_counts,
+    so a list of forms needs one query rather than one per form.
     """
     name_i18n = {}
     description_i18n = {}
     for translation in form.translations:
         name_i18n[translation.language] = translation.name
         description_i18n[translation.language] = translation.description
+    if test_response_counts is None:
+        test_response_counts = _test_response_counts([form.id])
 
     return {
         'id': form.id,
@@ -224,6 +242,8 @@ def serialize_form_summary(form):
         'description': description_i18n,
         'is_active': form.is_active,
         'is_open': form.is_open,
+        'test_mode': form.test_mode,
+        'test_response_count': test_response_counts[form.id] if form.id in test_response_counts else 0,
         'multiple_responses': form.multiple_responses,
         'allow_edits': form.allow_edits,
         'settings': form.settings,
@@ -240,6 +260,17 @@ def _get_question_ids_for_form(form_id):
         for row in db.session.query(FormQuestion.id).filter(
             FormQuestion.form_id == form_id,
             FormQuestion.is_active == True  # noqa: E712
+        ).all()
+    }
+
+
+def _get_inactive_question_ids_for_form(form_id):
+    """Set of removed (soft-deleted) question ids belonging to a form."""
+    return {
+        row[0]
+        for row in db.session.query(FormQuestion.id).filter(
+            FormQuestion.form_id == form_id,
+            FormQuestion.is_active == False  # noqa: E712
         ).all()
     }
 
@@ -302,6 +333,7 @@ def serialize_response(response):
         'withdrawn_timestamp': response.withdrawn_timestamp.isoformat() if response.withdrawn_timestamp else None,
         'started_timestamp': response.started_timestamp.isoformat() if response.started_timestamp else None,
         'language': response.language,
+        'is_test': response.is_test,
         'linked_response_id': response.linked_response_id,
         'answers': answers_data,
         'tags': tags_data
@@ -320,6 +352,7 @@ def serialize_response_summary(response):
         'withdrawn_timestamp': response.withdrawn_timestamp.isoformat() if response.withdrawn_timestamp else None,
         'started_timestamp': response.started_timestamp.isoformat() if response.started_timestamp else None,
         'language': response.language,
+        'is_test': response.is_test,
         'answer_count': len(response.answers) if response.answers else 0
     }
 
@@ -371,7 +404,8 @@ class FormListAPI(restful.Resource):
             # Summary only - the full structure of every form is a lot of
             # payload for what callers use this for (form pickers and lists),
             # and building it triggers a query per section and per question.
-            forms_data = [serialize_form_summary(form) for form in forms]
+            test_counts = _test_response_counts([form.id for form in forms])
+            forms_data = [serialize_form_summary(form, test_counts) for form in forms]
 
             return forms_data, 200
 
@@ -405,11 +439,15 @@ class FormListAPI(restful.Resource):
             if settings_error:
                 return _error(settings_error, 400)
 
+            is_open = args.get('is_open', False)
+            test_mode = bool(args.get('test_mode', False)) and not is_open
+
             # Create empty form
             form = Form(
                 event_id=event_id,
                 created_by_user_id=user_id,
-                is_open=args.get('is_open', False),
+                is_open=is_open,
+                test_mode=test_mode,
                 is_active=args.get('is_active', True),
                 linked_form_id=linked_form_id,
                 multiple_responses=args.get('multiple_responses', False),
@@ -444,7 +482,9 @@ class FormAPI(restful.Resource):
         """Get form definition (admin only)"""
         try:
             language = request.args.get('language', 'en')
-            return serialize_form(form, language), 200
+            data = serialize_form(form, language)
+            data['test_response_count'] = _test_response_counts([form.id]).get(form.id, 0)
+            return data, 200
 
         except Exception as e:
             LOGGER.error(f"Error getting form {form_id}: {str(e)}")
@@ -464,6 +504,10 @@ class FormAPI(restful.Resource):
             # Update form properties
             if 'is_open' in args:
                 form.is_open = args['is_open']
+            if 'test_mode' in args:
+                form.test_mode = args['test_mode']
+            if form.is_open:
+                form.test_mode = False
             if 'is_active' in args:
                 form.is_active = args['is_active']
             if 'allow_edits' in args:
@@ -506,7 +550,9 @@ class FormAPI(restful.Resource):
             db.session.commit()
             
             language = request.args.get('language', 'en')
-            return serialize_form(form, language), 200
+            data = serialize_form(form, language)
+            data['test_response_count'] = _test_response_counts([form.id]).get(form.id, 0)
+            return data, 200
             
         except Exception as e:
             LOGGER.error(f"Error updating form {form_id}: {str(e)}")
@@ -561,10 +607,11 @@ class FormStructureAPI(restful.Resource):
             # Form-viewers read the structure to render the responses they
             # review, so they see it as admins do, inactive questions included.
             is_admin = is_admin_of_form(form) or can_view_form_responses(form)
+            test_access = form_lifecycle.has_test_access(form, g.current_user['id'])
             if not is_admin:
                 if not form.is_active:
                     return errors.FORM_NOT_FOUND
-                if not VisibilityEvaluator.check_form_visibility(
+                if not test_access and not VisibilityEvaluator.check_form_visibility(
                     form, g.current_user['id'], form.event_id
                 ):
                     return errors.FORBIDDEN
@@ -575,7 +622,11 @@ class FormStructureAPI(restful.Resource):
             include_inactive = (
                 is_admin and request.args.get('include_inactive', 'false').lower() == 'true'
             )
-            return serialize_form(form, language, include_inactive=include_inactive), 200
+            data = serialize_form(form, language, include_inactive=include_inactive)
+            data['test_access'] = test_access
+            if is_admin:
+                data['test_response_count'] = _test_response_counts([form.id]).get(form.id, 0)
+            return data, 200
 
         except Exception as e:
             LOGGER.error(f"Error getting form structure {form_id}: {str(e)}")
@@ -622,6 +673,10 @@ class FormStructureAPI(restful.Resource):
                 form.settings = args['settings']
             if 'is_open' in args:
                 form.is_open = args['is_open']
+            if 'test_mode' in args:
+                form.test_mode = args['test_mode']
+            if form.is_open:
+                form.test_mode = False
             if 'is_active' in args:
                 form.is_active = args['is_active']
             if 'multiple_responses' in args:
@@ -848,7 +903,9 @@ class FormStructureAPI(restful.Resource):
             db.session.commit()
 
             language = request.args.get('language', 'en')
-            return serialize_form(form, language), 200
+            data = serialize_form(form, language)
+            data['test_response_count'] = _test_response_counts([form.id]).get(form.id, 0)
+            return data, 200
             
         except Exception as e:
             LOGGER.error(f"Error updating form structure {form_id}: {str(e)}")
@@ -879,9 +936,11 @@ class FormQuestionUserLookupAPI(restful.Resource):
                     return errors.FORBIDDEN
                 if not form.is_active:
                     return errors.FORM_NOT_FOUND
-                if not form.is_open:
-                    return errors.APPLICATIONS_CLOSED
-                if form.visibility_expression:
+                closed_error = form_lifecycle.check_open_for(form, user_id)
+                if closed_error:
+                    return closed_error
+                test_access = form_lifecycle.has_test_access(form, user_id)
+                if form.visibility_expression and not test_access:
                     if not VisibilityEvaluator.check_form_visibility(form, user_id, form.event_id):
                         return _error('You do not have permission to access this form', 403)
                 if form.form_type == form_system.REVIEW:
@@ -890,7 +949,8 @@ class FormQuestionUserLookupAPI(restful.Resource):
                     ).first()
                     if assignment is None:
                         return errors.FORBIDDEN
-                access_error = form_lifecycle.check_can_respond(form, user_id, creating=False)
+                access_error = form_lifecycle.check_can_respond(
+                    form, user_id, creating=False, test_access=test_access)
                 if access_error:
                     return access_error
 
@@ -937,18 +997,21 @@ class FormResponseAPI(restful.Resource):
             if not form:
                 return errors.FORM_NOT_FOUND
             
-            if not form.is_open:
-                return errors.APPLICATIONS_CLOSED
-            
             user_id = g.current_user['id']
+            closed_error = form_lifecycle.check_open_for(form, user_id)
+            if closed_error:
+                return closed_error
+
+            test_access = form_lifecycle.has_test_access(form, user_id)
             args = request.get_json()
             
             # Check visibility if expression exists
-            if form.visibility_expression:
+            if form.visibility_expression and not test_access:
                 if not VisibilityEvaluator.check_form_visibility(form, user_id, form.event_id):
                     return _error('You do not have permission to access this form', 403)
             
-            access_error = form_lifecycle.check_can_respond(form, user_id, creating=True)
+            access_error = form_lifecycle.check_can_respond(
+                form, user_id, creating=True, test_access=test_access)
             if access_error:
                 return access_error
 
@@ -991,15 +1054,22 @@ class FormResponseAPI(restful.Resource):
                 language=language,
                 linked_response_id=linked_response_id
             )
+            response.is_test = test_access
             db.session.add(response)
             db.session.flush()
 
             # Add answers
             if 'answers' in args:
                 valid_question_ids = _get_question_ids_for_form(form_id)
+                removed_question_ids = _get_inactive_question_ids_for_form(form_id)
                 for answer_data in args['answers']:
                     question_id = answer_data['question_id']
                     value = answer_data['value']
+
+                    # Answers to questions since removed from this form are
+                    # ignored but left stored; the form may still send them.
+                    if question_id in removed_question_ids:
+                        continue
 
                     # Only accept answers to this form's own active questions -
                     # the FK alone would happily let a caller write answers
@@ -1034,10 +1104,12 @@ class FormResponseAPI(restful.Resource):
             if not form:
                 return errors.FORM_NOT_FOUND
             
-            if not form.is_open:
-                return errors.APPLICATIONS_CLOSED
-            
             user_id = g.current_user['id']
+            closed_error = form_lifecycle.check_open_for(form, user_id)
+            if closed_error:
+                return closed_error
+
+            test_access = form_lifecycle.has_test_access(form, user_id)
             args = request.get_json()
             response_id = args.get('response_id')
             
@@ -1055,11 +1127,11 @@ class FormResponseAPI(restful.Resource):
                 return _error('Response not found', 404)
             
             # Check visibility if expression exists
-            if response.form.visibility_expression:
+            if response.form.visibility_expression and not test_access:
                 if not VisibilityEvaluator.check_form_visibility(response.form, user_id, response.form.event_id):
                     return _error('You do not have permission to access this form', 403)
             
-            access_error = form_lifecycle.check_can_respond(form, user_id)
+            access_error = form_lifecycle.check_can_respond(form, user_id, test_access=test_access)
             if access_error:
                 return access_error
 
@@ -1077,9 +1149,15 @@ class FormResponseAPI(restful.Resource):
             # Update answers
             if 'answers' in args:
                 valid_question_ids = _get_question_ids_for_form(form_id)
+                removed_question_ids = _get_inactive_question_ids_for_form(form_id)
                 for answer_data in args['answers']:
                     question_id = answer_data['question_id']
                     value = answer_data['value']
+
+                    # Answers to questions since removed from this form are
+                    # ignored but left stored; the form may still send them.
+                    if question_id in removed_question_ids:
+                        continue
 
                     if question_id not in valid_question_ids:
                         return {
@@ -1135,7 +1213,7 @@ class FormResponseAPI(restful.Resource):
             user_id = g.current_user['id']
             
             # Check visibility if expression exists
-            if form.visibility_expression:
+            if form.visibility_expression and not form_lifecycle.has_test_access(form, user_id):
                 if not VisibilityEvaluator.check_form_visibility(form, user_id, form.event_id):
                     return _error('You do not have permission to access this form', 403)
             
@@ -1195,13 +1273,16 @@ class FormResponseSubmitAPI(restful.Resource):
             if not form:
                 return {'message': 'Form not found'}, 404
 
-            if not form.is_open:
-                return errors.APPLICATIONS_CLOSED
+            closed_error = form_lifecycle.check_open_for(form, response.user_id)
+            if closed_error:
+                return closed_error
 
             if response.is_submitted and not form.allow_edits:
                 return _error('This response has already been submitted', 400)
 
-            access_error = form_lifecycle.check_can_respond(form, response.user_id)
+            access_error = form_lifecycle.check_can_respond(
+                form, response.user_id,
+                test_access=form_lifecycle.has_test_access(form, response.user_id))
             if access_error:
                 return access_error
 
@@ -1403,8 +1484,10 @@ class FormResponseWithdrawAPI(restful.Resource):
 
 def _filtered_admin_response_query(form_id, args):
     """FormResponse+AppUser query with the admin list/export filters
-    (is_submitted, is_withdrawn, user_id, email, name) applied."""
+    (is_submitted, is_withdrawn, is_test, user_id, email, name) applied.
+    Test responses are included unless `is_test=false`."""
     is_submitted = args.get('is_submitted')
+    is_test = args.get('is_test')
     is_withdrawn = args.get('is_withdrawn')
     user_id = args.get('user_id')
     email_search = args.get('email')
@@ -1419,6 +1502,9 @@ def _filtered_admin_response_query(form_id, args):
 
     if is_withdrawn:
         query = query.filter(FormResponse.is_withdrawn == (is_withdrawn.lower() == 'true'))
+
+    if is_test:
+        query = query.filter(FormResponse.is_test == (is_test.lower() == 'true'))
 
     if user_id:
         query = query.filter(FormResponse.user_id == int(user_id))
@@ -1550,7 +1636,7 @@ def _format_export_answer(raw_value, options_by_value):
     return MULTI_VALUE_SEPARATOR.join(options_by_value.get(part, part) for part in parts)
 
 
-def _build_export_row(response, user, columns, answers_by_response):
+def _build_export_row(response, user, columns, answers_by_response, include_test=False):
     if response.is_withdrawn:
         status = 'Withdrawn'
     elif response.is_submitted:
@@ -1565,6 +1651,8 @@ def _build_export_row(response, user, columns, answers_by_response):
         response.started_timestamp.isoformat() if response.started_timestamp else '',
         response.submitted_timestamp.isoformat() if response.submitted_timestamp else '',
     ]
+    if include_test:
+        row.append('Yes' if response.is_test else 'No')
     answers = answers_by_response.get(response.id, {})
     for column in columns:
         value = answers.get(column['question_id'])
@@ -1591,7 +1679,9 @@ class FormResponseStatsAPI(restful.Resource):
 
             counts = db.session.query(
                 FormResponse.is_submitted, FormResponse.is_withdrawn, db.func.count(FormResponse.id)
-            ).filter(FormResponse.form_id == form_id).group_by(
+            ).filter(
+                FormResponse.form_id == form_id, FormResponse.is_test == False  # noqa: E712
+            ).group_by(
                 FormResponse.is_submitted, FormResponse.is_withdrawn
             ).all()
 
@@ -1605,6 +1695,9 @@ class FormResponseStatsAPI(restful.Resource):
                 else:
                     draft += count
             total = submitted + draft + withdrawn
+            test_count = db.session.query(FormResponse).filter(
+                FormResponse.form_id == form_id, FormResponse.is_test == True  # noqa: E712
+            ).count()
 
             # Averaged in Python, not SQL - timestamp-subtraction aggregation
             # isn't portable to the SQLite dialect tests run against.
@@ -1613,7 +1706,8 @@ class FormResponseStatsAPI(restful.Resource):
             ).filter(
                 FormResponse.form_id == form_id,
                 FormResponse.is_submitted == True,
-                FormResponse.is_withdrawn == False
+                FormResponse.is_withdrawn == False,
+                FormResponse.is_test == False  # noqa: E712
             ).all()
 
             durations = [
@@ -1626,6 +1720,7 @@ class FormResponseStatsAPI(restful.Resource):
 
             return {
                 'total': total,
+                'test': test_count,
                 'submitted': submitted,
                 'draft': draft,
                 'withdrawn': withdrawn,
@@ -1659,7 +1754,11 @@ class FormResponseExportAPI(restful.Resource):
 
             language = form.event.resolve_language(request.args.get('language'))
 
-            rows = _filtered_admin_response_query(form_id, request.args).all()
+            include_test = request.args.get('include_test', 'false').lower() == 'true'
+            query = _filtered_admin_response_query(form_id, request.args)
+            if not include_test:
+                query = form_system.exclude_test(query)
+            rows = query.all()
             response_ids = [response.id for response, _ in rows]
 
             answers_by_response = {}
@@ -1675,6 +1774,7 @@ class FormResponseExportAPI(restful.Resource):
 
             columns = _build_export_columns(form, language)
             header = ['Name', 'Email', 'Status', 'Started', 'Submitted'] + \
+                (['Is Test'] if include_test else []) + \
                 [column['header'] for column in columns]
             form_name = _form_name(form, language)
 
@@ -1690,7 +1790,7 @@ class FormResponseExportAPI(restful.Resource):
                     buffer.truncate(0)
 
                     for response, user in rows:
-                        writer.writerow(_build_export_row(response, user, columns, answers_by_response))
+                        writer.writerow(_build_export_row(response, user, columns, answers_by_response, include_test))
                         yield buffer.getvalue()
                         buffer.seek(0)
                         buffer.truncate(0)
@@ -1703,7 +1803,7 @@ class FormResponseExportAPI(restful.Resource):
                 )
 
             # Sheets needs the full row matrix up front to batch-write it.
-            data_rows = [_build_export_row(response, user, columns, answers_by_response) for response, user in rows]
+            data_rows = [_build_export_row(response, user, columns, answers_by_response, include_test) for response, user in rows]
             requester = user_repository.get_by_id(g.current_user['id'])
 
             from config import GCP_DOCS_WORKING_FOLDER_ID
@@ -1726,6 +1826,26 @@ class FormResponseExportAPI(restful.Resource):
             LOGGER.error(f"Error exporting responses for form {form_id}: {str(e)}")
             LOGGER.error(traceback.format_exc())
             return errors.DB_NOT_AVAILABLE
+
+
+def _delete_response(response):
+    """Delete `response` and what depends on it. The caller commits."""
+    # Reviews of this response are meaningless without it. Responses to
+    # other forms that merely link to it (e.g. for prepopulation) belong
+    # to someone's separate submission, so they only lose the link.
+    linked_responses = db.session.query(FormResponse).filter_by(
+        linked_response_id=response.id
+    ).all()
+    for linked in linked_responses:
+        if linked.form.form_type == 'review':
+            db.session.delete(linked)
+        else:
+            linked.linked_response_id = None
+    db.session.query(FormResponse).filter_by(
+        parent_response_id=response.id
+    ).update({FormResponse.parent_response_id: None}, synchronize_session=False)
+
+    db.session.delete(response)
 
 
 class FormResponseDetailAdminAPI(restful.Resource):
@@ -1797,31 +1917,17 @@ class FormResponseDetailAdminAPI(restful.Resource):
                 return _error('Response not found', 404)
 
             form = response.form
-            # Reviews are created and removed through reviewer assignment, and
-            # their respondent is a reviewer, not an applicant.
-            if form.form_type == 'review':
+            # Real reviews are created and removed through reviewer assignment,
+            # and their respondent is a reviewer, not an applicant.
+            if form.form_type == 'review' and not response.is_test:
                 return _error('Review responses cannot be deleted here', 400)
 
             user = response.user
             event = form.event
+            is_test = response.is_test
             form_name = _form_name(form, user_language_for_event(user, event))
 
-            # Reviews of this response are meaningless without it. Responses to
-            # other forms that merely link to it (e.g. for prepopulation) belong
-            # to someone's separate submission, so they only lose the link.
-            linked_responses = db.session.query(FormResponse).filter_by(
-                linked_response_id=response.id
-            ).all()
-            for linked in linked_responses:
-                if linked.form.form_type == 'review':
-                    db.session.delete(linked)
-                else:
-                    linked.linked_response_id = None
-            db.session.query(FormResponse).filter_by(
-                parent_response_id=response.id
-            ).update({FormResponse.parent_response_id: None}, synchronize_session=False)
-
-            db.session.delete(response)
+            _delete_response(response)
             db.session.commit()
 
         except Exception as e:
@@ -1829,6 +1935,11 @@ class FormResponseDetailAdminAPI(restful.Resource):
             LOGGER.error(traceback.format_exc())
             db.session.rollback()
             return errors.DB_NOT_AVAILABLE
+
+        # Test responses belong to a tester, who has no use for a deletion notice.
+        # is_test tells the client no email was due, so email_sent=False isn't a failure.
+        if is_test:
+            return {'email_sent': False, 'is_test': True}, 200
 
         # The response is already gone, so a failed email must not turn into
         # an error response - report it so the admin can follow up by hand.
@@ -1845,6 +1956,34 @@ class FormResponseDetailAdminAPI(restful.Resource):
         return {'email_sent': email_sent}, 200
 
 
+class FormTestResponsesAPI(restful.Resource):
+    """Admin endpoint to remove every test response of a form."""
+
+    @event_admin_required
+    def delete(self, form_id, event_id):
+        """Permanently delete the form's test responses. No emails are sent."""
+        try:
+            form = db.session.query(Form).filter_by(id=form_id).first()
+            if not form:
+                return errors.FORM_NOT_FOUND
+            if not verify_form_event(form, event_id):
+                return errors.FORBIDDEN
+
+            test_responses = db.session.query(FormResponse).filter_by(
+                form_id=form_id, is_test=True
+            ).all()
+            for response in test_responses:
+                _delete_response(response)
+            db.session.commit()
+            return {'deleted': len(test_responses)}, 200
+
+        except Exception as e:
+            LOGGER.error(f"Error deleting test responses of form {form_id}: {str(e)}")
+            LOGGER.error(traceback.format_exc())
+            db.session.rollback()
+            return errors.DB_NOT_AVAILABLE
+
+
 class EventFormConfigAPI(restful.Resource):
     """Returns form system configuration for all form types for an event."""
 
@@ -1852,15 +1991,17 @@ class EventFormConfigAPI(restful.Resource):
     def _typed_form_data(form):
         if form is None:
             return {'system': 'new', 'form_id': None}
-        response_count = db.session.query(FormResponse).filter_by(
+        response_count = form_system.exclude_test(db.session.query(FormResponse).filter_by(
             form_id=form.id, is_submitted=True
-        ).count()
+        )).count()
         name_trans = translation_for(form, 'en')
         return {
             'system': 'new',
             'form_id': form.id,
             'form_name': name_trans.name if name_trans else None,
             'is_open': form.is_open,
+            'test_mode': form.test_mode,
+            'test_response_count': _test_response_counts([form.id]).get(form.id, 0),
             'is_active': form.is_active,
             'response_count': response_count
         }
@@ -1869,12 +2010,12 @@ class EventFormConfigAPI(restful.Resource):
     def _review_data(event):
         stages_data = []
         for review_form in form_system.get_review_forms(event):
-            total_assignments = db.session.query(FormResponse).filter_by(
+            total_assignments = form_system.exclude_test(db.session.query(FormResponse).filter_by(
                 form_id=review_form.id
-            ).count()
-            completed_assignments = db.session.query(FormResponse).filter_by(
+            )).count()
+            completed_assignments = form_system.exclude_test(db.session.query(FormResponse).filter_by(
                 form_id=review_form.id, is_submitted=True
-            ).count()
+            )).count()
             name_trans = translation_for(review_form, 'en')
             stages_data.append({
                 'stage': review_form.stage,
@@ -2016,7 +2157,9 @@ class EventFormResponsesSummaryAPI(restful.Resource):
                 rows = db.session.query(
                     FormResponse.form_id, FormResponse.is_submitted, FormResponse.is_withdrawn,
                     db.func.count(FormResponse.id)
-                ).filter(FormResponse.form_id.in_(form_ids)).group_by(
+                ).filter(
+                    FormResponse.form_id.in_(form_ids), FormResponse.is_test == False  # noqa: E712
+                ).group_by(
                     FormResponse.form_id, FormResponse.is_submitted, FormResponse.is_withdrawn
                 ).all()
                 for form_id, is_submitted, is_withdrawn, count in rows:
@@ -2109,6 +2252,16 @@ def _ensure_reviewer_role(user_id, event_id):
         db.session.add(EventRole('reviewer', user_id, event_id))
 
 
+def _test_assignment_error(review_form, reviewer):
+    """Error response if `reviewer` can't be given test reviews of
+    `review_form`, else None."""
+    if review_form.is_open or not review_form.test_mode:
+        return _error('Test reviews can only be assigned while the review form is in Testing', 400)
+    if not reviewer.is_form_tester(review_form.event_id):
+        return _error('Test reviews can only be assigned to users with the form-tester role', 400)
+    return None
+
+
 class FormReviewAssignmentAPI(restful.Resource):
     """
     Manage review assignments for new-style review forms.
@@ -2141,7 +2294,8 @@ class FormReviewAssignmentAPI(restful.Resource):
                 .join(FormResponse, FormResponse.user_id == AppUser.id)
                 .filter(
                     FormResponse.form_id == form_id,
-                    FormResponse.is_withdrawn == False
+                    FormResponse.is_withdrawn == False,
+                    FormResponse.is_test == False  # noqa: E712
                 )
                 .group_by(AppUser.id)
                 .all()
@@ -2208,6 +2362,7 @@ class FormReviewAssignmentAPI(restful.Resource):
             reviewer_user_email = args.get('reviewer_user_email')
             num_reviews = args.get('num_reviews', 0)
             tag_ids = args.get('tag_ids') or []
+            is_test = bool(args.get('test'))
 
             # event_id is scoped into the lookup so an admin of another event
             # cannot address this event's review form.
@@ -2224,6 +2379,11 @@ class FormReviewAssignmentAPI(restful.Resource):
             if reviewer is None:
                 return errors.USER_NOT_FOUND
 
+            if is_test:
+                test_error = _test_assignment_error(review_form, reviewer)
+                if test_error:
+                    return test_error
+
             reviewer_id = reviewer.id
             reviewer_email = reviewer.email
 
@@ -2239,12 +2399,16 @@ class FormReviewAssignmentAPI(restful.Resource):
             filter_tag_ids = list(set(tag_ids) | set(reviewer_tag_ids))
 
             # All submitted, non-withdrawn application responses excluding the reviewer's own
-            candidate_app_responses = db.session.query(FormResponse).filter(
+            candidate_query = db.session.query(FormResponse).filter(
                 FormResponse.form_id == review_form.linked_form_id,
                 FormResponse.is_submitted == True,
                 FormResponse.is_withdrawn == False,
                 FormResponse.user_id != reviewer_id
-            ).all()
+            )
+            # Test reviews may cover any application; real ones only real applications.
+            if not is_test:
+                candidate_query = form_system.exclude_test(candidate_query)
+            candidate_app_responses = candidate_query.all()
 
             # Apply tag filtering: response must have ALL selected tags
             if filter_tag_ids:
@@ -2255,30 +2419,33 @@ class FormReviewAssignmentAPI(restful.Resource):
                         filtered.append(resp)
                 candidate_app_responses = filtered
 
-            # Responses already at the required reviewer count
-            fully_assigned_ids = set(
-                row[0]
-                for row in db.session.query(FormResponse.linked_response_id)
-                .filter(
-                    FormResponse.form_id == form_id,
-                    FormResponse.is_withdrawn == False
+            # Responses already at the required reviewer count. Test reviews
+            # have no cap, so several testers can review the same application.
+            fully_assigned_ids = set()
+            if not is_test:
+                fully_assigned_ids = set(
+                    row[0]
+                    for row in db.session.query(FormResponse.linked_response_id)
+                    .filter(
+                        FormResponse.form_id == form_id,
+                        FormResponse.is_withdrawn == False,
+                        FormResponse.is_test == False  # noqa: E712
+                    )
+                    .group_by(FormResponse.linked_response_id)
+                    .having(db.func.count(FormResponse.id) >= num_reviews_required)
+                    .all()
                 )
-                .group_by(FormResponse.linked_response_id)
-                .having(db.func.count(FormResponse.id) >= num_reviews_required)
-                .all()
-            )
 
-            # Responses already assigned to this reviewer
-            already_assigned_ids = set(
-                row[0]
-                for row in db.session.query(FormResponse.linked_response_id)
-                .filter(
-                    FormResponse.form_id == form_id,
-                    FormResponse.user_id == reviewer_id,
-                    FormResponse.is_withdrawn == False
-                )
-                .all()
+            # Responses already assigned to this reviewer. A test assignment
+            # skips any review of the reviewer's; a real one ignores test reviews.
+            already_assigned_query = db.session.query(FormResponse.linked_response_id).filter(
+                FormResponse.form_id == form_id,
+                FormResponse.user_id == reviewer_id,
+                FormResponse.is_withdrawn == False
             )
+            if not is_test:
+                already_assigned_query = form_system.exclude_test(already_assigned_query)
+            already_assigned_ids = set(row[0] for row in already_assigned_query.all())
 
             eligible_ids = [
                 r.id for r in candidate_app_responses
@@ -2300,6 +2467,7 @@ class FormReviewAssignmentAPI(restful.Resource):
                     user_id=reviewer_id,
                     linked_response_id=app_response_id
                 )
+                assignment.is_test = is_test
                 db.session.add(assignment)
 
             db.session.commit()
@@ -2551,6 +2719,7 @@ class FormResponseReviewsAdminAPI(restful.Resource):
                     'lastname': reviewer.lastname,
                     'email': reviewer.email,
                     'is_submitted': rr.is_submitted,
+                    'is_test': rr.is_test,
                     'submitted_timestamp': rr.submitted_timestamp.isoformat() if rr.submitted_timestamp else None,
                     'status': review_status(rr),
                     'total_score': rr.calculate_score(),
@@ -2587,12 +2756,23 @@ class FormResponseReviewsAdminAPI(restful.Resource):
             if application.user_id == reviewer.id:
                 return _error('Applicants cannot review their own application', 400)
 
-            existing = db.session.query(FormResponse).filter_by(
+            is_test = bool(args.get('test'))
+            if is_test:
+                test_error = _test_assignment_error(review_form, reviewer)
+                if test_error:
+                    return test_error
+
+            existing_query = db.session.query(FormResponse).filter_by(
                 form_id=review_form.id,
                 user_id=reviewer.id,
-                linked_response_id=response_id
-            ).first()
-            if existing and not existing.is_withdrawn:
+                linked_response_id=response_id,
+                is_withdrawn=False
+            )
+            # A test assignment counts any review by the reviewer; a real one
+            # ignores their test reviews.
+            if not is_test:
+                existing_query = form_system.exclude_test(existing_query)
+            if existing_query.first():
                 return _error('This reviewer is already assigned', 400)
 
             _ensure_reviewer_role(reviewer.id, event_id)
@@ -2602,6 +2782,7 @@ class FormResponseReviewsAdminAPI(restful.Resource):
                 language='en',
                 linked_response_id=response_id
             )
+            review_response.is_test = is_test
             db.session.add(review_response)
             db.session.commit()
 
@@ -2617,6 +2798,7 @@ class FormResponseReviewsAdminAPI(restful.Resource):
                 'lastname': reviewer.lastname,
                 'email': reviewer.email,
                 'is_submitted': False,
+                'is_test': is_test,
                 'submitted_timestamp': None
             }, 201
 
@@ -2642,12 +2824,13 @@ class FormResponseReviewsAdminAPI(restful.Resource):
             review_response = db.session.query(FormResponse).filter_by(
                 form_id=review_form.id,
                 user_id=reviewer_user_id,
-                linked_response_id=response_id
+                linked_response_id=response_id,
+                is_test=bool(args.get('is_test'))
             ).first()
             if not review_response:
                 return errors.OBJECT_NOT_FOUND
 
-            if review_response.is_submitted:
+            if review_response.is_submitted and not review_response.is_test:
                 return _error('Cannot remove a reviewer who has already submitted their review', 400)
 
             db.session.delete(review_response)

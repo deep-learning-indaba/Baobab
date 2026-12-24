@@ -1,6 +1,7 @@
 import React, { Component } from "react";
 import { withRouter } from "react-router";
 import { withTranslation } from "react-i18next";
+import InvitationActions from "./InvitationActions";
 
 // Calls and awards are applied to, not attended.
 const isAttendable = (event) =>
@@ -404,6 +405,37 @@ class EventStatus extends Component {
     }
   };
 
+  pendingInvitationStatus = (event) => {
+    return {
+      title: this.props.t("Invited Guest"),
+      titleClass: "text-success",
+      longText: this.props.t("You have been invited as a {{role}}.", {
+        role: event.status.invited_guest,
+      }),
+      pendingInvitation: true,
+    };
+  };
+
+  declinedInvitationStatus = (event) => {
+    return {
+      title: this.props.t("Declined"),
+      titleClass: "text-danger",
+      longText: this.props.t("You declined your invitation to this event."),
+      below: event.status.offer_status ? this.offerStatus(event) : null,
+    };
+  };
+
+  // True when the status card comes from the invited guest path, which is where
+  // the guest can still respond to the invitation.
+  isInvitedGuestView = (event) => {
+    const status = event.status;
+    if (status === null) return false;
+    if (!event.is_event_opening && status.is_event_attendee) return false;
+    if (!event.is_registration_open && event.is_event_opening && status.is_event_attendee) return false;
+    if (event.is_event_open && status.is_event_attendee) return false;
+    return !!status.invited_guest;
+  };
+
   mapStatus = (event) => {
     if (event.status === null) {
       return this.unknownStatus(
@@ -428,7 +460,17 @@ class EventStatus extends Component {
       return this.eventStatus(event);
     }
 
+    if (event.status.invited_guest_status === "rejected") {
+      return this.declinedInvitationStatus(event);
+    }
+
     if (event.status.invited_guest) {
+      if (
+        event.status.invited_guest_status === "pending" &&
+        !event.status.registration_status
+      ) {
+        return this.pendingInvitationStatus(event);
+      }
       return this.invitedGuestStatus(event);
     }
 
@@ -487,20 +529,37 @@ class EventStatus extends Component {
     }
   };
 
+  // Map legacy bootstrap text classes to modern tailwind colors
+  titleColor = (definition) =>
+    definition.titleClass?.includes('text-success') ? 'text-green-700' :
+    definition.titleClass?.includes('text-danger') ? 'text-error' :
+    definition.titleClass?.includes('text-warning') ? 'text-warning' :
+    'text-primary';
+
   render() {
     const definition = this.mapStatus(this.props.event);
     if (this.props.longForm) {
-      // Map legacy bootstrap text classes to modern tailwind colors
-      const titleColorClass = definition.titleClass?.includes('text-success') ? 'text-green-700' :
-                              definition.titleClass?.includes('text-danger') ? 'text-error' :
-                              definition.titleClass?.includes('text-warning') ? 'text-warning' :
-                              'text-primary';
-      
+      const titleColorClass = this.titleColor(definition);
+
       return (
         <div className="space-y-3">
           <h3 className={`text-xl font-bold ${titleColorClass}`}>{definition.title}</h3>
           <p className="text-base text-foreground/80 leading-relaxed max-w-2xl">{definition.longText}</p>
           {definition.shortText && definition.link && this.renderButton(definition)}
+          {this.isInvitedGuestView(this.props.event) && (
+            <InvitationActions
+              className="mt-4"
+              event={this.props.event}
+              showAccept={!!definition.pendingInvitation}
+            />
+          )}
+          {definition.below && (
+            <div className="space-y-3 pt-6 mt-6 border-t border-border/50">
+              <h3 className={`text-xl font-bold ${this.titleColor(definition.below)}`}>{definition.below.title}</h3>
+              <p className="text-base text-foreground/80 leading-relaxed max-w-2xl">{definition.below.longText}</p>
+              {definition.below.shortText && definition.below.link && this.renderButton(definition.below)}
+            </div>
+          )}
         </div>
       );
     } else {

@@ -143,9 +143,11 @@ class OfferAPI(OfferMixin, restful.Resource):
             if offer and offer.user_id != user_id:
                 return errors.FORBIDDEN
 
-            offer.responded_at = datetime.now()
-            offer.candidate_response = candidate_response
-            offer.rejected_reason = rejected_reason
+            declining = candidate_response == False
+            if not declining:
+                offer.responded_at = datetime.now()
+                offer.candidate_response = candidate_response
+                offer.rejected_reason = rejected_reason
             for gi in grant_tags:
                 tag_id = gi['id']
                 tag_accepted = gi['accepted']
@@ -167,12 +169,8 @@ class OfferAPI(OfferMixin, restful.Resource):
                 invoice_service.issue_invoice_for_offer(offer, [fee], due_date, user_id)
                 db.session.commit()
             
-            if candidate_response == False and offer.payment_required:
-                for invoice in offer.get_valid_invoices():
-                    if not invoice.is_paid:
-                        invoice.cancel(user_id)
-                    # TODO: Send email to admin if there is a paid invoice.
-                db.session.commit()
+            if declining:
+                offer_repository.decline_offer(offer, rejected_reason, user_id)
 
         except Exception as e:
             LOGGER.error("Failed to update offer with id {} due to {}".format(args['offer_id'], e))
@@ -444,7 +442,7 @@ def _submitted_applicants(event_id):
         app_form = form_system.get_application_form(event_id)
         if not app_form:
             return []
-        form_responses = db.session.query(FormResponse).filter_by(
+        form_responses = form_system.exclude_test(db.session.query(FormResponse)).filter_by(
             form_id=app_form.id, is_submitted=True, is_withdrawn=False).all()
         return [r.user for r in form_responses]
 

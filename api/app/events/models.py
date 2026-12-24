@@ -434,6 +434,32 @@ class EventGroup(db.Model):
         return ''
 
 
+EVENT_CREATOR_ROLE = 'event-creator'
+
+
+class EventGroupRole(db.Model):
+    __tablename__ = 'event_group_role'
+    __table_args__ = (
+        db.UniqueConstraint('event_group_id', 'user_id', 'role', name='event_group_role_unique'),
+    )
+
+    id = db.Column(db.Integer(), primary_key=True)
+    event_group_id = db.Column(
+        db.Integer(),
+        db.ForeignKey('event_group.id', name='event_group_role_event_group_id_fkey', ondelete='CASCADE'),
+        nullable=False, index=True)
+    user_id = db.Column(db.Integer(), db.ForeignKey('app_user.id'), nullable=False, index=True)
+    role = db.Column(db.String(50), nullable=False)  # only 'event-creator' for now
+
+    event_group = db.relationship('EventGroup', foreign_keys=[event_group_id])
+    user = db.relationship('AppUser', foreign_keys=[user_id], back_populates='event_group_roles')
+
+    def __init__(self, role, user_id, event_group_id):
+        self.role = role
+        self.user_id = user_id
+        self.event_group_id = event_group_id
+
+
 class EventTranslation(db.Model):
 
     __tablename__ = "event_translation"

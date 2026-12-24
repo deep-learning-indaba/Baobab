@@ -89,6 +89,17 @@ export const isEventAdmin = (user, event) => {
     );
   };
 
+  const eventCreatorRoles = user =>
+    user && Array.isArray(user.event_group_roles)
+      ? user.event_group_roles.filter(r => r.role === "event-creator")
+      : [];
+
+  export const creatableGroupIds = user =>
+    eventCreatorRoles(user).map(r => r.event_group_id);
+
+  export const canCreateEvents = user =>
+    !!user && (!!user.is_admin || eventCreatorRoles(user).length > 0);
+
   export const isFormResponseViewer = (user, event) => {
     if (!user) {
       return false;

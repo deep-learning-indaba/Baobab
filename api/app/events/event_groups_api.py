@@ -2,11 +2,14 @@ from flask import g, request
 import flask_restful as restful
 
 from app import db
-from app.events.models import Event, EventGroup
+from app.events.models import EVENT_CREATOR_ROLE, Event, EventGroup, EventGroupRole
 from app.organisation.api import org_admin_required
 from app.organisation.repository import OrganisationRepository as organisation_repository
+from app.users.models import AppUser
+from app.users.repository import UserRepository as user_repository
 from app.utils.auth import auth_required
-from app.utils.errors import EVENT_GROUP_INVALID, EVENT_GROUP_NOT_FOUND, EVENT_NOT_FOUND
+from app.utils.errors import (EVENT_GROUP_CREATOR_NOT_FOUND, EVENT_GROUP_INVALID, EVENT_GROUP_NOT_FOUND,
+                              EVENT_NOT_FOUND, USER_NOT_FOUND)
 
 NAME_MAX_LENGTH = 100
 
@@ -36,6 +39,17 @@ def _org_groups():
 
 def _find_group(group_id):
     return EventGroup.query.filter_by(id=group_id, organisation_id=g.organisation.id).first()
+
+
+def _creators_json(group):
+    creators = (AppUser.query
+                .join(EventGroupRole, EventGroupRole.user_id == AppUser.id)
+                .filter(EventGroupRole.event_group_id == group.id,
+                        EventGroupRole.role == EVENT_CREATOR_ROLE)
+                .order_by(AppUser.lastname, AppUser.firstname, AppUser.id)
+                .all())
+    return [{'user_id': u.id, 'firstname': u.firstname, 'lastname': u.lastname, 'email': u.email}
+            for u in creators]
 
 
 def _validate_name(body):
@@ -106,12 +120,63 @@ class EventGroupAPI(restful.Resource):
             return EVENT_GROUP_NOT_FOUND
 
         Event.query.filter_by(event_group_id=group.id).update({'event_group_id': None})
+        EventGroupRole.query.filter_by(event_group_id=group.id).delete()
         db.session.delete(group)
         db.session.flush()
         for index, remaining in enumerate(_org_groups()):
             remaining.sort_order = index
         db.session.commit()
         return {}, 200
+
+
+class EventGroupCreatorListAPI(restful.Resource):
+    @org_admin_required
+    def get(self, group_id):
+        group = _find_group(group_id)
+        if group is None:
+            return EVENT_GROUP_NOT_FOUND
+        return _creators_json(group), 200
+
+    @org_admin_required
+    def post(self, group_id):
+        group = _find_group(group_id)
+        if group is None:
+            return EVENT_GROUP_NOT_FOUND
+
+        body = request.get_json(silent=True)
+        email = body.get('email') if isinstance(body, dict) else None
+        if not isinstance(email, str) or not email.strip():
+            return EVENT_GROUP_INVALID('An email is required.')
+
+        user = user_repository.get_by_email(email.strip(), g.organisation.id)
+        if user is None or user.is_deleted:
+            return USER_NOT_FOUND
+
+        existing = EventGroupRole.query.filter_by(
+            event_group_id=group.id, user_id=user.id, role=EVENT_CREATOR_ROLE).first()
+        if existing is not None:
+            return EVENT_GROUP_INVALID('This user is already an event creator for this group.')
+
+        db.session.add(EventGroupRole(EVENT_CREATOR_ROLE, user.id, group.id))
+        db.session.commit()
+        return _creators_json(group), 201
+
+
+class EventGroupCreatorAPI(restful.Resource):
+    @org_admin_required
+    def delete(self, group_id, user_id):
+        group = _find_group(group_id)
+        if group is None:
+            return EVENT_GROUP_NOT_FOUND
+
+        role = EventGroupRole.query.filter_by(
+            event_group_id=group.id, user_id=user_id, role=EVENT_CREATOR_ROLE).first()
+        if role is None:
+            return EVENT_GROUP_CREATOR_NOT_FOUND
+
+        db.session.delete(role)
+        db.session.commit()
+        return _creators_json(group), 200
 
 
 class EventGroupOrderAPI(restful.Resource):

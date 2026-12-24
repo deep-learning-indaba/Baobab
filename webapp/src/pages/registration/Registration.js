@@ -34,15 +34,17 @@ class Registration extends Component {
   }
   render() {
     const { event, t } = this.props;
-    if (event && !event.is_registration_open) {
-      return <div className="alert alert-danger">{t('Registration is now closed')}</div>
-    }
-
+    // New-system forms are opened through the form itself, so the renderer
+    // decides between the form and the closed message.
     if (event && event.uses_new_forms) {
       if (event.registration_form_id) {
         return <Redirect to={"/" + event.key + "/forms/" + event.registration_form_id} />;
       }
       return <FormNotAvailable message={t('The registration form for this event has not been published yet.')} />;
+    }
+
+    if (event && !event.is_registration_open) {
+      return <div className="alert alert-danger">{t('Registration is now closed')}</div>
     }
     return (
       <div>
