@@ -56,7 +56,7 @@ When the interaction is a click on a list of repeated cards (e.g. one of several
 
 If the change under test is a conditional redirect (not just layout), don't rely on the screenshot alone — add `console.log('Final URL:', page.url())` right before the screenshot call. Compare it against the expected path to confirm the redirect actually fired (or correctly didn't).
 
-To exercise a redirect that depends on specific data (e.g. an event starting "soon"), temporarily edit the relevant row via `docker-compose exec -T db psql -U docker -d docker` (see root CLAUDE.md for DB access), re-run the script, then revert the row immediately after confirming.
+To exercise a redirect that depends on specific data (e.g. an event starting "soon"), temporarily edit the relevant row via `docker-compose exec -T db psql -U docker -d docker` (see `.claude/rules/backend.md` for DB access), re-run the script, then revert the row immediately after confirming.
 
 ## Critical review checklist
 

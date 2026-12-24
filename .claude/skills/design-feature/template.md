@@ -25,6 +25,18 @@
 | Frontend | `webapp/src/pages/...` | |
 | Service | `webapp/src/services/...` | |
 
+### Fit with existing features
+
+**General need:** <one sentence, without the issue's specific nouns>
+
+| Existing feature | Already provides | Lacks |
+| --- | --- | --- |
+| | | |
+
+**Shape:** <Use as is / Extend `<feature>` / Add a new feature>, because <reason>. <If "Add": why each candidate above can't be extended.>
+
+**Abstraction check:** <For each new column, setting, endpoint or page: which event types it applies to, and why it isn't specific to one use case.>
+
 ## 3. Design
 
 <Sections as needed, e.g. Data model, API, Permissions, Frontend UX, Emails, i18n. Show model and API shapes in code blocks. Name files, components and endpoints.>

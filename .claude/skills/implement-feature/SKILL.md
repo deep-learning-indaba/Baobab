@@ -45,7 +45,7 @@ Total delegations are capped at 1.5× the number of planned tasks (see Budget).
 After the last task:
 
 1. Run the backend test modules for every area touched, then `pnpm run build` in `webapp/`.
-2. If there is a migration, run `flask db upgrade` against the dev DB (see `.claude/CLAUDE.md`), then check `flask db heads` shows a single head.
+2. If there is a migration, run `flask db upgrade` against the dev DB (see `.claude/rules/backend.md`), then check `flask db heads` shows a single head.
 3. Delegate end-to-end verification to the `verifier` subagent. Give it the design doc path, the Verification scenarios table, and the list of pages changed. Ask it to follow the `verify-feature` skill and return its report.
 4. Read the report and look at every screenshot it cites yourself. For each problem, either fix it via an `implementer` round, or list it as a known issue if it's out of scope. Re-verify only the scenarios that changed.
 

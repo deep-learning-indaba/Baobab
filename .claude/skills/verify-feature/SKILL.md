@@ -22,7 +22,7 @@ This checks behaviour the way a user experiences it. Frontend changes have no un
 | `applicant` | `claude-applicant@baobab.test` | A submitted application to `agent-test` |
 | `guest` | `claude-guest@baobab.test` | Confirmed invited guest of `agent-test`, so the event app pages are available |
 
-  Prefer `agent-test` over older events for new scenarios. If a scenario needs data the seed doesn't have (a second applicant, a tag, a submitted review), create it through the app's own API or UI. Fall back to `psql` (see `.claude/CLAUDE.md`), and record every row you add or change so you can revert it at the end.
+  Prefer `agent-test` over older events for new scenarios. If a scenario needs data the seed doesn't have (a second applicant, a tag, a submitted review), create it through the app's own API or UI. Fall back to `psql` (see `.claude/rules/backend.md`), and record every row you add or change so you can revert it at the end.
 - Playwright lives in `/tmp/pw_test`. Install it if missing, as described in the Setup section of `.claude/commands/screenshot.md`. Write and run scripts **inside `/tmp/pw_test`** so `require('playwright')` resolves.
 - Use the session helper `.claude/skills/verify-feature/baobab_pw.js`. It sets the cookie-consent cookie, logs in through the API as a seeded role, and records console errors and failed API calls. Require it by absolute path:
 

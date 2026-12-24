@@ -12,8 +12,9 @@ Read `.claude/agent-workflow.md` first; its labels, branch naming, budget and sa
 
 1. `gh issue view $ARGUMENTS --comments`. Note what should change, the page or endpoint, the user role, and any event or form it applies to.
 2. Add the `claude:in-progress` label.
-3. Find the code involved. Trace from the page in `webapp/src/pages/` through its service in `webapp/src/services/` to the endpoint in `api/app/`. Read the code before deciding how to change it.
-4. Write down, for yourself, what "done" looks like: the observable behaviour after the change, as one to three checkable statements. If the issue is too vague to do that, ask (see "Headless vs interactive" in the workflow doc) and stop.
+3. Find the code involved. Trace from the page in `webapp/src/pages/` through its service in `webapp/src/services/` to the endpoint in `api/app/`.
+4. Check whether an existing feature already meets the need, or would with a general tweak, before adding anything specific to this request (see "Extend before you add" in `.claude/CLAUDE.md`). If it already does, explain how on the issue, add `claude:blocked` instead of changing code, and stop. If the right fix is to generalise a feature rather than make the literal change asked for, and the issue doesn't settle it, treat that as a choice between approaches (step 2).
+5. Write down, for yourself, what "done" looks like: the observable behaviour after the change, as one to three checkable statements. If the issue is too vague to do that, ask (see "Headless vs interactive" in the workflow doc) and stop.
 
 ## 2. Check it is small
 
@@ -31,8 +32,7 @@ A change that touches more than about eight files, or that you can't describe in
 1. Create the branch `claude/change-<issue>-<slug>` from `develop`.
 2. For backend behaviour changes, write the pytest test for the new behaviour first, next to the existing tests for that module, and confirm it fails before you change the code.
 3. Make the smallest change that delivers the "done" statements. If you change shared code, check the other callers with grep; the change must not break them.
-4. Follow `.claude/CLAUDE.md`: i18n for any new UI text (en and fr), comment conventions, and CRLF line endings preserved on files that use them.
-5. Up to 3 attempts at getting verification to pass (see Budget in the workflow doc).
+4. Up to 3 attempts at getting verification to pass (see Budget in the workflow doc).
 
 ## 4. Verify
 
