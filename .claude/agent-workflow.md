@@ -72,7 +72,7 @@ Every run has a cap. Stop when you hit one, post what you finished and what rema
 
 ## Testing rules
 
-- Backend: every behaviour change gets a pytest test. See "Running backend tests" in `.claude/CLAUDE.md`.
+- Backend: every behaviour change gets a pytest test. See "Running backend tests" in `.claude/rules/backend.md`.
 - Frontend: there is no unit-test suite. Run `pnpm run build` in `webapp/` to catch import and syntax errors, then verify behaviour by driving the app (the `verify-feature` skill).
 - Migrations: verify with `flask db upgrade` against the dev DB, since pytest builds the schema from models and never runs migrations.
 
