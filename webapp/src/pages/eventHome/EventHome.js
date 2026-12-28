@@ -51,6 +51,7 @@ import { isPushSupported, getNotificationPermission, registerPushSubscription } 
 import { EventAppProgramme, ProgrammeEditor, EventAppAnnouncements, AnnouncementDetail, AnnouncementsAdmin, MyTicket, CheckinConsole, BadgeExport, MyProfile, ViewMemberProfile, ProfileBrowser, ScanConnect, Connections, ConnectLanding, DiscussionSpaces, DiscussionBoard, DiscussionThread, NewDiscussionThread, DiscussionReportsAdmin, ProfileReportsAdmin } from '../eventApp';
 import EventDashboard from '../eventDashboard';
 import ResourceLinksAdmin from '../resourceLinks';
+import SponsorsAdmin, { SponsorEditor } from '../sponsors';
 import { getEventLanguages } from '../../utils/eventLanguages';
 import { getFileURL } from '../../utils/files';
 import EventLanguageNotice from '../../components/EventLanguageNotice';
@@ -619,6 +620,21 @@ class EventHome extends Component {
           exact
           path={`${match.path}/organisers`}
           render={(props) => <OrganisersAdmin {...props} event={event} organisation={this.props.organisation} user={this.props.user} />}
+        />
+        <Route
+          exact
+          path={`${match.path}/sponsorsAdmin`}
+          render={(props) => <SponsorsAdmin {...props} event={event} user={this.props.user} />}
+        />
+        <Route
+          exact
+          path={`${match.path}/sponsorsAdmin/new`}
+          render={(props) => <SponsorEditor {...props} event={event} organisation={this.props.organisation} user={this.props.user} />}
+        />
+        <Route
+          exact
+          path={`${match.path}/sponsors/:sponsorId/edit`}
+          render={(props) => <SponsorEditor {...props} event={event} organisation={this.props.organisation} user={this.props.user} />}
         />
         <Route
           exact

@@ -4,7 +4,7 @@ import { fileService } from '../../../services/file/file.service';
 import { getImage } from '../../../utils/images';
 
 /** A thumbnail with Upload and (for optional images) Remove actions. */
-const ImageField = ({ id, label, hint, value, onChange, required, error }) => {
+const ImageField = ({ id, label, hint, value, onChange, required, error, accept = 'image/*' }) => {
   const { t } = useTranslation();
   const inputRef = useRef(null);
   const [uploading, setUploading] = useState(false);
@@ -41,7 +41,7 @@ const ImageField = ({ id, label, hint, value, onChange, required, error }) => {
           ref={inputRef}
           id={id}
           type="file"
-          accept="image/*"
+          accept={accept}
           aria-labelledby={`${id}-label`}
           className="sr-only"
           onChange={handleFile}

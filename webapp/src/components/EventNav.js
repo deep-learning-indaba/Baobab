@@ -104,6 +104,7 @@ class EventNav extends Component {
             <SidebarLink to={`/${this.props.eventKey}/documentsAdmin`} label={t('Documents')} />
             <SidebarLink to={`/${this.props.eventKey}/emailTemplates`} label={t('Emails')} />
             <SidebarLink to={`/${this.props.eventKey}/organisers`} label={t('Organisers')} />
+            <SidebarLink to={`/${this.props.eventKey}/sponsorsAdmin`} label={t('Sponsors')} />
           </SidebarSection>
         )}
 

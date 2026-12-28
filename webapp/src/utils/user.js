@@ -115,3 +115,24 @@ export const isEventAdmin = (user, event) => {
         ))
     );
   };
+
+  // Ids of the sponsors of `event` that the user is a representative of.
+  export const sponsorRepIds = (user, event) => {
+    if (!user || !event || !Array.isArray(user.roles)) {
+      return [];
+    }
+    return user.roles
+      .filter(
+        r => r.role === "sponsor-rep" && r.event_id === event.id && r.sponsor_id
+      )
+      .map(r => r.sponsor_id);
+  };
+
+  // Without sponsorId, whether the user represents any sponsor of the event. A site admin is not
+  // counted as a representative.
+  export const isSponsorRep = (user, event, sponsorId) => {
+    const ids = sponsorRepIds(user, event);
+    return sponsorId === undefined || sponsorId === null
+      ? ids.length > 0
+      : ids.includes(Number(sponsorId));
+  };
