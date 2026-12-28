@@ -342,6 +342,8 @@ Files live in `webapp/src/pages/sponsors/`. Declare `sponsors/:sponsorId/edit` b
 
 ## 5. Open questions
 
+Resolved: the maintainer chose the recommended answer (A) for all three questions in review of #1510.
+
 1. **Where is the link between a representative and their sponsor stored?**
    - A: A nullable `sponsor_id` on `event_role`, with `role = 'sponsor-rep'`. There is one source of truth, the existing Event Roles add/remove/list endpoints and page do the work, and a user can represent several sponsors. The cost is one sponsor-specific column on a generic table.
    - B: A separate `sponsor_representative(sponsor_id, user_id)` table, plus a plain `sponsor-rep` `EventRole` kept in sync by the API. `event_role` stays generic, but the two tables can drift (for example, a role removed on the Event Roles page while the link stays). Reps would be managed on the sponsor editor rather than on Event Roles.
