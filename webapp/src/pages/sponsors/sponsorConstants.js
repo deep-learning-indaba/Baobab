@@ -8,7 +8,7 @@ export const SPONSOR_TIERS = [
 
 export const SOCIAL_PLATFORMS = [
   { value: 'linkedin', label: 'LinkedIn', icon: 'fab fa-linkedin' },
-  { value: 'x', label: 'X', icon: 'fab fa-x-twitter' },
+  { value: 'x', label: 'X', icon: 'fab fa-twitter' },
   { value: 'facebook', label: 'Facebook', icon: 'fab fa-facebook' },
   { value: 'instagram', label: 'Instagram', icon: 'fab fa-instagram' },
   { value: 'youtube', label: 'YouTube', icon: 'fab fa-youtube' },

@@ -2224,5 +2224,18 @@
     "View file": "Voir le fichier",
     "PDF, image, Word, PowerPoint or Excel file.": "Fichier PDF, image, Word, PowerPoint ou Excel.",
     "Document source": "Source du document",
-    "Add document": "Ajouter un document"
+    "Add document": "Ajouter un document",
+    "Manage sponsors": "Gérer les sponsors",
+    "Edit profile": "Modifier le profil",
+    "Sponsor": "Sponsor",
+    "Booth {{booth}}": "Stand {{booth}}",
+    "Visit website": "Visiter le site web",
+    "All tiers": "Tous les niveaux",
+    "All categories": "Toutes les catégories",
+    "Search sponsors…": "Rechercher des sponsors…",
+    "No sponsors match your search.": "Aucun sponsor ne correspond à votre recherche.",
+    "All sponsors": "Tous les sponsors",
+    "Edit sponsor profile": "Modifier le profil du sponsor",
+    "You don't have access to sponsors for this event.": "Vous n'avez pas accès aux sponsors de cet événement.",
+    "{{name}} logo": "Logo de {{name}}"
 }

@@ -1,9 +1,43 @@
 import React, { Component } from 'react';
 import { NavLink } from 'react-router-dom';
 import { withTranslation } from 'react-i18next';
-import { isEventAdmin, isRegistrationAdmin, isRegistrationVolunteer, isEventReviewer, isProgrammeEditor, isCommsOfficer, isFormResponseViewer } from '../utils/user';
+import { sponsorsService } from '../services/sponsors';
+import { sponsorRepIds, isSponsorRep, isEventAdmin, isRegistrationAdmin, isRegistrationVolunteer, isEventReviewer, isProgrammeEditor, isCommsOfficer, isFormResponseViewer } from '../utils/user';
 
 class EventNav extends Component {
+  state = { sponsorNames: {} };
+
+  componentDidMount() {
+    this.loadSponsorNames();
+  }
+
+  componentDidUpdate(prevProps) {
+    const { user, event, i18n } = this.props;
+    const key = (u, e, i) => `${(e && e.id) || ''}:${sponsorRepIds(u, e).join(',')}:${(i && i.language) || ''}`;
+    if (key(user, event, i18n) !== key(prevProps.user, prevProps.event, prevProps.i18n)) {
+      this.loadSponsorNames();
+    }
+  }
+
+  componentWillUnmount() {
+    this.unmounted = true;
+  }
+
+  // The names label each "Edit sponsor profile" link when a user represents several sponsors.
+  loadSponsorNames() {
+    const { user, event, i18n } = this.props;
+    if (!isSponsorRep(user, event)) return;
+    const language = ((i18n && i18n.language) || 'en').slice(0, 2);
+    Promise.all(sponsorRepIds(user, event).map(id => sponsorsService.get(id, { language }))).then(results => {
+      if (this.unmounted) return;
+      const sponsorNames = {};
+      results.forEach(result => {
+        if (!result.error && result.data) sponsorNames[result.data.id] = result.data.name;
+      });
+      this.setState({ sponsorNames });
+    });
+  }
+
   render() {
     const t = this.props.t;
 
@@ -57,6 +91,9 @@ class EventNav extends Component {
         </ul>
       </div>
     );
+
+    const repIds = sponsorRepIds(this.props.user, this.props.event);
+    const showSponsorDirectory = this.props.isConfirmedGuest && this.props.event && this.props.event.has_published_sponsors;
 
     return (
       <nav className="w-full flex flex-col">
@@ -143,8 +180,28 @@ class EventNav extends Component {
             <SidebarLink to={`/${this.props.eventKey}/app/scan`} label={t('Scan Badge')} />
             <SidebarLink to={`/${this.props.eventKey}/app/connections`} label={t('Connections')} />
             <SidebarLink to={`/${this.props.eventKey}/event-app/programme`} label={t('Programme')} />
+            {showSponsorDirectory && (
+              <SidebarLink to={`/${this.props.eventKey}/sponsors`} label={t('Sponsors')} />
+            )}
             <SidebarLink to={`/${this.props.eventKey}/event-app/announcements`} label={t('Announcements')} />
             <SidebarLink to={`/${this.props.eventKey}/event-app/discussion`} label={t('Discussion')} />
+          </SidebarSection>
+        )}
+
+        {repIds.length > 0 && this.props.event && (
+          <SidebarSection title={t('Sponsor')}>
+            {!this.props.isConfirmedGuest && (
+              <SidebarLink to={`/${this.props.eventKey}/sponsors`} label={t('Sponsors')} />
+            )}
+            {repIds.map(id => (
+              <SidebarLink
+                key={id}
+                to={`/${this.props.eventKey}/sponsors/${id}/edit`}
+                label={repIds.length > 1 && this.state.sponsorNames[id]
+                  ? `${t('Edit sponsor profile')}: ${this.state.sponsorNames[id]}`
+                  : t('Edit sponsor profile')}
+              />
+            ))}
           </SidebarSection>
         )}
 
