@@ -237,12 +237,15 @@ function deleteEventRole(event_id, event_role_id) {
     });
 }
 
-function addEventRole(event_id, email, role) {
+function addEventRole(event_id, email, role, sponsorId) {
   const data = {
     event_id: event_id,
     email: email,
     role: role
   };
+  if (sponsorId) {
+    data.sponsor_id = sponsorId;
+  }
 
   return axios.post(baseUrl + `/api/v1/event-roles`, data, { headers: authHeader() })
     .then(response => {

@@ -2237,5 +2237,7 @@
     "All sponsors": "Tous les sponsors",
     "Edit sponsor profile": "Modifier le profil du sponsor",
     "You don't have access to sponsors for this event.": "Vous n'avez pas accès aux sponsors de cet événement.",
-    "{{name}} logo": "Logo de {{name}}"
+    "{{name}} logo": "Logo de {{name}}",
+    "Sponsor Representative": "Représentant de sponsor",
+    "Select a sponsor": "Sélectionner un sponsor"
 }

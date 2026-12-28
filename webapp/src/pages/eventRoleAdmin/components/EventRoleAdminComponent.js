@@ -2,6 +2,20 @@ import React, { Component } from 'react';
 import { eventService } from "../../../services/events";
 import { withRouter } from 'react-router-dom';
 import { withTranslation } from 'react-i18next';
+import { sponsorsService } from "../../../services/sponsors";
+
+const ROLE_LABELS = {
+    "admin": "Event Admin",
+    "reviewer": "Reviewer",
+    "registration-admin": "Registration Admin",
+    "registration-volunteer": "Registration Volunteer",
+    "treasurer": "Event Treasurer",
+    "programme-editor": "Programme Editor",
+    "comms-officer": "Comms Officer",
+    "form-viewer": "Form Response Viewer",
+    "form-tester": "Form Tester",
+    "sponsor-rep": "Sponsor Representative"
+};
 
 class EventRoleAdminComponent extends Component {
 
@@ -12,7 +26,9 @@ class EventRoleAdminComponent extends Component {
             isLoading: true,
             error: "",
             userNotFound: false,
-            duplicateRole: false
+            duplicateRole: false,
+            selectedRole: "admin",
+            sponsors: []
         };
     }
 
@@ -24,6 +40,15 @@ class EventRoleAdminComponent extends Component {
                 error: result.error
             });
         });
+        sponsorsService.list(this.props.event.id, { includeDrafts: true }).then(result => {
+            if (!result.error) {
+                this.setState({ sponsors: result.data || [] });
+            }
+        });
+    }
+
+    roleLabel = (role) => {
+        return ROLE_LABELS[role.role] ? this.props.t(ROLE_LABELS[role.role]) : role.role;
     }
 
     onDeleteRole = (roleId) => {
@@ -40,8 +65,9 @@ class EventRoleAdminComponent extends Component {
         const form = e.target;
         const email = form.email.value;
         const role = form.role.value;
+        const sponsorId = role === "sponsor-rep" ? Number(form.sponsor_id.value) : undefined;
 
-        eventService.addEventRole(this.props.event.id, email, role).then(result => {
+        eventService.addEventRole(this.props.event.id, email, role, sponsorId).then(result => {
             if (result.error) {
                 this.setState({
                     userNotFound: result.error === "No user exists with that email",
@@ -56,6 +82,7 @@ class EventRoleAdminComponent extends Component {
                     error: null
                 });
                 form.reset();
+                this.setState({ selectedRole: "admin" });
             }
         });
     }
@@ -97,7 +124,7 @@ class EventRoleAdminComponent extends Component {
                         <tbody className="bg-white divide-y divide-border">
                         {this.state.eventRoles && this.state.eventRoles.map(role => (
                             <tr key={role.id} className="hover:bg-slate-50/50 transition-colors">
-                                <td className="px-6 py-4 whitespace-nowrap text-sm font-medium text-foreground">{role.role === "form-tester" ? this.props.t("Form Tester") : role.role}</td>
+                                <td className="px-6 py-4 whitespace-nowrap text-sm font-medium text-foreground">{role.role === "sponsor-rep" && role.sponsor ? `${this.roleLabel(role)} (${role.sponsor})` : this.roleLabel(role)}</td>
                                 <td className="px-6 py-4 whitespace-nowrap text-sm text-foreground">{role.user}</td>
                                 <td className="px-6 py-4 whitespace-nowrap text-sm text-foreground">
                                     <button 
@@ -131,7 +158,7 @@ class EventRoleAdminComponent extends Component {
                     </div>
                     <div className="space-y-2">
                         <label htmlFor="role" className="block text-sm font-semibold text-foreground/90">{this.props.t("Role")}</label>
-                        <select className="w-full border border-border rounded-lg px-4 py-3 text-sm focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary transition-all bg-white" id="role" name="role">
+                        <select className="w-full border border-border rounded-lg px-4 py-3 text-sm focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary transition-all bg-white" id="role" name="role" value={this.state.selectedRole} onChange={e => this.setState({ selectedRole: e.target.value })}>
                             <option value="admin">{this.props.t("Event Admin")}</option>
                             <option value="reviewer">{this.props.t("Reviewer")}</option>
                             <option value="registration-admin">{this.props.t("Registration Admin")}</option>
@@ -141,8 +168,20 @@ class EventRoleAdminComponent extends Component {
                             <option value="comms-officer">{this.props.t("Comms Officer")}</option>
                             <option value="form-viewer">{this.props.t("Form Response Viewer")}</option>
                             <option value="form-tester">{this.props.t("Form Tester")}</option>
+                            <option value="sponsor-rep">{this.props.t("Sponsor Representative")}</option>
                         </select>
                     </div>
+                    {this.state.selectedRole === "sponsor-rep" && (
+                        <div className="space-y-2">
+                            <label htmlFor="sponsor_id" className="block text-sm font-semibold text-foreground/90">{this.props.t("Sponsor")}</label>
+                            <select className="w-full border border-border rounded-lg px-4 py-3 text-sm focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary transition-all bg-white" id="sponsor_id" name="sponsor_id" defaultValue="" required>
+                                <option value="" disabled>{this.props.t("Select a sponsor")}</option>
+                                {this.state.sponsors.map(sponsor => (
+                                    <option key={sponsor.id} value={sponsor.id}>{sponsor.name}</option>
+                                ))}
+                            </select>
+                        </div>
+                    )}
                     <div className="pt-2">
                         <button type="submit" className="inline-flex items-center justify-center px-5 py-2.5 rounded-lg text-sm font-semibold transition-colors bg-primary text-primary-foreground hover:bg-primary/90 shadow-sm">{this.props.t("Add Role")}</button>
                     </div>
