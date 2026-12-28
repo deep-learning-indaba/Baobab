@@ -275,8 +275,8 @@ class UserApiTest(ApiTestCase):
         self.assertEqual(data['lastname'], USER_DATA['lastname'])
         self.assertEqual(data['title'], USER_DATA['user_title'])
         self.assertEqual(data['roles'], [
-            {'event_id': self.event1_id, 'role': 'admin'},
-            {'event_id': self.event2_id, 'role': 'reviewer'},
+            {'event_id': self.event1_id, 'role': 'admin', 'sponsor_id': None},
+            {'event_id': self.event2_id, 'role': 'reviewer', 'sponsor_id': None},
         ])
 
     def test_authentication_and_refresh_include_event_group_roles(self):

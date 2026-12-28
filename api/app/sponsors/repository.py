@@ -11,6 +11,11 @@ def get_by_id(sponsor_id):
     return db.session.query(Sponsor).get(sponsor_id)
 
 
+def has_published(event_id):
+    return db.session.query(
+        Sponsor.query.filter_by(event_id=event_id, status=SponsorStatus.PUBLISHED).exists()).scalar()
+
+
 def list_for_event(event_id, include_drafts):
     query = Sponsor.query.filter_by(event_id=event_id)
     if not include_drafts:

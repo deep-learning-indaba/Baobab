@@ -495,6 +495,7 @@ class EventRole(db.Model):
 
     user = db.relationship('AppUser', foreign_keys=[user_id])
     event = db.relationship('Event', foreign_keys=[event_id])
+    sponsor = db.relationship('Sponsor', foreign_keys=[sponsor_id])
 
     def __init__(self, role, user_id, event_id, sponsor_id=None):
         self.role = role

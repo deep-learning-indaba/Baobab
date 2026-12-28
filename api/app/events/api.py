@@ -24,8 +24,11 @@ from app.engagement.repository import EngagementRepository
 from app import db, bcrypt, LOGGER
 from app.utils import storage
 from app.utils.file_validation import validate_file_id
+from app.sponsors import repository as sponsor_repository
 import pytz
 from app.utils.errors import (
+    SPONSOR_INVALID,
+    SPONSOR_NOT_FOUND,
     DB_NOT_AVAILABLE,
     EVENT_NOT_FOUND,
     EVENT_GROUP_NOT_FOUND,
@@ -834,6 +837,7 @@ class EventsByKeyAPI(EventsKeyMixin, restful.Resource):
             current_user.is_event_admin(event.id) or
             AttendanceRepository.is_confirmed_guest(event.id, user_id))
         info['venue_map_file_id'] = event.venue_map_file_id if can_see_venue_map else None
+        info['has_published_sponsors'] = sponsor_repository.has_published(event.id)
         return info, 200
 
 
@@ -971,7 +975,9 @@ event_role_fields = {
     'event_id': fields.Integer,
     'role': fields.String,
     'user_id': fields.Integer,
-    'user': fields.String(attribute='user.full_name')
+    'user': fields.String(attribute='user.full_name'),
+    'sponsor_id': fields.Integer(default=None),
+    'sponsor': fields.String(attribute='sponsor.name')
 }
 
 class EventRoleAPI(EventRoleMixin, restful.Resource):
@@ -998,7 +1004,25 @@ class EventRoleAPI(EventRoleMixin, restful.Resource):
         if not user:
             return USER_NOT_FOUND
 
-        if not event.add_event_role(role, user.id):
+        body = request.get_json(silent=True)
+        raw_sponsor_id = body.get('sponsor_id') if isinstance(body, dict) else request.form.get('sponsor_id')
+        sponsor_id = None
+        if role == sponsor_repository.SPONSOR_REP_ROLE:
+            if raw_sponsor_id in (None, ''):
+                return SPONSOR_INVALID('required', 'A sponsor is required for a sponsor representative.',
+                                       field='sponsor_id')
+            try:
+                sponsor = sponsor_repository.get_by_id(int(raw_sponsor_id))
+            except (TypeError, ValueError):
+                return SPONSOR_INVALID('invalid', 'sponsor_id must be an integer.', field='sponsor_id')
+            if not sponsor or sponsor.event_id != event.id:
+                return SPONSOR_NOT_FOUND
+            sponsor_id = sponsor.id
+        elif raw_sponsor_id not in (None, ''):
+            return SPONSOR_INVALID('not_allowed', 'Only sponsor representatives can be tied to a sponsor.',
+                                   field='sponsor_id')
+
+        if not event.add_event_role(role, user.id, sponsor_id):
             return EVENT_ROLE_ALREADY_EXISTS
         event_repository.save()
         return marshal(event.event_roles, event_role_fields), 200
