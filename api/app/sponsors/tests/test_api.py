@@ -212,8 +212,10 @@ class SponsorViewerApiTest(SponsorApiTestBase):
     def test_include_drafts_is_admin_only(self):
         self.assertEqual(self.call('get', self.list_url, self.guest, include_drafts='true').status_code, 403)
         self.assertEqual(self.call('get', self.list_url, self.rep, include_drafts='true').status_code, 403)
-        names = [s['name'] for s in self.data(self.call('get', self.list_url, self.admin, include_drafts='true'))]
-        self.assertEqual(names, ['Cloud Co', 'Draft Co'])
+        cards = self.data(self.call('get', self.list_url, self.admin, include_drafts='true'))
+        self.assertEqual([s['name'] for s in cards], ['Cloud Co', 'Draft Co'])
+        self.assertEqual([s['representative_count'] for s in cards], [0, 1])
+        self.assertNotIn('representative_count', self.data(self.call('get', self.list_url, self.guest))[0])
 
     def test_applicant_forbidden_and_anonymous_unauthorised(self):
         for method, path in (('get', self.list_url), ('get', self.url(self.cloud)),

@@ -431,7 +431,12 @@ class SponsorListAPI(restful.Resource):
 
         language = _language(access.event)
         sponsors = sorted(sponsor_repository.list_for_event(event_id, include_drafts), key=_sort_key)
-        return [_card_json(s, access.event, language) for s in sponsors]
+        cards = [_card_json(s, access.event, language) for s in sponsors]
+        if include_drafts:
+            counts = sponsor_repository.representative_counts(event_id)
+            for card in cards:
+                card['representative_count'] = counts.get(card['id'], 0)
+        return cards
 
     def post(self, event_id):
         access, error = _access(event_id=event_id)

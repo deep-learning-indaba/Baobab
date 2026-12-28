@@ -105,6 +105,7 @@ const SponsorsAdmin = ({ event, user }) => {
                   <th className="py-2 pr-3 font-semibold">{t('Tier')}</th>
                   <th className="py-2 pr-3 font-semibold">{t('Status')}</th>
                   <th className="py-2 pr-3 font-semibold">{t('Booth number')}</th>
+                  <th className="py-2 pr-3 font-semibold">{t('Representatives')}</th>
                   <th className="py-2 font-semibold">{t('Actions')}</th>
                 </tr>
               </thead>
@@ -119,6 +120,7 @@ const SponsorsAdmin = ({ event, user }) => {
                       </Badge>
                     </td>
                     <td className="py-2 pr-3">{sponsor.booth_number || ''}</td>
+                    <td className="py-2 pr-3">{sponsor.representative_count || 0}</td>
                     <td className="py-2">
                       <div className="flex flex-wrap gap-2">
                         <Link to={`/${eventKey}/sponsors/${sponsor.id}`} className={linkButtonClass}>{t('View')}</Link>

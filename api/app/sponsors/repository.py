@@ -69,3 +69,13 @@ def representatives(sponsor_id):
             .filter(EventRole.sponsor_id == sponsor_id, EventRole.role == SPONSOR_REP_ROLE)
             .order_by(EventRole.id)
             .all())
+
+
+def representative_counts(event_id):
+    """{sponsor_id: number of representatives} for the event's sponsors that have any."""
+    rows = (db.session.query(EventRole.sponsor_id, db.func.count(EventRole.id))
+            .filter(EventRole.event_id == event_id, EventRole.role == SPONSOR_REP_ROLE,
+                    EventRole.sponsor_id.isnot(None))
+            .group_by(EventRole.sponsor_id)
+            .all())
+    return dict(rows)
