@@ -259,6 +259,7 @@ class AppComponent extends Component {
                   render={props => (
                     <EventConfig
                       {...props}
+                      user={this.state.user}
                       loggedIn={this.refreshUser}
                       organisation={this.props.organisation}
                     />

@@ -1,6 +1,6 @@
 # Define custom error messages here
 
-EMAIL_IN_USE = ({'message': 'User with that email already exists'}, 409)
+EMAIL_IN_USE = ({'message': 'An account with this email address already exists. Please log in or reset your password.'}, 409)
 UNAUTHORIZED = (
     {'message': 'Authentication is required to access this resource', 'type': 'UNAUTHORIZED'}, 401)
 BAD_CREDENTIALS = (
@@ -224,6 +224,7 @@ EMAIL_CONTENT_UNAVAILABLE = ({'message': 'This email cannot be resent: its conte
 
 # Event groups
 EVENT_GROUP_NOT_FOUND = ({'message': 'No event group exists with that ID.'}, 404)
+EVENT_GROUP_CREATOR_NOT_FOUND = ({'message': 'This user is not an event creator for this group.'}, 404)
 
 
 def EVENT_GROUP_INVALID(message):

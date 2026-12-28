@@ -6,6 +6,7 @@ import random
 import unicodedata
 import unittest
 from datetime import datetime, timedelta
+from unittest import mock
 
 import six
 from sqlalchemy import event
@@ -15,7 +16,7 @@ from sqlalchemy.exc import ProgrammingError
 from app import LOGGER, app, db
 from app.applicationModel.models import (ApplicationForm, Question, QuestionTranslation, Section,
                                          SectionTranslation)
-from app.events.models import Event, EventType, EventRole, EventFee, EventGroup
+from app.events.models import Event, EventType, EventRole, EventFee, EventGroup, EventGroupRole, EVENT_CREATOR_ROLE
 from app.invitedGuest.models import InvitedGuest, InvitedGuestTag, InvitedGuestStatus
 from app.organisers.models import Organiser, OrganiserCommittee, OrganiserMembership, OrganiserRole
 from app.invoice.models import Invoice, InvoiceLineItem
@@ -73,6 +74,17 @@ class ApiTestCase(unittest.TestCase):
         db.drop_all()
         db.create_all()
         LOGGER.setLevel('ERROR')
+
+        # Issuing an invoice otherwise posts to the real Invoice-Generator.com API,
+        # which is rate-limited and fails the suite once the monthly quota runs out.
+        # The caller reads and deletes the file, so the stub has to write one.
+        def _fake_invoice_download(_generator, file_path):
+            with open(file_path, 'wb') as f:
+                f.write(b'%PDF-1.4 test invoice')
+        invoice_patcher = mock.patch('app.invoice.generator.InvoiceGenerator.download',
+                                     autospec=True, side_effect=_fake_invoice_download)
+        invoice_patcher.start()
+        self.addCleanup(invoice_patcher.stop)
 
         # Add dummy metadata
         self.user_category = UserCategory('Postdoc')
@@ -232,6 +244,12 @@ class ApiTestCase(unittest.TestCase):
         db.session.add(group)
         db.session.commit()
         return group
+
+    def add_event_group_role(self, user_id, event_group_id, role=EVENT_CREATOR_ROLE):
+        group_role = EventGroupRole(role, user_id, event_group_id)
+        db.session.add(group_role)
+        db.session.commit()
+        return group_role
 
     def add_organiser_committee(self, event_id, name, parent_id=None, email=None, show_email=True, sort_order=0):
         committee = OrganiserCommittee(event_id=event_id, name=name, parent_id=parent_id, email=email,

@@ -64,7 +64,9 @@ def user_info(user, roles):
         'title': user.user_title,
         'is_admin': user.is_admin,
         'primary_language': user.user_primaryLanguage,
-        'roles': [{'event_id': event_role.event_id, 'role': event_role.role} for event_role in roles]
+        'roles': [{'event_id': event_role.event_id, 'role': event_role.role} for event_role in roles],
+        'event_group_roles': [{'event_group_id': group_role.event_group_id, 'role': group_role.role}
+                              for group_role in user.event_group_roles]
     }
 
 
@@ -103,6 +105,10 @@ class UserAPI(SignupMixin, restful.Resource):
 
         LOGGER.info("Registering email: {}".format(email))
 
+        if user_repository.get_by_email(email, g.organisation.id) is not None:
+            LOGGER.info("email: {} already in use".format(email))
+            return EMAIL_IN_USE
+
         user = AppUser(
             email=email,
             firstname=firstname,
@@ -117,6 +123,7 @@ class UserAPI(SignupMixin, restful.Resource):
         try:
             db.session.commit()
         except IntegrityError:
+            db.session.rollback()
             LOGGER.error("email: {} already in use".format(email))
             return EMAIL_IN_USE
 

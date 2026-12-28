@@ -1,15 +1,17 @@
 # Runs the Claude Code agent on GitHub issues. See .claude/agent-workflow.md for the
 # label flow. Each run picks at most one piece of work, in this order:
 #   1. "Request changes" review from a maintainer on a design PR -> /design-feature <issue> revise
-#   2. claude:approved                                    -> /implement-feature <issue>
-#   3. claude:bug                                         -> /fix-bug <issue>
-#   4. claude:change                                      -> /small-change <issue>
-#   5. claude:design                                      -> /design-feature <issue>
-# skipping issues that are in progress, blocked or waiting for review.
+#   2. @claude comment from a maintainer on an agent issue or PR -> /respond <number> <comments>
+#   3. claude:approved                                    -> /implement-feature <issue>
+#   4. claude:bug                                         -> /fix-bug <issue>
+#   5. claude:change                                      -> /small-change <issue>
+#   6. claude:design                                      -> /design-feature <issue>
+# skipping issues that are in progress, blocked or waiting for review (except for
+# @claude comments, which are answered whatever the issue's state).
 #
-# Every trigger just wakes the picker: the work queue is read from labels and PR
-# comments each time, so a run that GitHub's concurrency queue drops (it keeps only
-# one pending run) is picked up by the next run or the schedule.
+# Every trigger just wakes the picker: the work queue is read from labels, PR reviews
+# and comment reactions each time, so a run that GitHub's concurrency queue drops (it
+# keeps only one pending run) is picked up by the next run or the schedule.
 #
 # Repository variables (Settings > Secrets and variables > Actions > Variables):
 #   CLAUDE_AGENT_ENABLED      must be "true" for anything to run (kill switch)
@@ -25,6 +27,8 @@ on:
     types: [created]
   pull_request_review:
     types: [submitted]
+  pull_request_review_comment:
+    types: [created]
   schedule:
     - cron: '17 */3 * * *'
   workflow_dispatch:
@@ -51,6 +55,7 @@ jobs:
       max_turns: ${{ steps.pick.outputs.max_turns }}
       timeout: ${{ steps.pick.outputs.timeout }}
       needs_env: ${{ steps.pick.outputs.needs_env }}
+      ack: ${{ steps.pick.outputs.ack }}
     steps:
       - id: pick
         env:
@@ -58,6 +63,9 @@ jobs:
           REPO: ${{ github.repository }}
           ENABLED: ${{ vars.CLAUDE_AGENT_ENABLED }}
           DAILY_LIMIT: ${{ vars.CLAUDE_AGENT_DAILY_LIMIT || '4' }}
+          # @claude comments older than this are ignored, so turning the feature on
+          # doesn't replay requests made before it existed.
+          RESPOND_SINCE: '2026-12-22T00:00:00Z'
         run: |
           set -euo pipefail
           out() { echo "$1=$2" >> "$GITHUB_OUTPUT"; }
@@ -74,13 +82,17 @@ jobs:
           #
           # Permission is checked per reviewer rather than through author_association,
           # which reports private org members as CONTRIBUTOR to the Actions token.
+          declare -A write_access=()
           has_write() {
-            case "$(gh api "repos/$REPO/collaborators/$1/permission" --jq .permission 2>/dev/null)" in
-              admin|maintain|write) return 0 ;;
-              *) return 1 ;;
-            esac
+            if [ -z "${write_access[$1]:-}" ]; then
+              case "$(gh api "repos/$REPO/collaborators/$1/permission" --jq .permission 2>/dev/null)" in
+                admin|maintain|write) write_access[$1]=yes ;;
+                *) write_access[$1]=no ;;
+              esac
+            fi
+            [ "${write_access[$1]}" = yes ]
           }
-          revise_issue=""
+          revise_issue="" revise_pr=""
           for pr in $(gh pr list --repo "$REPO" --state open --limit 50 --json number,headRefName \
                         --jq '.[] | select(.headRefName | test("^claude/feature-[0-9]+-")) | .number'); do
             reviewers=$(gh pr view "$pr" --repo "$REPO" --json commits,reviews --jq '
@@ -90,7 +102,7 @@ jobs:
             for reviewer in $reviewers; do
               if has_write "$reviewer"; then
                 head=$(gh pr view "$pr" --repo "$REPO" --json headRefName -q .headRefName)
-                [[ "$head" =~ ^claude/feature-([0-9]+)- ]] && revise_issue=${BASH_REMATCH[1]}
+                [[ "$head" =~ ^claude/feature-([0-9]+)- ]] && revise_issue=${BASH_REMATCH[1]} revise_pr=$pr
                 break 2
               fi
             done
@@ -111,6 +123,49 @@ jobs:
             exit 0
           fi
 
+          # @claude comments from people with write access, on open issues with a claude:*
+          # label and open PRs from claude/* branches, that the agent hasn't acknowledged
+          # with a 👀 reaction yet. One line each: "<created_at> <number> <kind>:<comment id>",
+          # where kind is "issue" (a conversation comment) or "review" (a line comment on a
+          # PR). Bots never have write access, so the agent's own replies never count, and
+          # a mention in backticks or inside an email address isn't a request.
+          mention='(^|[^A-Za-z0-9_`./-])@claude([^A-Za-z0-9_-]|$)'
+          pending=""
+          targets=$( {
+            for label in claude:bug claude:change claude:design claude:design-review claude:approved \
+                         claude:in-progress claude:blocked claude:pr-review; do
+              gh issue list --repo "$REPO" --state open --label "$label" --limit 100 --json number --jq '.[].number'
+            done
+            gh pr list --repo "$REPO" --state open --limit 50 --json number,headRefName \
+              --jq '.[] | select(.headRefName | startswith("claude/")) | .number'
+          } | sort -un )
+          for number in $targets; do
+            for kind in issue review; do
+              if [ "$kind" = issue ]; then
+                list="repos/$REPO/issues/$number/comments" reactions="repos/$REPO/issues/comments"
+              else
+                list="repos/$REPO/pulls/$number/comments" reactions="repos/$REPO/pulls/comments"
+              fi
+              # For a plain issue /pulls/<n>/comments is a 404, which just means no line comments.
+              while read -r created id login; do
+                [ -n "$id" ] || continue
+                has_write "$login" || continue
+                seen=$(gh api "$reactions/$id/reactions?content=eyes&per_page=100" \
+                         --jq '[.[] | select(.user.login == "github-actions[bot]")] | length' 2>/dev/null) || seen=0
+                if [ "$seen" = 0 ]; then
+                  pending+="$created $number $kind:$id"$'\n'
+                fi
+              done < <(gh api --paginate "$list?since=$RESPOND_SINCE&per_page=100" 2>/dev/null \
+                         | jq -r --arg since "$RESPOND_SINCE" --arg re "$mention" '
+                             if type == "array" then .[] else empty end
+                             | select(.created_at >= $since and (.body | test($re; "i")))
+                             | "\(.created_at) \(.id) \(.user.login)"' 2>/dev/null || true)
+            done
+          done
+          pending=$(printf '%s' "$pending" | sed '/^$/d' | sort)
+          # The pending comments on one issue or PR, as space-separated "kind:id".
+          pending_on() { printf '%s\n' "$pending" | awk -v n="$1" '$2 == n { printf "%s%s", sep, $3; sep = " " }'; }
+
           # Oldest open issue with label $1 and none of the labels in the JSON array $2.
           oldest() {
             gh issue list --repo "$REPO" --state open --label "$1" --limit 100 --json number,labels,createdAt \
@@ -118,9 +173,16 @@ jobs:
                     | sort_by(.createdAt) | .[0].number // empty"
           }
 
-          task="" issue=""
+          task="" issue="" ack=""
           if [ -n "$revise_issue" ]; then
-            task=revise issue=$revise_issue
+            # A revision reads every comment on the PR since its last commit, so it
+            # answers any @claude comments there too.
+            task=revise issue=$revise_issue ack=$(pending_on "$revise_pr")
+          elif [ -n "$pending" ]; then
+            # All pending comments on the issue or PR with the oldest one, in one run.
+            task=respond
+            issue=$(printf '%s\n' "$pending" | head -n 1 | awk '{ print $2 }')
+            ack=$(pending_on "$issue")
           elif issue=$(oldest "claude:approved" '["claude:in-progress","claude:blocked","claude:pr-review"]') && [ -n "$issue" ]; then
             task=implement
           elif issue=$(oldest "claude:bug" '["claude:in-progress","claude:blocked","claude:pr-review"]') && [ -n "$issue" ]; then
@@ -136,16 +198,45 @@ jobs:
             exit 0
           fi
 
+          # Comments on a design (a design PR, or an issue still at the design stage) get
+          # Opus, like design work. Others get Sonnet. Only an implementation PR, bug fix
+          # or small change needs the running app to verify its changes.
+          respond_design=false respond_env=false
+          if [ "$task" = respond ]; then
+            design_issue=$issue
+            head=$(gh pr view "$issue" --repo "$REPO" --json headRefName -q .headRefName 2>/dev/null) || head=""
+            if [ -n "$head" ]; then
+              respond_env=true design_issue=""
+              if [[ "$head" =~ ^claude/feature-([0-9]+)- ]]; then
+                design_issue=${BASH_REMATCH[1]}
+              fi
+            fi
+            if [ -n "$design_issue" ] && gh issue view "$design_issue" --repo "$REPO" --json labels --jq '
+                 [.labels[].name]
+                 | any(. == "claude:design" or . == "claude:design-review") and (any(. == "claude:approved") | not)' \
+                 | grep -q true; then
+              respond_design=true respond_env=false
+            fi
+          fi
+
           case "$task" in
             fix-bug)   out prompt "/fix-bug $issue";              out model claude-sonnet-5-5; out max_turns 150; out timeout 120; out needs_env true ;;
             change)    out prompt "/small-change $issue";         out model claude-sonnet-5-5; out max_turns 150; out timeout 120; out needs_env true ;;
             design)    out prompt "/design-feature $issue";       out model claude-opus-5-5;   out max_turns 120; out timeout 60;  out needs_env false ;;
             revise)    out prompt "/design-feature $issue revise"; out model claude-opus-5-5;  out max_turns 80;  out timeout 45;  out needs_env false ;;
             implement) out prompt "/implement-feature $issue";    out model claude-opus-5-5;   out max_turns 400; out timeout 300; out needs_env true ;;
+            respond)
+              if [ "$respond_design" = true ]; then
+                out model claude-opus-5-5; out max_turns 80; out timeout 45
+              else
+                out model claude-sonnet-5-5; out max_turns 120; out timeout 90
+              fi
+              out prompt "/respond $issue $ack"; out needs_env "$respond_env" ;;
           esac
           out task "$task"
           out issue "$issue"
-          echo "Picked $task for #$issue ($used/$DAILY_LIMIT runs used today)."
+          out ack "$ack"
+          echo "Picked $task for #$issue ${ack:+(comments: $ack) }($used/$DAILY_LIMIT runs used today)."
 
   work:
     needs: pick
@@ -161,6 +252,7 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       ISSUE: ${{ needs.pick.outputs.issue }}
       TASK: ${{ needs.pick.outputs.task }}
+      ACK: ${{ needs.pick.outputs.ack }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -168,8 +260,18 @@ jobs:
           fetch-depth: 0
 
       - name: Mark in progress
-        if: env.TASK != 'revise'
+        if: env.TASK != 'revise' && env.TASK != 'respond'
         run: gh issue edit "$ISSUE" --add-label claude:in-progress
+
+      # The 👀 reaction is what marks a comment as handled, so the picker won't choose it again.
+      - name: Acknowledge @claude comments
+        if: env.ACK != ''
+        run: |
+          for ref in $ACK; do
+            kind=${ref%%:*} id=${ref#*:}
+            if [ "$kind" = review ]; then path=pulls/comments; else path=issues/comments; fi
+            gh api --method POST "repos/$GITHUB_REPOSITORY/$path/$id/reactions" -f content=eyes >/dev/null
+          done
 
       - name: Generate test account password
         run: |
@@ -210,6 +312,12 @@ jobs:
           anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
           github_token: ${{ github.token }}
           prompt: ${{ needs.pick.outputs.prompt }}
+          # When the triggering event is on a PR, the action denies node, pnpm, python
+          # and similar commands unless the PR author has write access. The agent's own
+          # PRs are authored by github-actions[bot], which never qualifies, and the
+          # picked work is unrelated to the triggering PR anyway: the job checks out
+          # develop and only works on maintainer-labelled issues and claude/* branches.
+          restrict_untrusted_prs: "false"
           claude_args: >-
             --model ${{ needs.pick.outputs.model }}
             --max-turns ${{ needs.pick.outputs.max_turns }}
@@ -243,7 +351,12 @@ jobs:
           if [ -n "$reason" ]; then
             body="$body"$'\n\n'"Claude's final message:"$'\n\n'"$(printf '%s' "$reason" | sed 's/^/> /')"
           fi
-          body="$body"$'\n\n'"Remove the \`claude:blocked\` label to retry."
-
-          gh issue edit "$ISSUE" --remove-label claude:in-progress --add-label claude:blocked || true
+          # A failed response leaves the issue's labels alone, and keeps the 👀 reactions
+          # so the same comments aren't retried on every run.
+          if [ "$TASK" = respond ]; then
+            body="$body"$'\n\n'"Comment again with \`@claude\` to retry."
+          else
+            body="$body"$'\n\n'"Remove the \`claude:blocked\` label to retry."
+            gh issue edit "$ISSUE" --remove-label claude:in-progress --add-label claude:blocked || true
+          fi
           gh issue comment "$ISSUE" --body "$body" || true
