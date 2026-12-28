@@ -117,6 +117,16 @@ class AppUser(db.Model):
     def is_event_admin(self, event_id):
         return self._has_admin_role(event_id, 'admin')
 
+    def sponsor_rep_ids(self, event_id):
+        """Ids of the sponsors of this event the user represents."""
+        return {r.sponsor_id for r in self.event_roles or []
+                if r.event_id == event_id and r.role == 'sponsor-rep' and r.sponsor_id}
+
+    def is_sponsor_rep(self, event_id, sponsor_id=None):
+        # Deliberately not _has_admin_role: a site admin is not a representative.
+        ids = self.sponsor_rep_ids(event_id)
+        return bool(ids) if sponsor_id is None else sponsor_id in ids
+
     def is_event_treasurer(self, event_id):
         return self.is_event_admin(event_id) or self._has_admin_role(event_id, 'treasurer')
 

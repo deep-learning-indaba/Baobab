@@ -203,12 +203,13 @@ class Event(db.Model):
     def has_application_form(self):
         return len(self.application_forms) > 0
 
-    def add_event_role(self, role, user_id):
+    def add_event_role(self, role, user_id, sponsor_id=None):
         # Check for duplicates
-        if any(r.user_id == user_id and r.role == role for r in self.event_roles):
+        if any(r.user_id == user_id and r.role == role and r.sponsor_id == sponsor_id
+               for r in self.event_roles):
             return False
 
-        event_role = EventRole(role, user_id, self.id)
+        event_role = EventRole(role, user_id, self.id, sponsor_id)
         self.event_roles.append(event_role)
         return True
 
@@ -488,14 +489,18 @@ class EventRole(db.Model):
     user_id = db.Column(db.Integer(), db.ForeignKey(
         "app_user.id"), nullable=False)
     role = db.Column(db.String(50), nullable=False)
+    # Set only for 'sponsor-rep' roles: the sponsor the user represents.
+    sponsor_id = db.Column(db.Integer(), db.ForeignKey(
+        'sponsor.id', ondelete='CASCADE'), nullable=True, index=True)
 
     user = db.relationship('AppUser', foreign_keys=[user_id])
     event = db.relationship('Event', foreign_keys=[event_id])
 
-    def __init__(self, role, user_id, event_id):
+    def __init__(self, role, user_id, event_id, sponsor_id=None):
         self.role = role
         self.user_id = user_id
         self.event_id = event_id
+        self.sponsor_id = sponsor_id
 
     def set_user(self, new_user_id):
         self.user_id = new_user_id

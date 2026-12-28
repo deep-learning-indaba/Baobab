@@ -13,6 +13,7 @@ class TagType(Enum):
     INTEREST = 'INTEREST'
     TRACK = 'TRACK'
     SESSION_TYPE = 'SESSION_TYPE'
+    SPONSOR_CATEGORY = 'SPONSOR_CATEGORY'
 
 class Tag(db.Model):
     __tablename__ = 'tag'

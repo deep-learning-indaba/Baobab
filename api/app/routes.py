@@ -35,6 +35,7 @@ from .email_template import api as email_template_api
 from .documents import api as documents_api
 from .events import event_groups_api
 from .organisers import api as organisers_api
+from .sponsors import models as sponsors_models  # noqa: F401  (registers the sponsor tables)
 
 rest_api.add_resource(users_api.UserAPI, '/api/v1/user')
 rest_api.add_resource(users_api.UserCommentAPI, '/api/v1/user-comment')

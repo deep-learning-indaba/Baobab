@@ -23,6 +23,7 @@ from app.engagement.repository import EngagementRepository
 
 from app import db, bcrypt, LOGGER
 from app.utils import storage
+from app.utils.file_validation import validate_file_id
 import re
 from google.cloud.exceptions import NotFound
 import pytz
@@ -109,7 +110,6 @@ def _resolve_event_group(organisation_id):
     return True, group_id, None
 
 
-VENUE_MAP_FILE_ID_PATTERN = re.compile(r'^[0-9a-f]{32}$')
 VENUE_MAP_CONTENT_TYPES = {'image/png', 'image/jpeg', 'image/webp', 'image/gif', 'application/pdf'}
 
 
@@ -123,14 +123,7 @@ def _resolve_venue_map_file_id():
     file_id = body['venue_map_file_id']
     if file_id is None or file_id == '':
         return True, None, None
-    if not isinstance(file_id, str) or not VENUE_MAP_FILE_ID_PATTERN.match(file_id):
-        return True, None, EVENT_VENUE_MAP_INVALID_FILE
-    try:
-        blob = storage.get_storage_bucket().blob(file_id)
-        blob.reload()
-    except NotFound:
-        return True, None, EVENT_VENUE_MAP_INVALID_FILE
-    if blob.content_type not in VENUE_MAP_CONTENT_TYPES:
+    if validate_file_id(file_id, VENUE_MAP_CONTENT_TYPES):
         return True, None, EVENT_VENUE_MAP_INVALID_FILE
     return True, file_id, None
 

@@ -18,6 +18,7 @@ from app.applicationModel.models import (ApplicationForm, Question, QuestionTran
                                          SectionTranslation)
 from app.events.models import Event, EventType, EventRole, EventFee, EventGroup, EventGroupRole, EVENT_CREATOR_ROLE
 from app.invitedGuest.models import InvitedGuest, InvitedGuestTag, InvitedGuestStatus
+from app.sponsors.models import Sponsor, SponsorDocument, SponsorSocialLink
 from app.organisers.models import Organiser, OrganiserCommittee, OrganiserMembership, OrganiserRole
 from app.invoice.models import Invoice, InvoiceLineItem
 from app.organisation.models import Organisation
