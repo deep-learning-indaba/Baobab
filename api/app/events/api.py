@@ -24,8 +24,6 @@ from app.engagement.repository import EngagementRepository
 from app import db, bcrypt, LOGGER
 from app.utils import storage
 from app.utils.file_validation import validate_file_id
-import re
-from google.cloud.exceptions import NotFound
 import pytz
 from app.utils.errors import (
     DB_NOT_AVAILABLE,
