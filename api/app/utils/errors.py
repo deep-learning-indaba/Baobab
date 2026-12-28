@@ -263,3 +263,30 @@ def ORGANISERS_INVALID(code, message, field=None, **params):
         body['field'] = field
     body.update(params)
     return body, 400
+
+
+SPONSOR_NOT_FOUND = ({'message': 'No sponsor exists with that ID.', 'code': 'sponsor_not_found'}, 404)
+SPONSOR_FIELD_FORBIDDEN = (
+    {'message': 'Sponsor representatives cannot change this field.', 'code': 'sponsor_field_forbidden'}, 403)
+SPONSOR_CATEGORY_INVALID = (
+    {'message': 'Categories must be active sponsor categories of this event.',
+     'code': 'sponsor_category_invalid', 'field': 'category_ids'}, 400)
+
+
+def SPONSOR_INVALID(code, message, field=None, **params):
+    """A 400 with code 'sponsor_invalid'. `field` names the request key at fault (for an item of
+    social_links or documents, `index` in params says which one) and `reason` says what is wrong with it."""
+    body = {'message': message, 'code': 'sponsor_invalid', 'reason': code}
+    if field is not None:
+        body['field'] = field
+    body.update(params)
+    return body, 400
+
+
+def SPONSOR_INVALID_FILE(reason, field, **params):
+    """A 400 with code 'sponsor_invalid_file', for a file id that is malformed, missing from storage or
+    of a type the field refuses. `reason` is the error key from validate_file_id; `field` names the key."""
+    body = {'message': 'The file for "{}" is not valid.'.format(field), 'code': 'sponsor_invalid_file',
+            'reason': reason, 'field': field}
+    body.update(params)
+    return body, 400

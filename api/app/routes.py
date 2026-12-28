@@ -35,6 +35,7 @@ from .email_template import api as email_template_api
 from .documents import api as documents_api
 from .events import event_groups_api
 from .organisers import api as organisers_api
+from .sponsors import api as sponsors_api
 from .sponsors import models as sponsors_models  # noqa: F401  (registers the sponsor tables)
 
 rest_api.add_resource(users_api.UserAPI, '/api/v1/user')
@@ -382,3 +383,6 @@ rest_api.add_resource(organisers_api.OrganiserAPI,
 rest_api.add_resource(organisers_api.PublicOrganisersAPI, '/api/v1/public/organisers/<string:event_key>')
 rest_api.add_resource(organisers_api.OrganiserAccountSearchAPI,
                       '/api/v1/events/<int:event_id>/organiser-account-search')
+rest_api.add_resource(sponsors_api.SponsorListAPI, '/api/v1/events/<int:event_id>/sponsors')
+rest_api.add_resource(sponsors_api.SponsorAPI, '/api/v1/sponsors/<int:sponsor_id>')
+rest_api.add_resource(sponsors_api.SponsorCategoryListAPI, '/api/v1/events/<int:event_id>/sponsor-categories')
