@@ -3,7 +3,7 @@ import { Link } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { reviewService } from "../../services/reviews/review.service";
 import { resolveContentLanguage } from "../../utils/eventLanguages";
-import { identifierText, formatScore, formatDate, PageMessage, Pager, Spinner } from "./reviewUtils";
+import { identifierText, formatScore, formatDate, PageMessage, Pager, Spinner, TestBadge } from "./reviewUtils";
 
 const PAGE_SIZE = 20;
 
@@ -60,6 +60,7 @@ export default function ReviewHistoryPage({ event }) {
                 <div className="flex-1 min-w-0 space-y-1">
                   <p className="font-semibold text-foreground truncate">
                     {identifierText(r.identifiers, r.application_response_id, t)}
+                    {r.is_test && <TestBadge t={t} />}
                   </p>
                   <p className="text-xs text-muted-foreground">
                     {t('Stage {{stage}}', { stage: r.stage })} · {t('Response ID')}: {r.application_response_id}

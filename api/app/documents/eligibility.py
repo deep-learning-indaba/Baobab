@@ -8,6 +8,7 @@ needs only one rule-builder component.
 from app import db
 from app.forms.visibility import VisibilityEvaluator
 from app.forms.models import FormResponse
+from app.forms.system import exclude_test
 from app.attendance.models import Attendance
 
 
@@ -41,7 +42,7 @@ def build_eligibility_context(user_id, event_id, answer_resolver=None):
     attended = bool(attendance and attendance.confirmed)
 
     submitted_form_ids = {
-        row.form_id for row in db.session.query(FormResponse.form_id).filter(
+        row.form_id for row in exclude_test(db.session.query(FormResponse.form_id)).filter(
             FormResponse.user_id == user_id,
             FormResponse.is_submitted == True,   # noqa: E712
             FormResponse.is_withdrawn == False,  # noqa: E712

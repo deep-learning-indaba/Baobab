@@ -13,6 +13,7 @@ import flask_restful as restful
 from flask import g, request
 
 from app import db, LOGGER
+from app.forms import lifecycle as form_lifecycle
 from app.forms import system as form_system
 from app.forms.api import serialize_form, serialize_response, _error
 from app.forms.review_dashboard import DEFAULT_PAGE_SIZE, ReviewDashboard, paginate
@@ -81,6 +82,7 @@ class ReviewerAssignmentListAPI(restful.Resource):
                 'application_response_id': review.linked_response_id,
                 'identifiers': identifiers(review.linked_response, language),
                 'status': review_status(review),
+                'is_test': review.is_test,
                 'submitted_timestamp': review.submitted_timestamp.isoformat() if review.submitted_timestamp else None,
                 'total_score': review.calculate_score(),
             })
@@ -91,6 +93,7 @@ class ReviewerAssignmentListAPI(restful.Resource):
             'form_name': name.name if name else None,
             'stage': review_form.stage,
             'is_open': review_form.is_open,
+            'test_access': form_lifecycle.has_test_access(review_form, g.current_user['id']),
             'assignments': assignments,
             'counts': {
                 'total': len(assignments),
@@ -156,6 +159,7 @@ class ReviewerAssignmentDetailAPI(restful.Resource):
             'applicant_user_id': application.user_id,
             'identifiers': identifiers(application, language),
             'status': review_status(review),
+            'test_access': form_lifecycle.has_test_access(review.form, user_id),
             'total_score': review.calculate_score(),
             'navigation': {
                 'position': position + 1 if position is not None else None,
@@ -203,6 +207,7 @@ class ReviewerHistoryAPI(restful.Resource):
                 'review_response_id': r.id,
                 'application_response_id': r.linked_response_id,
                 'stage': r.form.stage,
+                'is_test': r.is_test,
                 'identifiers': identifiers(r.linked_response, language) if r.linked_response else [],
                 'submitted_timestamp': r.submitted_timestamp.isoformat() if r.submitted_timestamp else None,
                 'total_score': r.calculate_score(),

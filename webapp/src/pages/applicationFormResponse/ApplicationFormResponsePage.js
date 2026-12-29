@@ -2,6 +2,7 @@ import React, { Component } from 'react';
 import { withTranslation } from 'react-i18next';
 import FormResponseDetailComponent from '../formResponseDetail/components/FormResponseDetailComponent';
 import { formResponseService } from '../../services/formResponse';
+import { formServices } from '../../services/form';
 import { tagsService } from '../../services/tags/tags.service';
 import { outcomeService } from '../../services/outcome/outcome.service';
 import { ConfirmModal } from '../../components/Modal';
@@ -41,6 +42,8 @@ class ApplicationFormResponsePage extends Component {
       outcome: null,
       reviewers: [],
       reviewerEmail: '',
+      reviewFormTesting: false,
+      assignAsTest: false,
       tagSelectorVisible: false,
       confirmRemoveTagVisible: false,
       confirmRemoveReviewerVisible: false,
@@ -71,9 +74,12 @@ class ApplicationFormResponsePage extends Component {
     Promise.all([
       tagsService.getTagList(event.id),
       outcomeService.getOutcome(event.id, response.user_id),
-      formResponseService.getResponseReviews(formId, responseId, event.id)
-    ]).then(([tagsRes, outcomeRes, reviewsRes]) => {
+      formResponseService.getResponseReviews(formId, responseId, event.id),
+      event.review_form_id ? formServices.getForm(event.review_form_id) : Promise.resolve({ form: null })
+    ]).then(([tagsRes, outcomeRes, reviewsRes, reviewFormRes]) => {
+      const reviewForm = reviewFormRes.form;
       this.setState({
+        reviewFormTesting: !!(reviewForm && !reviewForm.is_open && reviewForm.test_mode),
         allTags: tagsRes.tags || [],
         outcome: outcomeRes.status === 200 ? outcomeRes.outcome : null,
         reviewers: reviewsRes.reviews || []
@@ -136,7 +142,8 @@ class ApplicationFormResponsePage extends Component {
     const email = this.state.reviewerEmail.trim();
     if (!email) return;
     this.setState({ assigningReviewer: true, reviewerError: null, reviewerSuccess: false });
-    formResponseService.assignResponseReviewer(formId, responseId, event.id, email)
+    const isTest = this.state.reviewFormTesting && this.state.assignAsTest;
+    formResponseService.assignResponseReviewer(formId, responseId, event.id, email, isTest)
       .then(res => {
         if (!res.error) {
           this.setState({
@@ -155,11 +162,14 @@ class ApplicationFormResponsePage extends Component {
     const { event } = this.props;
     const formId = this.getFormId();
     const responseId = this.getResponseId();
-    formResponseService.removeResponseReviewer(formId, responseId, event.id, this.state.reviewerToRemove)
+    const { reviewerToRemove } = this.state;
+    formResponseService.removeResponseReviewer(
+      formId, responseId, event.id, reviewerToRemove.reviewer_user_id, reviewerToRemove.is_test
+    )
       .then(res => {
         if (!res.error) {
           this.setState(prev => ({
-            reviewers: prev.reviewers.filter(r => r.reviewer_user_id !== prev.reviewerToRemove),
+            reviewers: prev.reviewers.filter(r => r.review_response_id !== reviewerToRemove.review_response_id),
             confirmRemoveReviewerVisible: false,
             reviewerToRemove: null
           }));
@@ -298,7 +308,7 @@ class ApplicationFormResponsePage extends Component {
   }
 
   renderReviewersPanel(t) {
-    const { reviewers, reviewerEmail, reviewerError, reviewerSuccess, assigningReviewer } = this.state;
+    const { reviewers, reviewerEmail, reviewerError, reviewerSuccess, assigningReviewer, reviewFormTesting, assignAsTest } = this.state;
 
     return (
       <div className="bg-white rounded-2xl shadow-sm border border-border p-5 space-y-4">
@@ -309,19 +319,26 @@ class ApplicationFormResponsePage extends Component {
           )}
           {reviewers.map(r => {
             const answers = r.answers || [];
-            const isExpanded = this.state.expandedReviewer === r.reviewer_user_id;
+            const isExpanded = this.state.expandedReviewer === r.review_response_id;
             const statusLabel = r.is_submitted ? t('Completed') : r.status === 'in_progress' ? t('In progress') : t('Not Started');
             return (
-              <div key={r.reviewer_user_id} className="text-sm border border-border/60 rounded-lg">
+              <div key={r.review_response_id} className="text-sm border border-border/60 rounded-lg">
                 <div className="flex items-center justify-between gap-2 px-3 py-2">
                   <button
                     type="button"
                     className="flex-1 min-w-0 text-left disabled:cursor-default"
-                    onClick={() => this.setState({ expandedReviewer: isExpanded ? null : r.reviewer_user_id })}
+                    onClick={() => this.setState({ expandedReviewer: isExpanded ? null : r.review_response_id })}
                     disabled={answers.length === 0}
                     aria-expanded={isExpanded}
                   >
-                    <span className="block font-medium">{formatUserName(r.user_title, r.firstname, r.lastname)}</span>
+                    <span className="block font-medium">
+                      {formatUserName(r.user_title, r.firstname, r.lastname)}
+                      {r.is_test && (
+                        <span className="ml-2 inline-flex items-center px-2 py-0.5 rounded-full text-xs font-semibold bg-amber-50 text-amber-700 border border-amber-200">
+                          {t('Test')}
+                        </span>
+                      )}
+                    </span>
                     <span className="flex items-center gap-2 text-xs">
                       <span className={`font-semibold ${r.is_submitted ? 'text-green-600' : 'text-muted-foreground'}`}>
                         {statusLabel}
@@ -336,9 +353,9 @@ class ApplicationFormResponsePage extends Component {
                       )}
                     </span>
                   </button>
-                  {!r.is_submitted && (
+                  {(!r.is_submitted || r.is_test) && (
                     <button
-                      onClick={() => this.setState({ confirmRemoveReviewerVisible: true, reviewerToRemove: r.reviewer_user_id })}
+                      onClick={() => this.setState({ confirmRemoveReviewerVisible: true, reviewerToRemove: r })}
                       className="text-muted-foreground hover:text-error transition-colors"
                       title={t('Remove reviewer')}
                     >
@@ -372,6 +389,17 @@ class ApplicationFormResponsePage extends Component {
             value={reviewerEmail}
             onChange={e => this.setState({ reviewerEmail: e.target.value, reviewerError: null, reviewerSuccess: false })}
           />
+          {reviewFormTesting && (
+            <label htmlFor="assignReviewerAsTest" className="flex items-center gap-2 text-xs font-semibold text-amber-800 cursor-pointer">
+              <input
+                id="assignReviewerAsTest"
+                type="checkbox"
+                checked={assignAsTest}
+                onChange={e => this.setState({ assignAsTest: e.target.checked, reviewerError: null, reviewerSuccess: false })}
+              />
+              {t('Test review')}
+            </label>
+          )}
           <button
             onClick={this.onAssignReviewer}
             disabled={!reviewerEmail || assigningReviewer}

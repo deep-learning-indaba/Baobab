@@ -1,6 +1,6 @@
 from app import db
 from app.attendance.models import Attendance, EventIndemnity, EventQRToken, Checkin
-from app.invitedGuest.models import InvitedGuest, InvitedGuestTag
+from app.invitedGuest.models import InvitedGuest, InvitedGuestTag, InvitedGuestStatus
 from app.invoice.models import InvoicePaymentStatus, OfferInvoice, PaymentStatus
 from app.offer.models import Offer, OfferTag
 from app.users.models import AppUser
@@ -153,6 +153,7 @@ class AttendanceRepository():
             )
             .filter(
                 InvitedGuest.event_id == event_id,
+                InvitedGuest.status != InvitedGuestStatus.REJECTED,
             )
         )
 
@@ -228,7 +229,8 @@ class AttendanceRepository():
 
         invited_ids = (
             db.session.query(InvitedGuest.user_id)
-            .filter(InvitedGuest.event_id == event_id)
+            .filter(InvitedGuest.event_id == event_id,
+                    InvitedGuest.status != InvitedGuestStatus.REJECTED)
         )
 
         return list({row[0] for row in offer_ids.union(invited_ids).all()})
@@ -248,7 +250,8 @@ class AttendanceRepository():
         invited_ids = (
             db.session.query(InvitedGuest.user_id)
             .join(InvitedGuestTag, InvitedGuestTag.invited_guest_id == InvitedGuest.id)
-            .filter(InvitedGuest.event_id == event_id, InvitedGuestTag.tag_id == tag_id)
+            .filter(InvitedGuest.event_id == event_id, InvitedGuestTag.tag_id == tag_id,
+                    InvitedGuest.status != InvitedGuestStatus.REJECTED)
         )
 
         return {row[0] for row in offer_ids.union(invited_ids).all()}
@@ -260,6 +263,7 @@ class AttendanceRepository():
                 and_(
                     InvitedGuest.event_id == event_id,
                     InvitedGuest.user_id == user_id,
+                    InvitedGuest.status != InvitedGuestStatus.REJECTED,
                 )
             )
         ).scalar()

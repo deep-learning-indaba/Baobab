@@ -74,6 +74,101 @@ const GroupNameForm = ({ idPrefix, languages, initial, onSave, onCancel, saving,
   );
 };
 
+/** Event creators of one group: list with remove buttons and an add-by-email form. */
+const CreatorsPanel = ({ group, panelId, creators, onLoaded }) => {
+  const { t } = useTranslation();
+  const [email, setEmail] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState(null);
+  const groupId = group.id;
+  const loaded = creators !== undefined;
+
+  useEffect(() => {
+    if (loaded) return;
+    eventGroupService.getCreators(groupId).then((result) => {
+      if (result.error) {
+        setError(result.error);
+        return;
+      }
+      onLoaded(groupId, result.data);
+    });
+  }, [loaded, groupId, onLoaded]);
+
+  const creatorName = (c) => `${c.firstname || ''} ${c.lastname || ''}`.trim() || c.email;
+
+  const add = (e) => {
+    e.preventDefault();
+    setBusy(true);
+    setError(null);
+    eventGroupService.addCreator(groupId, email.trim()).then((result) => {
+      setBusy(false);
+      if (result.error) {
+        setError(result.error);
+        return;
+      }
+      setEmail('');
+      onLoaded(groupId, result.data);
+    });
+  };
+
+  const remove = (creator) => {
+    setError(null);
+    eventGroupService.removeCreator(groupId, creator.user_id).then((result) => {
+      if (result.error) {
+        setError(result.error);
+        return;
+      }
+      onLoaded(groupId, result.data);
+    });
+  };
+
+  return (
+    <div id={panelId} className="mt-3 space-y-3 border-t border-border pt-3">
+      <p className="text-sm text-muted-foreground">
+        {t('Event creators can create events in this group and become admins of the events they create.')}
+      </p>
+      {loaded && creators.length === 0 && (
+        <p className="text-sm text-muted-foreground">
+          {t('No event creators. Only organisation admins can create events in this group.')}
+        </p>
+      )}
+      {loaded && creators.length > 0 && (
+        <ul className="space-y-2">
+          {creators.map((c) => (
+            <li key={c.user_id} className="flex items-center gap-2 flex-wrap">
+              <span className="font-semibold text-foreground">{creatorName(c)}</span>
+              <span className="text-sm text-muted-foreground flex-1">{c.email}</span>
+              <Button
+                variant="outline"
+                size="sm"
+                aria-label={t('Remove {{name}}', { name: creatorName(c) })}
+                onClick={() => remove(c)}
+              >
+                <i className="fas fa-trash" aria-hidden="true" />
+              </Button>
+            </li>
+          ))}
+        </ul>
+      )}
+      <form onSubmit={add} className="space-y-2">
+        <FormTextBox
+          id={`creator-email-${groupId}`}
+          name={`creator-email-${groupId}`}
+          type="email"
+          label={t('Email of the user to add')}
+          value={email}
+          onChange={(e) => setEmail(e.target.value)}
+        />
+        {error && <ErrorBox>{error}</ErrorBox>}
+        <Button type="submit" disabled={busy || !email.trim()}>
+          <i className="fas fa-plus" aria-hidden="true" />
+          {t('Add')}
+        </Button>
+      </form>
+    </div>
+  );
+};
+
 /** Admin page for the organisation's event groups and which event belongs to which. */
 const EventGroups = () => {
   const { t, i18n } = useTranslation();
@@ -92,6 +187,12 @@ const EventGroups = () => {
   const [formError, setFormError] = useState(null);
   const [showPast, setShowPast] = useState(false);
   const [rowStatus, setRowStatus] = useState({});
+  const [creatorsByGroup, setCreatorsByGroup] = useState({});
+  const [openCreators, setOpenCreators] = useState({});
+
+  const setCreators = useCallback((groupId, list) => {
+    setCreatorsByGroup((m) => ({ ...m, [groupId]: list }));
+  }, []);
 
   const loadGroups = useCallback(() => eventGroupService.getGroups().then((result) => {
     if (result.error) {
@@ -259,6 +360,18 @@ const EventGroups = () => {
                     <Button
                       variant="outline"
                       size="sm"
+                      aria-expanded={!!openCreators[group.id]}
+                      aria-controls={`creators-panel-${group.id}`}
+                      onClick={() => setOpenCreators((o) => ({ ...o, [group.id]: !o[group.id] }))}
+                    >
+                      <i className="fas fa-user-plus" aria-hidden="true" />
+                      {creatorsByGroup[group.id]
+                        ? t('Event creators ({{count}})', { count: creatorsByGroup[group.id].length })
+                        : t('Event creators')}
+                    </Button>
+                    <Button
+                      variant="outline"
+                      size="sm"
                       disabled={index === 0}
                       aria-label={t('Move {{name}} up', { name })}
                       onClick={() => move(index, -1)}
@@ -291,6 +404,14 @@ const EventGroups = () => {
                       <i className="fas fa-trash" aria-hidden="true" />
                     </Button>
                   </div>
+                )}
+                {editingId !== group.id && openCreators[group.id] && (
+                  <CreatorsPanel
+                    group={group}
+                    panelId={`creators-panel-${group.id}`}
+                    creators={creatorsByGroup[group.id]}
+                    onLoaded={setCreators}
+                  />
                 )}
               </li>
             );

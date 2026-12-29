@@ -223,8 +223,9 @@ class EmailHistoryApiTest(ApiTestCase):
         queue_email('withdrawal', self.user, event=self.event)
         queue_email('withdrawal', self.user, event=self.other_event)
         queue_email('password-reset', self.user, context={'reset': 'https://x.org/r?t=secret'})
+        invitation = self.add_invited_guest(self.user_id, self.event_id, 'Speaker')
         queue_email('new-guest', self.user, event=self.event,
-                    context={'guest': 'Speaker', 'account': 'secret-code'})
+                    context={'guest': invitation, 'account': invitation})
         db.session.commit()
         self.headers = self.get_auth_header_for('eventadmin@example.org')
 

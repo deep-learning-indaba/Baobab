@@ -151,6 +151,14 @@ class FormManagementComponent extends Component {
                     ) : (
                       <span className="badge badge-closed">{t("Closed")}</span>
                     )}
+                    {!form.is_open && form.test_mode && (
+                      <span className="badge badge-testing">{t("Testing")}</span>
+                    )}
+                    {form.test_response_count > 0 && (
+                      <span className="badge badge-closed">
+                        {t("{{count}} test responses", { count: form.test_response_count })}
+                      </span>
+                    )}
                   </div>
                 </div>
 

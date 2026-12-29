@@ -481,7 +481,7 @@ class Offer extends Component {
       return (
         <div className="text-base text-muted-foreground mt-8 text-center">
           {" "}
-          {t("You did not apply to attend")}.
+          {this.props.event && (this.props.event.event_type === "CALL" || this.props.event.event_type === "AWARD") ? t("You did not apply") : t("You did not apply to attend")}.
         </div>
       );
     }

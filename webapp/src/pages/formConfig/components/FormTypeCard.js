@@ -111,7 +111,17 @@ class FormTypeCard extends Component {
                                     <div className={"text-base font-bold " + (formTypeData.is_open ? "text-green-600" : "text-error")}>
                                         {formTypeData.is_open ? t('Open') : t('Closed')}
                                     </div>
-                                    <small className="text-xs text-muted-foreground">{t('Status')}</small>
+                                    {!formTypeData.is_open && formTypeData.test_mode && (
+                                        <span className="inline-flex items-center px-2 py-0.5 mt-1 rounded-full text-xs font-semibold border bg-amber-50 text-amber-700 border-amber-200">
+                                            {t('Testing')}
+                                        </span>
+                                    )}
+                                    {formTypeData.test_response_count > 0 && (
+                                        <div className="text-xs text-muted-foreground mt-1">
+                                            {t('{{count}} test responses', { count: formTypeData.test_response_count })}
+                                        </div>
+                                    )}
+                                    <small className="block text-xs text-muted-foreground">{t('Status')}</small>
                                 </div>
                             )}
                         </div>

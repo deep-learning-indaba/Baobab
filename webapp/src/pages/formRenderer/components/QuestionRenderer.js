@@ -9,12 +9,14 @@ import FormDate from '../../../components/form/FormDate';
 import FormFileUpload from '../../../components/form/FormFileUpload';
 import FormMultiFile from '../../../components/form/FormMultiFile';
 import FormCountry from '../../../components/form/FormCountry';
+import FormUserLookup from '../../../components/form/FormUserLookup';
 import MarkdownRenderer from '../../../components/MarkdownRenderer';
 import { fileService } from '../../../services/file/file.service';
 import { countWords } from '../utils/validation';
 
 const QuestionRenderer = ({
   question,
+  formId,
   value,
   onChange,
   language,
@@ -192,6 +194,13 @@ const QuestionRenderer = ({
           <FormCountry id={id} name={id} value={value || ''} placeholder={placeholder || t('Select a country...')}
             onChange={handleCountryChange} options={settings.countryOptions || {}}
             showError={!!validationError} errorText={validationError} disabled={disabled} isDisabled={disabled} />
+        );
+      case 'user-lookup':
+        return (
+          <FormUserLookup id={id} formId={formId} questionId={question.id} value={value}
+            onChange={(v) => onChange(question, v)} placeholder={placeholder}
+            maxUsers={settings.max_users} showError={!!validationError} errorText={validationError}
+            disabled={disabled} />
         );
       case 'information':
       case 'sub-heading':

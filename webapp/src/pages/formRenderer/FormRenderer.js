@@ -20,12 +20,26 @@ const SERVER_ERROR_MESSAGES = {
   above_max_value: 'The value is above the allowed maximum',
   not_a_number: 'Enter a number',
   too_few_words: 'The answer is too short',
-  too_many_words: 'The answer is too long'
+  too_many_words: 'The answer is too long',
+  too_few_users: 'Please add more people',
+  too_many_users: 'Please add fewer people',
+  invalid_user: 'One of the selected people no longer has an account',
+  user_details_changed: 'One of the selected people has changed their name. Remove them and add them again.',
+  self_not_allowed: "You can't add yourself."
 };
 
 function translateServerValidationError(code, t) {
   const key = SERVER_ERROR_MESSAGES[String(code || '').toLowerCase()];
   return key ? t(key) : t('This answer is not valid');
+}
+
+// Save failures arrive as the server's error string; translate the ones that
+// are codes, and leave anything else as sent.
+function translateSaveError(error, t) {
+  const key = SERVER_ERROR_MESSAGES[String(error || '').toLowerCase()];
+  if (key) return t(key);
+  if (String(error || '').toLowerCase() === 'invalid answer') return t('This answer is not valid');
+  return error;
 }
 
 const FormRenderer = ({
@@ -60,6 +74,9 @@ const FormRenderer = ({
   // Set once the user has accepted that submission is final, so the warning is
   // shown once rather than on every attempt.
   const [editWarningAcknowledged, setEditWarningAcknowledged] = useState(false);
+  // Hosts that stay on the page after submitting (the review page) keep
+  // passing the pre-submit response, whose is_submitted is still false.
+  const [submittedHere, setSubmittedHere] = useState(false);
 
   const settings = (form && form.settings) || {};
   const pagePerSection = settings.page_per_section || false;
@@ -110,7 +127,7 @@ const FormRenderer = ({
             setTimeout(() => setSaveSuccess(false), 3000);
           } else if (result && result.error) {
             // Don't fail silently and keep retrying forever with no sign.
-            setSubmitError(result.error);
+            setSubmitError(translateSaveError(result.error, t));
           }
         } finally { setIsSaving(false); }
       };
@@ -189,7 +206,7 @@ const FormRenderer = ({
     );
     setValidationErrors(errors);
     setHasValidated(true);
-    return !hasErrors(errors);
+    return errors;
   }, [answers, answersDict, currentSection, isQuestionVisible, language, pagePerSection, t, visibleSections]);
 
   const handleSave = useCallback(async () => {
@@ -199,14 +216,25 @@ const FormRenderer = ({
     try {
       const result = await onSave({ answers, is_submitted: false });
       if (result && result.success) { setIsDirty(false); setSaveSuccess(true); setTimeout(() => setSaveSuccess(false), 3000); }
-      else setSubmitError((result && result.error) || t('Failed to save'));
+      else setSubmitError(translateSaveError(result && result.error, t) || t('Failed to save'));
     } catch (error) {
       setSubmitError(error.message || t('Failed to save'));
     } finally { setIsSaving(false); }
   }, [answers, isSaving, onSave, isReadOnly, t]);
 
+  const scrollToFirstError = useCallback((errors) => {
+    const questionId = firstErrorQuestionId(visibleSections, errors);
+    if (!questionId) return;
+    const el = document.getElementById(`question-block-${questionId}`);
+    if (el && el.scrollIntoView) el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  }, [visibleSections]);
+
   const handleNextSection = useCallback(() => {
-    if (!validate(true)) return;
+    const errors = validate(true);
+    if (hasErrors(errors)) {
+      window.requestAnimationFrame(() => scrollToFirstError(errors));
+      return;
+    }
     if (currentSectionIndex < visibleSections.length - 1) {
       setCurrentSectionIndex(prev => prev + 1);
       scrollToTop(rootRef.current);
@@ -214,7 +242,7 @@ const FormRenderer = ({
       setShowConfirmationPage(true);
       scrollToTop(rootRef.current);
     }
-  }, [currentSectionIndex, showConfirmation, validate, visibleSections.length]);
+  }, [currentSectionIndex, scrollToFirstError, showConfirmation, validate, visibleSections.length]);
 
   const handlePreviousSection = useCallback(() => {
     if (showConfirmationPage) setShowConfirmationPage(false);
@@ -229,13 +257,6 @@ const FormRenderer = ({
     ),
     [isQuestionVisible, visibleSections]
   );
-
-  const scrollToFirstError = useCallback((errors) => {
-    const questionId = firstErrorQuestionId(visibleSections, errors);
-    if (!questionId) return;
-    const el = document.getElementById(`question-block-${questionId}`);
-    if (el && el.scrollIntoView) el.scrollIntoView({ behavior: 'smooth', block: 'center' });
-  }, [visibleSections]);
 
   /**
    * The single submit path, shared by the direct-submit and
@@ -265,9 +286,10 @@ const FormRenderer = ({
       const result = await onSubmit({ answers, is_submitted: true });
       if (!result || result.success) {
         setIsDirty(false);
+        setSubmittedHere(true);
         return;
       }
-      setSubmitError(result.error || t('Failed to submit'));
+      setSubmitError(translateSaveError(result.error, t) || t('Failed to submit'));
       // Accept either key so a server-side validation failure is always shown.
       const serverErrors = result.validationErrors || result.errors;
       if (Array.isArray(serverErrors)) {
@@ -421,7 +443,7 @@ const FormRenderer = ({
     if (showConfirmationPage) return renderConfirmationPage();
     if (pagePerSection && currentSection) {
       return (
-        <SectionRenderer section={currentSection} answers={answers} answersDict={answersDict}
+        <SectionRenderer section={currentSection} formId={form && form.id} answers={answers} answersDict={answersDict}
           onAnswerChange={handleAnswerChange} validationErrors={validationErrors} language={language}
           isQuestionVisible={(q) => isQuestionVisible(q, currentSection)}
           disabled={isReadOnly} t={t} />
@@ -430,7 +452,7 @@ const FormRenderer = ({
     return (
       <div className="flex flex-col gap-12">
         {visibleSections.map(section => (
-          <SectionRenderer key={section.id} section={section} answers={answers} answersDict={answersDict}
+          <SectionRenderer key={section.id} section={section} formId={form && form.id} answers={answers} answersDict={answersDict}
             onAnswerChange={handleAnswerChange} validationErrors={validationErrors} language={language}
             isQuestionVisible={isQuestionVisible} disabled={isReadOnly} t={t} />
         ))}
@@ -441,7 +463,16 @@ const FormRenderer = ({
   const renderNavigation = () => {
     if (showConfirmationPage) return null;
     return (
-      <div className="flex flex-col md:flex-row justify-between items-center pt-8 border-t border-border mt-8 gap-4">
+      <div className="flex flex-col md:flex-row justify-between items-center md:flex-wrap pt-8 border-t border-border mt-8 gap-4">
+        {hasValidated && errorCount > 0 && (
+          <div role="alert" className="flex items-center gap-3 w-full md:basis-full p-3 bg-warning-bg text-warning rounded-lg border border-warning/20">
+            <i className="fas fa-exclamation-circle"></i>
+            <span className="flex-1">{t('{{count}} validation error(s) found. Please fix them before continuing.', { count: errorCount })}</span>
+            <button type="button" className="underline font-medium whitespace-nowrap" onClick={() => scrollToFirstError(validationErrors)}>
+              {t('Go to first error')}
+            </button>
+          </div>
+        )}
         <div className="flex gap-3 w-full md:w-auto justify-center md:justify-start">
           {pagePerSection && currentSectionIndex > 0 && (
             <button type="button" className={btnSecondary} onClick={handlePreviousSection}>
@@ -493,7 +524,7 @@ const FormRenderer = ({
     );
   }
 
-  if (!form.is_open && !isReadOnly && !isPreview && !(response && response.is_submitted)) {
+  if (!form.is_open && !form.test_access && !isReadOnly && !isPreview && !(response && response.is_submitted)) {
     return (
       <div className="max-w-2xl mx-auto mt-8 p-4">
         <div className="flex items-center gap-3 p-4 bg-warning-bg text-warning rounded-lg border border-warning/20">
@@ -505,6 +536,13 @@ const FormRenderer = ({
   }
 
   const errorCount = getErrorCount(validationErrors);
+
+  let testBannerText = null;
+  if (response && response.is_test && (response.is_submitted || submittedHere)) {
+    testBannerText = t('This is a test response.');
+  } else if (form.test_access) {
+    testBannerText = t("Test mode: this form isn't open yet. Your response will be marked as a test and can be deleted by the organisers.");
+  }
 
   return (
     <div ref={rootRef} className="mx-auto p-4 md:px-8 md:pt-4 md:pb-8 text-left">
@@ -538,11 +576,20 @@ const FormRenderer = ({
         </div>
       )}
 
+      {/* Test mode banner */}
+      {!isPreview && testBannerText && (
+        <div role="status" className="sticky top-0 z-20 flex items-center gap-3 p-4 mb-6 bg-amber-50 text-amber-800 rounded-lg border border-amber-200 text-sm">
+          <i className="fas fa-flask text-xl"></i>
+          {testBannerText}
+        </div>
+      )}
+
       {/* Closed form preview warning */}
       {!form.is_open && isPreview && (
         <div className="flex items-center gap-3 p-4 mb-6 bg-warning-bg text-warning rounded-lg border border-warning/20">
           <i className="fas fa-lock text-xl"></i>
-          {t('Warning: This form is currently closed for submissions. In preview mode, you can still view the form, but submissions are disabled.')}
+          {t('Warning: This form is currently closed for submissions. In preview mode, you can still view the form, but submissions are disabled.')}{' '}
+          {t('Switch the form to Testing to try submitting it.')}
         </div>
       )}
 

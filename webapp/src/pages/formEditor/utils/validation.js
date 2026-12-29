@@ -149,10 +149,24 @@ export function validateForm(sections, languages, formName = {}, t) {
         }
       }
 
+      if (question.type === 'user-lookup') {
+        ['min_users', 'max_users'].forEach(key => {
+          const value = settings[key];
+          if (value !== undefined && value !== null && value !== '' && Number(value) <= 0) {
+            errors.push({
+              path: `sections[${sectionIndex}].questions[${questionIndex}].settings.${key}`,
+              message: translate('{{where}}: number of people must be at least 1', { where }),
+              severity: 'error'
+            });
+          }
+        });
+      }
+
       const rangeChecks = [
         ['min_value', 'max_value', translate('minimum value must not exceed the maximum')],
         ['min_words', 'max_words', translate('minimum words must not exceed the maximum')],
-        ['min_referrals', 'max_referrals', translate('minimum referrals must not exceed the maximum')]
+        ['min_referrals', 'max_referrals', translate('minimum referrals must not exceed the maximum')],
+        ['min_users', 'max_users', translate('minimum number of people must not exceed the maximum')]
       ];
       rangeChecks.forEach(([minKey, maxKey, detail]) => {
         const min = settings[minKey];

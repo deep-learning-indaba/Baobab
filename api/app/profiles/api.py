@@ -5,8 +5,10 @@ from flask_restful import reqparse
 from app.profiles.models import MemberProfile
 from app.profiles.repository import ProfileRepository as profile_repository
 from app.profiles.repository import ConsentRepository as consent_repository
+from app.profiles.repository import validate_profile_photo
 from app.attendance.repository import AttendanceRepository as attendance_repository
 from app.invitedGuest.repository import InvitedGuestRepository as invited_guest_repository
+from app.organisers.repository import is_organiser_in_organisation
 from app.tags.models import Tag, TagTranslation, TagType
 from app.users.repository import UserRepository as user_repository
 from app.events.repository import EventRepository as event_repository
@@ -45,6 +47,20 @@ def _profile_to_dict(user, profile):
     return data
 
 
+def _can_be_public(user, profile):
+    """Only organisers are listed publicly. A profile that is already public can stay so."""
+    return ((profile is not None and profile.visibility == 'public')
+            or is_organiser_in_organisation(user.id, user.organisation_id))
+
+
+def _own_profile_to_dict(user, profile):
+    data = _profile_to_dict(user, profile)
+    removed_at = profile.photo_removed_at if profile else None
+    data['photo_removed_at'] = removed_at.isoformat() + 'Z' if removed_at else None
+    data['can_be_public'] = _can_be_public(user, profile)
+    return data
+
+
 class ProfileAPI(restful.Resource):
     @auth_required
     def get(self):
@@ -58,7 +74,7 @@ class ProfileAPI(restful.Resource):
             return USER_NOT_FOUND
 
         profile = profile_repository.get_or_create(current_user_id)
-        return _profile_to_dict(user, profile), 200
+        return _own_profile_to_dict(user, profile), 200
 
     @auth_required
     def put(self):
@@ -82,7 +98,17 @@ class ProfileAPI(restful.Resource):
         if user is None:
             return USER_NOT_FOUND
 
+        photo_url = args['photo_url']
+        if photo_url:
+            photo_error = validate_profile_photo(photo_url)
+            if photo_error:
+                return {'message': photo_error, 'field': 'photo_url'}, 400
+
         profile = profile_repository.get_or_create(current_user_id)
+        if args['visibility'] == 'public' and not _can_be_public(user, profile):
+            return {'message': 'Only organisers can show their profile on the public organisers list.',
+                    'field': 'visibility', 'code': 'public_not_allowed'}, 400
+
         is_first_save = not any([
             profile.headline, profile.about, profile.pronouns,
             profile.city, profile.photo_url
@@ -102,9 +128,12 @@ class ProfileAPI(restful.Resource):
             profile.country = args['country']
         if args['affiliation'] is not None:
             profile.affiliation = args['affiliation']
-        if args['photo_url'] is not None:
-            profile.photo_url = args['photo_url']
-        if args['visibility'] in ('community', 'hidden'):
+        if photo_url == '':
+            profile.photo_url = None
+        elif photo_url:
+            profile.photo_url = photo_url
+            profile.photo_removed_at = None
+        if args['visibility'] in ('hidden', 'community', 'public'):
             profile.visibility = args['visibility']
 
         db.session.commit()
@@ -122,7 +151,7 @@ class ProfileAPI(restful.Resource):
         if is_first_save and fields_filled > 0:
             pass  # engagement event hook: profile_confirmed
 
-        return _profile_to_dict(user, profile), 200
+        return _own_profile_to_dict(user, profile), 200
 
 
 class ProfileViewAPI(restful.Resource):

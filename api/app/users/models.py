@@ -40,6 +40,7 @@ class AppUser(db.Model):
     residence_country = db.relationship('Country', foreign_keys=[residence_country_id])
     user_category = db.relationship('UserCategory')
     event_roles = db.relationship('EventRole')
+    event_group_roles = db.relationship('EventGroupRole', back_populates='user')
 
     def __init__(self,
                  email,
@@ -107,6 +108,12 @@ class AppUser(db.Model):
         
         return False
 
+    def is_event_creator(self, event_group_id):
+        """True if the user may create events in this group (org admins always may)."""
+        return self.is_admin or any(
+            r.event_group_id == event_group_id and r.role == 'event-creator'
+            for r in self.event_group_roles)
+
     def is_event_admin(self, event_id):
         return self._has_admin_role(event_id, 'admin')
 
@@ -143,6 +150,9 @@ class AppUser(db.Model):
 
     def is_form_response_viewer(self, event_id):
         return self._has_admin_role(event_id, 'form-viewer') or self.is_event_admin(event_id)
+
+    def is_form_tester(self, event_id):
+        return self._has_admin_role(event_id, 'form-tester') or self.is_event_admin(event_id)
          
 class PasswordReset(db.Model):
 

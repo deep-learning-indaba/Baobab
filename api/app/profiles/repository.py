@@ -1,9 +1,53 @@
+import re
+
+from google.api_core.exceptions import NotFound
+
 from app import db
 from app.profiles.models import MemberProfile, MemberProfileLink, MemberProfileInterest
 from app.tags.models import Tag, TagTranslation
 from app.users.models import UserConsent
 from app.attendance.repository import AttendanceRepository
 from app.utils.language import translation_for
+from app.utils import storage
+
+PROFILE_PHOTO_MAX_BYTES = 2 * 1024 * 1024
+PROFILE_PHOTO_CONTENT_TYPES = ('image/jpeg', 'image/png', 'image/webp')
+PROFILE_PHOTO_ERROR = 'Profile photo must be a JPEG, PNG or WebP image under 2 MB'
+_FILE_ID_PATTERN = re.compile(r'^[0-9a-f]{32}$')
+
+
+def _has_image_signature(header):
+    """True if the leading bytes are a JPEG, PNG or WebP signature."""
+    header = header or b''
+    return (header.startswith(b'\xff\xd8\xff')
+            or header.startswith(b'\x89PNG\r\n\x1a\n')
+            or (header[:4] == b'RIFF' and header[8:12] == b'WEBP'))
+
+
+def validate_profile_photo(file_id):
+    """Returns an error message if file_id is not an acceptable profile photo, otherwise None."""
+    if not _FILE_ID_PATTERN.match(file_id or ''):
+        return PROFILE_PHOTO_ERROR
+    bucket = storage.get_storage_bucket()
+    blob = bucket.blob(file_id)
+    try:
+        blob.reload()
+    except NotFound:
+        return PROFILE_PHOTO_ERROR
+    if blob.content_type not in PROFILE_PHOTO_CONTENT_TYPES:
+        return PROFILE_PHOTO_ERROR
+    if blob.size is None or blob.size > PROFILE_PHOTO_MAX_BYTES:
+        return PROFILE_PHOTO_ERROR
+    # Download through a fresh Blob: reload() populates media_link, which the
+    # download then prefers over the configured endpoint, and the local storage
+    # emulator's media_link isn't reachable from the API container.
+    try:
+        header = bucket.blob(file_id).download_as_bytes(start=0, end=15)
+    except Exception:  # noqa: BLE001
+        return PROFILE_PHOTO_ERROR
+    if not _has_image_signature(header):
+        return PROFILE_PHOTO_ERROR
+    return None
 
 
 class ProfileRepository:

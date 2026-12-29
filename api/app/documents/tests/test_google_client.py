@@ -94,6 +94,9 @@ class FakeSheetsService:
         }
         self.create_calls = []
         self.update_calls = []
+        self.get_calls = []
+        self.batch_update_calls = []
+        self.events = []
 
     def spreadsheets(self):
         service = self
@@ -101,12 +104,22 @@ class FakeSheetsService:
         class _Values:
             def update(inner_self, **kwargs):
                 service.update_calls.append(kwargs)
+                service.events.append('update')
                 return _Execuatable({})
 
         class _Spreadsheets:
             def create(inner_self, **kwargs):
                 service.create_calls.append(kwargs)
                 return _Execuatable(service._create_result)
+
+            def get(inner_self, **kwargs):
+                service.get_calls.append(kwargs)
+                return _Execuatable({'sheets': [{'properties': {'sheetId': 123}}]})
+
+            def batchUpdate(inner_self, **kwargs):
+                service.batch_update_calls.append(kwargs)
+                service.events.append('batchUpdate')
+                return _Execuatable({})
 
             def values(inner_self):
                 return _Values()
@@ -611,6 +624,36 @@ class TestCreateSpreadsheet(unittest.TestCase):
         self.assertEqual(url, 'https://docs.google.com/spreadsheets/d/sheet-7/edit')
         self.assertEqual(len(sheets.create_calls), 1)
         self.assertEqual(files.create_calls, [])  # Drive API create() was not used
+
+    def test_grows_the_grid_to_fit_the_rows_before_writing(self):
+        files = FakeDriveFiles(create_result={'id': 'sheet-1'})
+        sheets = FakeSheetsService()
+        client = _client(
+            drive=FakeDriveService(files, FakeDrivePermissions()), sheets=sheets,
+            working_folder_id='folder-1',
+        )
+        rows = [[f'c{c}' for c in range(40)] for _ in range(1500)]
+
+        client.create_spreadsheet(title='Big Export', rows=rows, share_with_email='admin@example.com')
+
+        self.assertEqual(len(sheets.batch_update_calls), 1)
+        request = sheets.batch_update_calls[0]['body']['requests'][0]['updateSheetProperties']
+        self.assertEqual(request['properties']['sheetId'], 123)
+        self.assertEqual(request['properties']['gridProperties'], {'rowCount': 1500, 'columnCount': 40})
+        self.assertEqual(request['fields'], 'gridProperties.rowCount,gridProperties.columnCount')
+        self.assertEqual(sheets.events[0], 'batchUpdate')
+
+    def test_does_not_shrink_the_default_grid_for_small_exports(self):
+        files = FakeDriveFiles(create_result={'id': 'sheet-1'})
+        sheets = FakeSheetsService()
+        client = _client(
+            drive=FakeDriveService(files, FakeDrivePermissions()), sheets=sheets,
+            working_folder_id='folder-1',
+        )
+
+        client.create_spreadsheet(title='Small', rows=[['a', 'b']], share_with_email='admin@example.com')
+
+        self.assertEqual(sheets.batch_update_calls, [])
 
     def test_skips_values_update_when_no_rows(self):
         files = FakeDriveFiles(create_result={'id': 'sheet-1'})

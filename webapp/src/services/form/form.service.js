@@ -10,7 +10,31 @@ export const formServices = {
     updateForm,
     deleteForm,
     getFormStructure,
-    updateFormStructure
+    updateFormStructure,
+    lookupUser
+}
+
+// Resolves an exact email to a person for a user-lookup question. `error` is the
+// server's error code (e.g. 'user_not_found', 'self_not_allowed', 'rate_limited').
+function lookupUser(formId, questionId, email) {
+    return axios.post(baseUrl + `/api/v1/forms/${formId}/questions/${questionId}/user-lookup`, { email }, {
+        headers: authHeader()
+    })
+    .then(function(response) {
+        return {
+            user: response.data,
+            error: "",
+            status: response.status
+        };
+    })
+    .catch(function(error) {
+        const data = error.response && error.response.data;
+        return {
+            user: null,
+            error: (data && data.error) || extractErrorMessage(error),
+            status: error.response && error.response.status
+        };
+    });
 }
 
 // event_id is required: the endpoint is event-admin scoped, and a request

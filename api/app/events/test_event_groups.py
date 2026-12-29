@@ -2,7 +2,8 @@ import json
 from datetime import datetime, timedelta
 
 from app import db
-from app.events.models import Event, EventGroup
+from app.events.models import Event, EventGroup, EventGroupRole
+from app.users.models import AppUser
 from app.organisation.resolver import OrganisationResolver
 from app.utils.testing import ApiTestCase
 
@@ -259,3 +260,141 @@ class EventGroupsApiTest(ApiTestCase):
         self.assertIsNone(self.data(response)['event_group_id'])
         db.session.expire_all()
         self.assertIsNone(Event.query.get(event_id).event_group_id)
+
+
+class IsEventCreatorTest(ApiTestCase):
+    def setUp(self):
+        super().setUp()
+        self.admin_id = self.add_user(email='admin@user.com', is_admin=True).id
+        self.creator_id = self.add_user(email='creator@user.com').id
+        self.other_group_creator_id = self.add_user(email='othergroup@user.com').id
+        self.plain_id = self.add_user(email='plain@user.com').id
+        self.group_id = self.add_event_group({'en': 'Group A'}).id
+        self.other_group_id = self.add_event_group({'en': 'Group B'}).id
+        self.add_event_group_role(self.creator_id, self.group_id)
+        self.add_event_group_role(self.other_group_creator_id, self.other_group_id)
+
+    def test_org_admin_without_role(self):
+        self.assertTrue(AppUser.query.get(self.admin_id).is_event_creator(self.group_id))
+
+    def test_user_with_role_on_group(self):
+        self.assertTrue(AppUser.query.get(self.creator_id).is_event_creator(self.group_id))
+
+    def test_user_with_role_on_other_group(self):
+        self.assertFalse(AppUser.query.get(self.other_group_creator_id).is_event_creator(self.group_id))
+
+    def test_user_without_role(self):
+        self.assertFalse(AppUser.query.get(self.plain_id).is_event_creator(self.group_id))
+
+
+class EventGroupCreatorsApiTest(ApiTestCase):
+    def setUp(self):
+        super().setUp()
+        self.other_org_id = self.add_organisation(domain='otherorg', name='Other Org').id
+        self.add_user(email='admin@user.com', is_admin=True)
+        self.add_user(email='user@user.com')
+        self.ann_id = self.add_user(email='Ann@user.com', firstname='Ann', lastname='Zulu').id
+        self.bob_id = self.add_user(email='bob@user.com', firstname='Bob', lastname='Adams').id
+        self.add_user(email='deleted@user.com').delete()
+        db.session.commit()
+        self.outsider_id = self.add_user(email='out@other.com', organisation_id=self.other_org_id).id
+        self.admin = self.get_auth_header_for('admin@user.com')
+        self.user = self.get_auth_header_for('user@user.com')
+        self.group_id = self.add_event_group({'en': 'Group A'}).id
+        self.other_org_group_id = self.add_event_group(
+            {'en': 'Other'}, self.other_org_id).id
+
+    def tearDown(self):
+        OrganisationResolver.reset_cache()
+        super().tearDown()
+
+    def url(self, group_id=None, user_id=None):
+        url = '{}/{}/creators'.format(URL, group_id or self.group_id)
+        return url if user_id is None else '{}/{}'.format(url, user_id)
+
+    def call(self, method, path, body=None, header=None):
+        kwargs = {'headers': header if header is not None else self.admin}
+        if body is not None:
+            kwargs.update(data=json.dumps(body), content_type='application/json')
+        return getattr(self.app, method)(path, **kwargs)
+
+    def data(self, response):
+        return json.loads(response.data)
+
+    def role_count(self):
+        db.session.expire_all()
+        return EventGroupRole.query.filter_by(event_group_id=self.group_id).count()
+
+    def test_add_list_and_remove_creator(self):
+        response = self.call('post', self.url(), {'email': 'ANN@user.com'})
+        self.assertEqual(response.status_code, 201)
+        self.assertEqual(self.data(response), [
+            {'user_id': self.ann_id, 'firstname': 'Ann', 'lastname': 'Zulu', 'email': 'Ann@user.com'}])
+
+        response = self.call('post', self.url(), {'email': 'bob@user.com'})
+        self.assertEqual(response.status_code, 201)
+
+        response = self.call('get', self.url())
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual([c['user_id'] for c in self.data(response)], [self.bob_id, self.ann_id])
+
+        response = self.call('delete', self.url(user_id=self.bob_id))
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual([c['user_id'] for c in self.data(response)], [self.ann_id])
+        self.assertEqual(self.role_count(), 1)
+
+    def test_add_unknown_email(self):
+        response = self.call('post', self.url(), {'email': 'nobody@user.com'})
+        self.assertEqual(response.status_code, 404)
+        self.assertEqual(self.data(response), {'message': 'No user exists with that email'})
+
+    def test_add_user_of_other_organisation(self):
+        response = self.call('post', self.url(), {'email': 'out@other.com'})
+        self.assertEqual(response.status_code, 404)
+        self.assertEqual(self.role_count(), 0)
+
+    def test_add_deleted_user(self):
+        response = self.call('post', self.url(), {'email': 'deleted@user.com'})
+        self.assertEqual(response.status_code, 404)
+        self.assertEqual(self.role_count(), 0)
+
+    def test_add_without_email(self):
+        response = self.call('post', self.url(), {})
+        self.assertEqual(response.status_code, 400)
+
+    def test_add_same_user_twice(self):
+        self.assertEqual(self.call('post', self.url(), {'email': 'bob@user.com'}).status_code, 201)
+        response = self.call('post', self.url(), {'email': 'bob@user.com'})
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(self.role_count(), 1)
+
+    def test_remove_user_who_is_not_creator(self):
+        response = self.call('delete', self.url(user_id=self.bob_id))
+        self.assertEqual(response.status_code, 404)
+
+    def test_group_of_other_organisation_is_not_found(self):
+        url = self.url(self.other_org_group_id)
+        self.assertEqual(self.call('get', url).status_code, 404)
+        self.assertEqual(self.call('post', url, {'email': 'bob@user.com'}).status_code, 404)
+        self.assertEqual(self.call('delete', self.url(self.other_org_group_id, self.bob_id)).status_code, 404)
+
+    def test_non_admin_forbidden(self):
+        self.assertEqual(self.call('get', self.url(), header=self.user).status_code, 403)
+        self.assertEqual(
+            self.call('post', self.url(), {'email': 'bob@user.com'}, header=self.user).status_code, 403)
+        self.assertEqual(self.call('delete', self.url(user_id=self.bob_id), header=self.user).status_code, 403)
+
+    def test_no_token_unauthorized(self):
+        self.assertEqual(self.app.get(self.url()).status_code, 401)
+        self.assertEqual(self.app.post(self.url(), data=json.dumps({'email': 'bob@user.com'}),
+                                       content_type='application/json').status_code, 401)
+        self.assertEqual(self.app.delete(self.url(user_id=self.bob_id)).status_code, 401)
+
+    def test_deleting_group_removes_creator_rows(self):
+        self.add_event_group_role(self.bob_id, self.group_id)
+        self.add_event_group_role(self.ann_id, self.other_org_group_id)
+        response = self.call('delete', '{}/{}'.format(URL, self.group_id))
+        self.assertEqual(response.status_code, 200)
+        db.session.expire_all()
+        self.assertEqual(EventGroupRole.query.filter_by(user_id=self.bob_id).count(), 0)
+        self.assertEqual(EventGroupRole.query.filter_by(user_id=self.ann_id).count(), 1)

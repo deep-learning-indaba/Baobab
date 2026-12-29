@@ -5,7 +5,7 @@ from app.users.models import AppUser
 from app.responses.models import Response
 from app.applicationModel.models import ApplicationForm
 from app.offer.models import Offer
-from app.invitedGuest.models import InvitedGuest
+from app.invitedGuest.models import InvitedGuest, InvitedGuestStatus
 from app.utils.repository import BaseRepository
 from sqlalchemy import and_, or_
 
@@ -50,7 +50,8 @@ class EventRepository(BaseRepository):
                          .filter(Event.end_date < datetime.now())\
                          .filter_by(organisation_id=organisation_id)\
                          .outerjoin(Offer, and_(Event.id == Offer.event_id, Offer.user_id == user_id, Offer.candidate_response == True))\
-                         .outerjoin(InvitedGuest, and_(Event.id == InvitedGuest.event_id, InvitedGuest.user_id == user_id))\
+                         .outerjoin(InvitedGuest, and_(Event.id == InvitedGuest.event_id, InvitedGuest.user_id == user_id,
+                                                                      InvitedGuest.status != InvitedGuestStatus.REJECTED))\
                          .filter(or_(Offer.id != None, InvitedGuest.id != None))\
                          .all()
     

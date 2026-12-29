@@ -6,6 +6,7 @@ import random
 import unicodedata
 import unittest
 from datetime import datetime, timedelta
+from unittest import mock
 
 import six
 from sqlalchemy import event
@@ -15,8 +16,9 @@ from sqlalchemy.exc import ProgrammingError
 from app import LOGGER, app, db
 from app.applicationModel.models import (ApplicationForm, Question, QuestionTranslation, Section,
                                          SectionTranslation)
-from app.events.models import Event, EventType, EventRole, EventFee, EventGroup
-from app.invitedGuest.models import InvitedGuest, InvitedGuestTag
+from app.events.models import Event, EventType, EventRole, EventFee, EventGroup, EventGroupRole, EVENT_CREATOR_ROLE
+from app.invitedGuest.models import InvitedGuest, InvitedGuestTag, InvitedGuestStatus
+from app.organisers.models import Organiser, OrganiserCommittee, OrganiserMembership, OrganiserRole
 from app.invoice.models import Invoice, InvoiceLineItem
 from app.organisation.models import Organisation
 from app.organisation.resolver import OrganisationResolver
@@ -72,6 +74,17 @@ class ApiTestCase(unittest.TestCase):
         db.drop_all()
         db.create_all()
         LOGGER.setLevel('ERROR')
+
+        # Issuing an invoice otherwise posts to the real Invoice-Generator.com API,
+        # which is rate-limited and fails the suite once the monthly quota runs out.
+        # The caller reads and deletes the file, so the stub has to write one.
+        def _fake_invoice_download(_generator, file_path):
+            with open(file_path, 'wb') as f:
+                f.write(b'%PDF-1.4 test invoice')
+        invoice_patcher = mock.patch('app.invoice.generator.InvoiceGenerator.download',
+                                     autospec=True, side_effect=_fake_invoice_download)
+        invoice_patcher.start()
+        self.addCleanup(invoice_patcher.stop)
 
         # Add dummy metadata
         self.user_category = UserCategory('Postdoc')
@@ -231,6 +244,42 @@ class ApiTestCase(unittest.TestCase):
         db.session.add(group)
         db.session.commit()
         return group
+
+    def add_event_group_role(self, user_id, event_group_id, role=EVENT_CREATOR_ROLE):
+        group_role = EventGroupRole(role, user_id, event_group_id)
+        db.session.add(group_role)
+        db.session.commit()
+        return group_role
+
+    def add_organiser_committee(self, event_id, name, parent_id=None, email=None, show_email=True, sort_order=0):
+        committee = OrganiserCommittee(event_id=event_id, name=name, parent_id=parent_id, email=email,
+                                       show_email=show_email, sort_order=sort_order)
+        db.session.add(committee)
+        db.session.commit()
+        return committee
+
+    def add_organiser_role(self, event_id, name):
+        role = OrganiserRole(event_id=event_id, name=name)
+        db.session.add(role)
+        db.session.commit()
+        return role
+
+    def add_organiser(self, event_id, user_id=None, name=None, email=None, show_email=False, gender=None):
+        if name is None:
+            user = AppUser.query.get(user_id) if user_id is not None else None
+            name = user.full_name if user else 'Organiser'
+        organiser = Organiser(event_id=event_id, user_id=user_id, name=name, email=email,
+                              show_email=show_email, gender=gender)
+        db.session.add(organiser)
+        db.session.commit()
+        return organiser
+
+    def add_organiser_membership(self, organiser_id, committee_id, role_id, sort_order=0):
+        membership = OrganiserMembership(organiser_id=organiser_id, committee_id=committee_id,
+                                         role_id=role_id, sort_order=sort_order)
+        db.session.add(membership)
+        db.session.commit()
+        return membership
 
     def add_event_role(self, role, user_id, event_id):
         event_role = EventRole(role, user_id, event_id)
@@ -504,9 +553,9 @@ class ApiTestCase(unittest.TestCase):
         db.session.commit()
         return offer
 
-    def add_invited_guest(self, user_id, event_id=1, role='Guest', tags=[]):
+    def add_invited_guest(self, user_id, event_id=1, role='Guest', tags=[], status=InvitedGuestStatus.PENDING):
         print(('Adding invited guest for user: {}, event: {}, role: {}'.format(user_id, event_id, role)))
-        guest = InvitedGuest(event_id, user_id, role)
+        guest = InvitedGuest(event_id, user_id, role, status)
         db.session.add(guest)
         db.session.commit()
 

@@ -21,6 +21,7 @@ import InvitedGuests from "../invitedGuests";
 import CreateInvitedGuests from "../createInvitedGuest";
 import Registration from "../registration";
 import InvitedLetter from "../invitationLetter";
+import OrganisersAdmin from "../organisers";
 import { DocumentsAdmin, DocumentTemplateEditor, UserDataAdmin, MyDocuments, DerivedPlaceholdersAdmin } from "../documents";
 import { EmailTemplatesAdmin, EmailTemplateEditor, EmailLayoutEditor } from "../emailTemplates";
 import RegistrationAdmin from "../registrationAdmin";
@@ -28,6 +29,7 @@ import Offer from "../offer";
 import OfferAdmin from "../offerAdmin";
 import { InvoiceAdminList } from "../invoices";
 import EventStatus from "../../components/EventStatus";
+import InvitationActions from "../../components/InvitationActions";
 import { attendanceService } from '../../services/attendance';
 import ResponseList from "../ResponseList/ResponseList";
 import ResponsePage from "../ResponsePage/ResponsePage";
@@ -46,10 +48,11 @@ import { isEventAdmin } from "../../utils/user";
 import { withTranslation, useTranslation } from 'react-i18next';
 import { useInstall } from '../../context/InstallContext';
 import { isPushSupported, getNotificationPermission, registerPushSubscription } from '../../utils/push';
-import { EventAppProgramme, ProgrammeEditor, EventAppAnnouncements, AnnouncementDetail, AnnouncementsAdmin, MyTicket, CheckinConsole, BadgeExport, MyProfile, ViewMemberProfile, ProfileBrowser, ScanConnect, Connections, ConnectLanding, DiscussionSpaces, DiscussionBoard, DiscussionThread, NewDiscussionThread, DiscussionReportsAdmin } from '../eventApp';
+import { EventAppProgramme, ProgrammeEditor, EventAppAnnouncements, AnnouncementDetail, AnnouncementsAdmin, MyTicket, CheckinConsole, BadgeExport, MyProfile, ViewMemberProfile, ProfileBrowser, ScanConnect, Connections, ConnectLanding, DiscussionSpaces, DiscussionBoard, DiscussionThread, NewDiscussionThread, DiscussionReportsAdmin, ProfileReportsAdmin } from '../eventApp';
 import EventDashboard from '../eventDashboard';
 import ResourceLinksAdmin from '../resourceLinks';
 import { getEventLanguages } from '../../utils/eventLanguages';
+import { getFileURL } from '../../utils/files';
 import EventLanguageNotice from '../../components/EventLanguageNotice';
 
 function iconCls(icon) {
@@ -142,6 +145,9 @@ class EventInfo extends Component {
     const s = event.status;
     if (!s) return null;
 
+    if (s.invited_guest && s.invited_guest_status === 'pending' && !s.registration_status) {
+      return { label: t('Invited Guest'), labelCls: 'text-amber-600', icon: 'fa-envelope', action: null };
+    }
     if (s.registration_status === 'Confirmed') {
       return {
         label: t('Registered'), labelCls: 'text-green-700', icon: 'fa-check-circle',
@@ -187,7 +193,31 @@ class EventInfo extends Component {
                 {event.description && event.description !== event.name && (
                   <p className="text-sm text-muted-foreground mt-1" lang={event.content_language}>{event.description}</p>
                 )}
-                {status && status.action && (
+                {event.status && event.status.invited_guest_status === 'rejected' && (
+                  <p className="text-sm text-muted-foreground mt-2">{t('You declined your invitation to this event.')}</p>
+                )}
+                {event.status && event.status.invited_guest && event.status.invited_guest_status === 'pending' && !event.status.registration_status && (
+                  <p className="text-sm text-foreground mt-2">
+                    {t('You have been invited as a {{role}}.', { role: event.status.invited_guest })}
+                  </p>
+                )}
+                {event.status && event.status.invited_guest && ['pending', 'accepted'].includes(event.status.invited_guest_status) ? (
+                  <InvitationActions
+                    className="mt-3"
+                    event={event}
+                    showAccept={event.status.invited_guest_status === 'pending' && !event.status.registration_status}
+                  >
+                    {status && status.action && (
+                      <Link
+                        to={status.action.to}
+                        className="inline-flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-semibold bg-primary text-primary-foreground hover:bg-primary/90 transition-colors shadow-sm"
+                      >
+                        {status.action.label}
+                        <i className="fas fa-arrow-right text-xs" />
+                      </Link>
+                    )}
+                  </InvitationActions>
+                ) : status && status.action && (
                   <div className="mt-3">
                     <Link
                       to={status.action.to}
@@ -273,6 +303,9 @@ class EventInfo extends Component {
             <QuickTile to={`/${eventKey}/app/scan`}            icon="fas fa-qrcode"       label={t('Scan Badge')} />
             <QuickTile to={`/${eventKey}/event-app/programme`} icon="fas fa-calendar-alt" label={t('Programme')} />
             <QuickTile to={`/${eventKey}/event-app/discussion`} icon="fas fa-comments"      label={t('Discussion')} />
+            {event.venue_map_file_id && (
+              <QuickTile to={getFileURL(event.venue_map_file_id, 'inline')} icon="fas fa-map-marked-alt" label={t('Venue map')} external />
+            )}
             {appContentLoaded && links.map(link => {
               const cls = iconCls(link.icon);
               const isEmoji = link.icon && !cls;
@@ -581,6 +614,11 @@ class EventHome extends Component {
           exact
           path={`${match.path}/documents`}
           render={(props) => <MyDocuments {...props} event={event} />}
+        />
+        <Route
+          exact
+          path={`${match.path}/organisers`}
+          render={(props) => <OrganisersAdmin {...props} event={event} organisation={this.props.organisation} user={this.props.user} />}
         />
         <Route
           exact
@@ -985,6 +1023,17 @@ class EventHome extends Component {
           path={`${match.path}/discussionReportsAdmin`}
           render={(props) => (
             <DiscussionReportsAdmin
+              {...props}
+              event={event}
+              user={this.props.user}
+            />
+          )}
+        />
+        <Route
+          exact
+          path={`${match.path}/profileReportsAdmin`}
+          render={(props) => (
+            <ProfileReportsAdmin
               {...props}
               event={event}
               user={this.props.user}

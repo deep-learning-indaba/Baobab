@@ -97,7 +97,7 @@ class EventRoleAdminComponent extends Component {
                         <tbody className="bg-white divide-y divide-border">
                         {this.state.eventRoles && this.state.eventRoles.map(role => (
                             <tr key={role.id} className="hover:bg-slate-50/50 transition-colors">
-                                <td className="px-6 py-4 whitespace-nowrap text-sm font-medium text-foreground">{role.role}</td>
+                                <td className="px-6 py-4 whitespace-nowrap text-sm font-medium text-foreground">{role.role === "form-tester" ? this.props.t("Form Tester") : role.role}</td>
                                 <td className="px-6 py-4 whitespace-nowrap text-sm text-foreground">{role.user}</td>
                                 <td className="px-6 py-4 whitespace-nowrap text-sm text-foreground">
                                     <button 
@@ -140,6 +140,7 @@ class EventRoleAdminComponent extends Component {
                             <option value="programme-editor">{this.props.t("Programme Editor")}</option>
                             <option value="comms-officer">{this.props.t("Comms Officer")}</option>
                             <option value="form-viewer">{this.props.t("Form Response Viewer")}</option>
+                            <option value="form-tester">{this.props.t("Form Tester")}</option>
                         </select>
                     </div>
                     <div className="pt-2">

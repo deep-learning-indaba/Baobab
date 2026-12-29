@@ -64,6 +64,7 @@ const FormEditorPage = (props) => {
         const createResult = await formServices.createForm({
           event_id: eventId,
           is_open: formData.is_open,
+          test_mode: formData.test_mode,
           is_active: formData.is_active,
           multiple_responses: formData.multiple_responses,
           allow_edits: formData.allow_edits,

@@ -1,4 +1,6 @@
 import json
+import mock
+from google.api_core.exceptions import NotFound
 from datetime import datetime, timedelta
 
 from app import db
@@ -115,6 +117,224 @@ class ProfileAPITest(ApiTestCase):
         data = json.loads(response.data)
         self.assertEqual(data['visibility'], 'hidden')
 
+    def make_guest_an_organiser(self, event_id=None):
+        self.add_organiser(event_id or self.event_id, user_id=self.guest_id)
+
+    def get_own_profile(self):
+        header = self.get_auth_header_for('guest@test.com')
+        response = self.app.get('/api/v1/profile?event_id={}'.format(self.event_id), headers=header)
+        return json.loads(response.data)
+
+    def test_update_visibility_to_public_and_back(self):
+        self.seed_static_data()
+        self.make_guest_an_organiser()
+        for visibility in ('public', 'community'):
+            response = self._put_profile({'visibility': visibility})
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(json.loads(response.data)['visibility'], visibility)
+            self.assertEqual(self.get_own_profile()['visibility'], visibility)
+
+    def test_only_organisers_can_be_public(self):
+        self.seed_static_data()
+        self.assertFalse(self.get_own_profile()['can_be_public'])
+        response = self._put_profile({'visibility': 'public', 'headline': 'Unchanged'})
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(json.loads(response.data)['code'], 'public_not_allowed')
+        profile = self.get_own_profile()
+        self.assertEqual(profile['visibility'], 'community')
+        self.assertIsNone(profile['headline'])
+
+        self.make_guest_an_organiser()
+        self.assertTrue(self.get_own_profile()['can_be_public'])
+        self.assertEqual(self._put_profile({'visibility': 'public'}).status_code, 200)
+
+    def test_organiser_of_another_organisations_event_cannot_be_public(self):
+        self.seed_static_data()
+        other_org = self.add_organisation(name='Other Org', domain='other')
+        other_event = self.add_event({'en': 'Other'}, {'en': 'Desc'}, datetime(2025, 6, 1),
+                                     datetime(2025, 6, 10), 'OTHEREV', organisation_id=other_org.id)
+        self.make_guest_an_organiser(other_event.id)
+        self.assertFalse(self.get_own_profile()['can_be_public'])
+
+    def test_public_profile_stays_allowed_until_a_non_organiser_leaves_it(self):
+        self.seed_static_data()
+        db.session.add(MemberProfile(user_id=self.guest_id, visibility='public'))
+        db.session.commit()
+        self.assertTrue(self.get_own_profile()['can_be_public'])
+        self.assertEqual(self._put_profile({'visibility': 'public'}).status_code, 200)
+
+        self.assertEqual(self._put_profile({'visibility': 'community'}).status_code, 200)
+        self.assertFalse(self.get_own_profile()['can_be_public'])
+        response = self._put_profile({'visibility': 'public'})
+        self.assertEqual((response.status_code, json.loads(response.data)['code']), (400, 'public_not_allowed'))
+
+    def test_unknown_visibility_is_ignored(self):
+        self.seed_static_data()
+        self.make_guest_an_organiser()
+        self._put_profile({'visibility': 'public'})
+        response = self._put_profile({'visibility': 'everyone'})
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(json.loads(response.data)['visibility'], 'public')
+
+    PHOTO_ID = 'a' * 32
+
+    def _put_profile(self, payload):
+        header = self.get_auth_header_for('guest@test.com')
+        payload = dict(payload, event_id=self.event_id)
+        return self.app.put(
+            '/api/v1/profile',
+            data=json.dumps(payload),
+            headers=dict(header, **{'Content-Type': 'application/json'}),
+        )
+
+    def _stored_photo(self):
+        profile = db.session.query(MemberProfile).filter_by(user_id=self.guest_id).first()
+        return profile.photo_url
+
+    def _set_photo(self, photo_url, removed_at=None):
+        profile = profile_repository.get_or_create(self.guest_id)
+        profile.photo_url = photo_url
+        profile.photo_removed_at = removed_at
+        db.session.commit()
+
+    def _put_with_blob(self, payload, content_type='image/jpeg', size=1000,
+                       header=b'\xff\xd8\xff\xe0' + b'\x00' * 12):
+        with mock.patch('app.profiles.repository.storage.get_storage_bucket') as mock_bucket:
+            blob = mock_bucket.return_value.blob.return_value
+            blob.content_type = content_type
+            blob.size = size
+            blob.download_as_bytes.return_value = header
+            return self._put_profile(payload)
+
+    def test_put_valid_photo_stores_and_returns_it(self):
+        self.seed_static_data()
+        response = self._put_with_blob({'photo_url': self.PHOTO_ID})
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(json.loads(response.data)['photo_url'], self.PHOTO_ID)
+        self.assertEqual(self._stored_photo(), self.PHOTO_ID)
+
+    def test_put_empty_photo_clears_it(self):
+        self.seed_static_data()
+        self._set_photo(self.PHOTO_ID)
+        response = self._put_profile({'photo_url': ''})
+        self.assertEqual(response.status_code, 200)
+        self.assertIsNone(json.loads(response.data)['photo_url'])
+        self.assertIsNone(self._stored_photo())
+
+    def _assert_photo_rejected(self, response):
+        self.assertEqual(response.status_code, 400)
+        data = json.loads(response.data)
+        self.assertEqual(data['field'], 'photo_url')
+        self.assertEqual(data['message'], 'Profile photo must be a JPEG, PNG or WebP image under 2 MB')
+        self.assertEqual(self._stored_photo(), 'b' * 32)
+        profile = db.session.query(MemberProfile).filter_by(user_id=self.guest_id).first()
+        self.assertIsNone(profile.headline)
+
+    def test_put_photo_pdf_bytes_under_image_type_rejected(self):
+        self.seed_static_data()
+        self._set_photo('b' * 32)
+        response = self._put_with_blob({'photo_url': self.PHOTO_ID, 'headline': 'Changed'},
+                                       header=b'%PDF-1.7\n' + b'\x00' * 7)
+        self._assert_photo_rejected(response)
+
+    def test_put_photo_png_signature_accepted(self):
+        self.seed_static_data()
+        response = self._put_with_blob({'photo_url': self.PHOTO_ID}, content_type='image/png',
+                                       header=b'\x89PNG\r\n\x1a\n' + b'\x00' * 8)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(self._stored_photo(), self.PHOTO_ID)
+
+    def test_put_photo_webp_signature_accepted(self):
+        self.seed_static_data()
+        response = self._put_with_blob({'photo_url': self.PHOTO_ID}, content_type='image/webp',
+                                       header=b'RIFF\x10\x00\x00\x00WEBPVP8 ')
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(self._stored_photo(), self.PHOTO_ID)
+
+    def test_put_photo_riff_without_webp_rejected(self):
+        self.seed_static_data()
+        self._set_photo('b' * 32)
+        response = self._put_with_blob({'photo_url': self.PHOTO_ID, 'headline': 'Changed'},
+                                       content_type='image/webp',
+                                       header=b'RIFF\x10\x00\x00\x00WAVEfmt ')
+        self._assert_photo_rejected(response)
+
+    def test_put_photo_url_rejected(self):
+        self.seed_static_data()
+        self._set_photo('b' * 32)
+        response = self._put_profile({'photo_url': 'https://example.com/me.png', 'headline': 'Changed'})
+        self._assert_photo_rejected(response)
+
+    def test_put_photo_bad_format_rejected(self):
+        self.seed_static_data()
+        self._set_photo('b' * 32)
+        response = self._put_profile({'photo_url': 'not-a-hex-id', 'headline': 'Changed'})
+        self._assert_photo_rejected(response)
+
+    def test_put_photo_missing_blob_rejected(self):
+        self.seed_static_data()
+        self._set_photo('b' * 32)
+        with mock.patch('app.profiles.repository.storage.get_storage_bucket') as mock_bucket:
+            mock_bucket.return_value.blob.return_value.reload.side_effect = NotFound('missing')
+            response = self._put_profile({'photo_url': self.PHOTO_ID, 'headline': 'Changed'})
+        self._assert_photo_rejected(response)
+
+    def test_put_photo_wrong_type_rejected(self):
+        self.seed_static_data()
+        self._set_photo('b' * 32)
+        with mock.patch('app.profiles.repository.storage.get_storage_bucket') as mock_bucket:
+            blob = mock_bucket.return_value.blob.return_value
+            blob.content_type = 'application/pdf'
+            blob.size = 1000
+            response = self._put_profile({'photo_url': self.PHOTO_ID, 'headline': 'Changed'})
+        self._assert_photo_rejected(response)
+
+    def test_put_photo_too_large_rejected(self):
+        self.seed_static_data()
+        self._set_photo('b' * 32)
+        with mock.patch('app.profiles.repository.storage.get_storage_bucket') as mock_bucket:
+            blob = mock_bucket.return_value.blob.return_value
+            blob.content_type = 'image/png'
+            blob.size = 3 * 1024 * 1024
+            response = self._put_profile({'photo_url': self.PHOTO_ID, 'headline': 'Changed'})
+        self._assert_photo_rejected(response)
+
+    def test_put_without_photo_key_leaves_it_unchanged(self):
+        self.seed_static_data()
+        self._set_photo(self.PHOTO_ID)
+        response = self._put_profile({'headline': 'Hello'})
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(self._stored_photo(), self.PHOTO_ID)
+
+    def test_put_null_photo_leaves_it_unchanged(self):
+        self.seed_static_data()
+        self._set_photo(self.PHOTO_ID)
+        response = self._put_profile({'photo_url': None, 'headline': 'Hello'})
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(self._stored_photo(), self.PHOTO_ID)
+
+    def test_put_valid_photo_resets_photo_removed_at(self):
+        self.seed_static_data()
+        self._set_photo(None, removed_at=datetime(2026, 11, 1, 12, 0, 0))
+        header = self.get_auth_header_for('guest@test.com')
+        response = self.app.get('/api/v1/profile?event_id={}'.format(self.event_id), headers=header)
+        self.assertEqual(json.loads(response.data)['photo_removed_at'], '2026-11-01T12:00:00Z')
+
+        response = self._put_with_blob({'photo_url': self.PHOTO_ID})
+        self.assertEqual(response.status_code, 200)
+        self.assertIsNone(json.loads(response.data)['photo_removed_at'])
+        profile = db.session.query(MemberProfile).filter_by(user_id=self.guest_id).first()
+        self.assertIsNone(profile.photo_removed_at)
+
+    def test_photo_removed_at_not_in_view_response(self):
+        self.seed_static_data()
+        self._set_photo(None, removed_at=datetime(2026, 11, 1, 12, 0, 0))
+        header = self.get_auth_header_for('guest@test.com')
+        response = self.app.get(
+            '/api/v1/profile/view?event_id={}&user_id={}'.format(self.event_id, self.guest_id), headers=header)
+        self.assertEqual(response.status_code, 200)
+        self.assertNotIn('photo_removed_at', json.loads(response.data))
+
     def test_list_community_excludes_hidden_profiles(self):
         self.seed_static_data()
         second_guest = self.add_user('guest2@test.com', 'Second', 'Guest')
@@ -141,6 +361,31 @@ class ProfileAPITest(ApiTestCase):
         user_ids = [p['user_id'] for p in data]
         self.assertIn(self.guest_id, user_ids)
         self.assertNotIn(second_guest_id, user_ids)
+
+    def test_public_profiles_are_visible_to_attendees(self):
+        self.seed_static_data()
+        second_guest_id = self.add_user('guest2@test.com', 'Second', 'Guest').id
+        db.session.add(Offer(
+            user_id=second_guest_id,
+            event_id=self.event_id,
+            offer_date=datetime.now(),
+            expiry_date=datetime.now() + timedelta(days=15),
+            payment_required=False,
+            candidate_response=True,
+        ))
+        db.session.add(MemberProfile(user_id=second_guest_id, visibility='public', headline='Hi'))
+        db.session.commit()
+
+        header = self.get_auth_header_for('guest@test.com')
+        response = self.app.get('/api/v1/profile/list?event_id={}'.format(self.event_id), headers=header)
+        self.assertIn(second_guest_id, [p['user_id'] for p in json.loads(response.data)])
+        response = self.app.get(
+            '/api/v1/profile/view?event_id={}&user_id={}'.format(self.event_id, second_guest_id),
+            headers=header,
+        )
+        data = json.loads(response.data)
+        self.assertEqual(data['headline'], 'Hi')
+        self.assertFalse(data.get('hidden', False))
 
     def test_view_another_profile(self):
         self.seed_static_data()

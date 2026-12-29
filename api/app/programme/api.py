@@ -3,11 +3,14 @@ from datetime import datetime
 from flask import g, request
 import flask_restful as restful
 from flask_restful import reqparse
+from sqlalchemy.exc import IntegrityError
 
+from app import db
 from app.utils.auth import auth_required
 from app.utils import errors
 from app.programme.repository import ProgrammeRepository
-from app.programme.models import Session, SessionTranslation, Speaker, SessionSpeaker, SessionTag
+from app.attendance.repository import AttendanceRepository as attendance_repository
+from app.programme.models import REMINDER_MINUTES, Session, SessionTranslation, Speaker, SessionSpeaker, SessionTag
 from app.tags.models import Tag, TagTranslation, TagType
 from app.tags.repository import TagRepository
 from app.users.repository import UserRepository as user_repository
@@ -542,3 +545,77 @@ class TrackListAPI(restful.Resource):
 
         language = body.get('language', 'en')
         return _serialize_tag_brief(tag, language), 201
+
+
+class SessionFavouriteAPI(restful.Resource):
+
+    def _set_favourite(self, session_id, favourite):
+        session = ProgrammeRepository.get_session(session_id)
+        if not session:
+            return errors.SESSION_NOT_FOUND
+
+        user_id = g.current_user['id']
+        if not attendance_repository.is_confirmed_guest(session.event_id, user_id):
+            return errors.FORBIDDEN
+
+        if favourite:
+            try:
+                ProgrammeRepository.add_favourite(session_id, user_id)
+            except IntegrityError:
+                # A concurrent request inserted the same favourite first; the end state is the same.
+                db.session.rollback()
+        else:
+            ProgrammeRepository.remove_favourite(session_id, user_id)
+        return {'session_id': session_id, 'favourite': favourite}, 200
+
+    @auth_required
+    def put(self, session_id):
+        return self._set_favourite(session_id, True)
+
+    @auth_required
+    def delete(self, session_id):
+        return self._set_favourite(session_id, False)
+
+
+class FavouriteListAPI(restful.Resource):
+
+    @auth_required
+    def get(self):
+        req_parser = reqparse.RequestParser()
+        req_parser.add_argument('event_id', type=int, required=True)
+        args = req_parser.parse_args()
+
+        event_id = args['event_id']
+        user_id = g.current_user['id']
+        if not attendance_repository.is_confirmed_guest(event_id, user_id):
+            return errors.FORBIDDEN
+
+        return {
+            'session_ids': ProgrammeRepository.list_favourite_session_ids(event_id, user_id),
+            'reminder_minutes': ProgrammeRepository.get_reminder_minutes(event_id, user_id)
+        }
+
+
+class ReminderPreferenceAPI(restful.Resource):
+
+    @auth_required
+    def put(self):
+        body = request.get_json(silent=True)
+        if not body:
+            return errors.MISSING_FIELDS
+
+        event_id = body.get('event_id')
+        minutes = body.get('reminder_minutes')
+        if not isinstance(event_id, int) or isinstance(event_id, bool) or not isinstance(minutes, list):
+            return errors.MISSING_FIELDS
+        # bool is a subclass of int, so True would otherwise match 1.
+        if any(isinstance(m, bool) or not isinstance(m, int) or m not in REMINDER_MINUTES for m in minutes):
+            return errors.MISSING_FIELDS
+
+        user_id = g.current_user['id']
+        if not attendance_repository.is_confirmed_guest(event_id, user_id):
+            return errors.FORBIDDEN
+
+        minutes = sorted(set(minutes))
+        ProgrammeRepository.set_reminder_minutes(event_id, user_id, minutes)
+        return {'reminder_minutes': ProgrammeRepository.get_reminder_minutes(event_id, user_id)}, 200

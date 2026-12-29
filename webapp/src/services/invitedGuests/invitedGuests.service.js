@@ -12,7 +12,9 @@ export const invitedGuestServices = {
   determineIfInvitedGuest,
   addTag,
   removeTag,
-  deleteGuest
+  deleteGuest,
+  respond,
+  resetInvitation
 }
 
 const roleOptions = [
@@ -225,4 +227,41 @@ function deleteGuest(invitedGuestId, eventId) {
         error: (error.response && error.response.data) ? error.response.data.message : error.message,
       }
     })
+}
+
+function postInvitation(path, data) {
+  return axios
+    .post(baseUrl + path, data, { headers: authHeader() })
+    .then(function (response) {
+      return {
+        msg: "succeeded",
+        statusCode: response.status,
+        data: response.data
+      }
+    })
+    .catch(function (error) {
+      return {
+        msg: "Failed",
+        statusCode: error.response && error.response.status,
+        error: (error.response && error.response.data) ? error.response.data.message : error.message,
+      }
+    })
+}
+
+function respond(eventId, response, note, declineOffer) {
+  const data = { event_id: eventId, response: response };
+  if (note) {
+    data.note = note;
+  }
+  if (declineOffer) {
+    data.decline_offer = true;
+  }
+  return postInvitation("/api/v1/invitedGuest/respond", data);
+}
+
+function resetInvitation(invitedGuestId, eventId) {
+  return postInvitation("/api/v1/invitedGuest/reset", {
+    event_id: eventId,
+    invited_guest_id: invitedGuestId
+  });
 }

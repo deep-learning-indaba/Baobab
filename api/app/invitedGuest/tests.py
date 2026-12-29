@@ -85,7 +85,7 @@ class InvitedGuestTest(ApiTestCase):
     def test_create_invitedGuest(self):
         self.seed_static_data()
         response = self.app.post(
-            '/api/v1/invitedGuest', data=INVITED_GUEST, headers=self.headers)
+            '/api/v1/invitedGuest', data=INVITED_GUEST, headers=self.adminHeaders)
         data = json.loads(response.data)
         assert response.status_code == 201
         assert data['invitedGuest_id'] == 1
@@ -93,21 +93,21 @@ class InvitedGuestTest(ApiTestCase):
     def test_create_invitedGuest_duplicate(self):
         self.seed_static_data()
         self.app.post(
-            '/api/v1/invitedGuest', data=INVITED_GUEST, headers=self.headers)
+            '/api/v1/invitedGuest', data=INVITED_GUEST, headers=self.adminHeaders)
         response = self.app.post(
-            '/api/v1/invitedGuest', data=INVITED_GUEST, headers=self.headers)
+            '/api/v1/invitedGuest', data=INVITED_GUEST, headers=self.adminHeaders)
         assert response.status_code == 409
 
     def test_create_invitedGuest_user_not_found(self):
         self.seed_static_data()
         response = self.app.post(
-            '/api/v1/invitedGuest', data=INVITED_GUEST_NEW_USER, headers=self.headers)
+            '/api/v1/invitedGuest', data=INVITED_GUEST_NEW_USER, headers=self.adminHeaders)
         assert response.status_code == 404
 
     def test_create_invitedGuest_create_user(self):
         self.seed_static_data()
         response = self.app.post(
-            '/api/v1/invitedGuest/create', data=USER_DATA, headers=self.headers)
+            '/api/v1/invitedGuest/create', data=USER_DATA, headers=self.adminHeaders)
         data = json.loads(response.data)
         assert response.status_code == 201
         assert data['fullname'] == '{} {} {}'.format(USER_DATA["user_title"], USER_DATA["firstname"], USER_DATA["lastname"])
@@ -120,7 +120,7 @@ class InvitedGuestTest(ApiTestCase):
         del user_data['user_title']
 
         response = self.app.post(
-            '/api/v1/invitedGuest/create', data=user_data, headers=self.headers)
+            '/api/v1/invitedGuest/create', data=user_data, headers=self.adminHeaders)
         data = json.loads(response.data)
         self.assertEqual(response.status_code, 201)
         self.assertEqual(data['fullname'], 'Some Thing')
@@ -135,9 +135,9 @@ class InvitedGuestTest(ApiTestCase):
         # Adding some invited guests
         event_id = 1
         self.app.post(
-            '/api/v1/invitedGuest', data=INVITED_GUEST, headers=self.headers)
+            '/api/v1/invitedGuest', data=INVITED_GUEST, headers=self.adminHeaders)
         response = self.app.post(
-            '/api/v1/invitedGuest', data=INVITED_GUEST_2, headers=self.headers)
+            '/api/v1/invitedGuest', data=INVITED_GUEST_2, headers=self.adminHeaders)
         response = self.app.get(
             f'/api/v1/invitedGuestList?event_id={event_id}&language=en', headers=self.adminHeaders)
 
