@@ -42,6 +42,10 @@ permissions:
 
 jobs:
   pick:
+    # claude-code-action refuses to run for events a bot caused (e.g. a GitGuardian
+    # scan comment), and the failure handler would then block whichever unrelated
+    # issue was picked. Scheduled runs have no sender and still go through.
+    if: github.event.sender.type != 'Bot'
     runs-on: ubuntu-latest
     permissions:
       issues: read
