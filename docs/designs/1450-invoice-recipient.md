@@ -126,13 +126,13 @@ Canceled invoices can't be changed by anyone. Paid, unpaid, failed and overdue i
   - help text: "Who should this invoice be addressed to? Include the company name, address and any tax number your finance team needs. Leave empty to address it to you.";
   - a textarea (`FormTextArea`) prefilled with the current `bill_to`, fetched with `invoiceService.getInvoice(offer.invoice_id)` when the modal opens;
   - **Save and regenerate** / **Cancel**; a spinner while saving, the server error message on failure.
-- On success the modal closes and a success alert says "Your invoice has been regenerated." with a **View Invoice** link. The download URL is unchanged (`invoice_<n>.pdf`); append `&v=<Date.now()>` so the browser doesn't reuse a cached copy.
+- On success the modal closes and a success alert says "Your invoice has been regenerated." with a **View Invoice** link. Downloads go through the authenticated `GET /api/v1/invoice-pdf` (Task 3), served with `Cache-Control: no-store`, so the browser never shows a stale copy.
 
 **Invoice admin list** (`InvoiceAdminListComponent.js`)
 
 - Name cell shows `customer_name`, and below it in muted text "Billed to: <first line of bill_to>" when set.
 - New pencil action button (`far fa-edit`, title "Change recipient") in the action cell for non-canceled invoices, opening the same modal component in admin mode (calls `invoiceService.updateInvoiceBillTo(invoiceId, billTo, eventId)` → admin endpoint).
-- Fix the invoice-number link to include `.pdf` so treasurers can check the regenerated file.
+- The invoice-number link downloads through the authenticated endpoint with `event_id`, so treasurers can check the regenerated file.
 
 **Service** (`invoices.service.js`)
 
@@ -181,6 +181,8 @@ updateInvoiceBillToAsAdmin(invoiceId, eventId, billTo) // PUT /api/v1/invoice-ad
    - B: Add `GET /api/v1/invoice-pdf?invoice_id=` (owner or event treasurer) and have the offer page and admin list fetch it with `axios` (`responseType: 'blob'`) since `<a href>` can't send the auth header. Adds one backend and one frontend task.
    - Recommendation: B, since Tasks 3–4 already touch both download links. Not included in the plan until answered.
 
+**Answers (maintainer review, 2026-12-29):** 1 → A (single `bill_to` textarea, no `purchase_order` field); 2 → A (regenerate in place, same number); 3 → B (authenticated download, Task 3 below). For 3, `GET /api/v1/file` also stops serving the `indaba-invoices` bucket; without that the authenticated endpoint wouldn't reduce what a guessed URL exposes.
+
 ## 6. Implementation plan
 
 ### Task 1: `bill_to` column, PDF recipient, and regeneration service
@@ -215,24 +217,40 @@ updateInvoiceBillToAsAdmin(invoiceId, eventId, billTo) // PUT /api/v1/invoice-ad
   - `GET /api/v1/invoice` and `/api/v1/invoice-admin-list` include `bill_to`.
 - **Tests:** one test per acceptance bullet, with `ids` captured in `setUp` (see DetachedInstanceError notes in `.claude/CLAUDE.md`) and the generator and storage patched.
 
-### Task 3: Recipient modal and offer page
+### Task 3: Authenticated invoice PDF download
 
-- **Depends on:** Task 2
+- **Depends on:** Task 1
+- **Files:** `api/app/invoice/api.py`, `api/app/invoice/mixins.py`, `api/app/invoice/service.py`, `api/app/routes.py`, `api/app/files/api.py`, `api/app/utils/errors.py`, `api/app/invoice/tests.py`, `api/app/files/tests.py` (or the existing files test module)
+- **Change:**
+  - New `InvoicePdfAPI` at `GET /api/v1/invoice-pdf?invoice_id=&event_id=` (`@auth_required`). Without `event_id`: `get_one_for_customer(invoice_id, current_user.email)`. With `event_id`: `is_event_treasurer(event_id)` else 403, then `get_one_from_event(event_id, invoice_id)`. Missing → 404 `INVOICE_NOT_FOUND`.
+  - Serve `invoice_<number>.pdf` from `INVOICE_BUCKET` with `send_file(..., mimetype="application/pdf", as_attachment=True, attachment_filename="invoice_<number>.pdf")` and `Cache-Control: no-store`. Add `service.get_invoice_pdf(invoice) -> bytes`: download the blob; if it doesn't exist (the initial upload can fail and fall back to the attachments bucket), regenerate and store it with `_render_and_store_pdf`; a regeneration failure → 500 `INVOICE_GENERATION_FAILED`.
+  - `FileUploadAPI.get` returns 404 when `bucket` is `INVOICE_BUCKET` (import the constant from `app.invoice.service`), so invoices are only reachable through the authenticated endpoint. The invoice email attaches the PDF via storage, not this URL, so it is unaffected.
+- **Acceptance criteria:**
+  - Owner gets the PDF bytes (200, `application/pdf`); treasurer and event admin get it with `event_id`.
+  - Another user gets 404 without `event_id` and 403 with `event_id` when not a treasurer; an invoice from another event gets 404 for a treasurer.
+  - Unauthenticated request → 401.
+  - Missing blob triggers one regeneration and the bytes are returned.
+  - `GET /api/v1/file?filename=invoice_B001.pdf&bucket=indaba-invoices` → 404; other buckets unchanged.
+- **Tests:** one per acceptance bullet, storage bucket and generator patched, ids captured in `setUp`.
+
+### Task 4: Recipient modal and offer page
+
+- **Depends on:** Tasks 2 and 3
 - **Files:** `webapp/src/services/invoices/invoices.service.js`, `webapp/src/pages/invoices/components/InvoiceRecipientModal.js` (new), `webapp/src/pages/offer/components/OfferComponent.js`, `webapp/public/locales/{en,fr}/translation.json`
 - **Change:**
-  - Service: `updateInvoiceBillTo(invoiceId, billTo)` and `updateInvoiceBillToAsAdmin(invoiceId, eventId, billTo)`, same `{invoice, error}` shape as the others.
+  - Service: `updateInvoiceBillTo(invoiceId, billTo)` and `updateInvoiceBillToAsAdmin(invoiceId, eventId, billTo)`, same `{invoice, error}` shape as the others; `downloadInvoicePdf(invoiceId, invoiceNumber, eventId?)` fetching `/api/v1/invoice-pdf` as a blob and clicking a throwaway object-URL link (same pattern as `documentsService.downloadDocument`), returning `{error}`.
   - `InvoiceRecipientModal` props: `visible`, `invoiceId`, `eventId` (admin mode when set), `initialBillTo`, `onSaved(invoice)`, `onCancel`. Textarea with label and help text, 500-char counter, **Save and regenerate** / **Cancel**, spinner, error alert. When `initialBillTo` is undefined it fetches it with `getInvoice`.
-  - Offer page: **Change invoice recipient** link in the unpaid block; new paid block (`candidate_response && is_confirmed && invoice_id`) with **View Invoice** + **Change invoice recipient**; success alert after save; cache-busting `&v=` on the **View Invoice** URL after a save.
+  - Offer page: **Change invoice recipient** link in the unpaid block; new paid block (`candidate_response && is_confirmed && invoice_id`) with **View Invoice** + **Change invoice recipient**; success alert after save. **View Invoice** (both blocks, and the link in the success alert) becomes a button calling `downloadInvoicePdf(offer.invoice_id, offer.invoice_number)`, showing the error in an alert on failure; it no longer uses `getDownloadURL`.
   - All new text through `t()`, with en and fr entries.
 - **Acceptance criteria:**
   - `pnpm run build` in `webapp/` passes.
   - Scenarios 1–3 below pass.
 
-### Task 4: Invoice admin list
+### Task 5: Invoice admin list
 
-- **Depends on:** Task 3
+- **Depends on:** Task 4
 - **Files:** `webapp/src/pages/invoices/components/InvoiceAdminListComponent.js`, `webapp/public/locales/{en,fr}/translation.json`
-- **Change:** "Billed to: <first line>" under the name when set; edit button (not on canceled — the list already hides them) opening `InvoiceRecipientModal` in admin mode with `initialBillTo` from the row; on save replace the row in `invoices`/`filteredInvoices`; invoice-number link uses `invoice_<n>.pdf`.
+- **Change:** "Billed to: <first line>" under the name when set; edit button (not on canceled — the list already hides them) opening `InvoiceRecipientModal` in admin mode with `initialBillTo` from the row; on save replace the row in `invoices`/`filteredInvoices`; the invoice-number cell becomes a link-styled button calling `downloadInvoicePdf(id, invoice_number, eventId)` (no more `getDownloadURL`), error shown in the page's existing error alert.
 - **Acceptance criteria:**
   - `pnpm run build` passes.
   - Scenario 4 below passes.
@@ -251,6 +269,7 @@ The seed (`flask seed-agent`) has no event fees, offers or invoices. Before thes
 | 4 | Treasurer (`claude-user`) | `/agent-test/invoices-admin` | Click the edit button on the applicant's invoice, enter "Globex Corp", save; click the invoice number | Row shows "Billed to: Globex Corp"; the number link downloads the PDF addressed to Globex. |
 | 5 | Reviewer (no treasurer role) | `/agent-test/invoices-admin` | Open the page; also `PUT /api/v1/invoice-admin` with `action=update_bill_to` using the reviewer's token | Page shows the forbidden error; API returns 403. |
 | 6 | Guest (other user) | — | `PUT /api/v1/invoice` with the applicant's `invoice_id` using the guest's token | 404; applicant's `bill_to` unchanged. |
+| 7 | Anonymous / guest | — | `GET /api/v1/file?filename=invoice_<n>.pdf&bucket=indaba-invoices` with no token; `GET /api/v1/invoice-pdf?invoice_id=<applicant's>` with no token and with the guest's token | 404; 401; 404. |
 
 ## 8. Migration and rollout
 
