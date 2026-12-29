@@ -11,7 +11,7 @@ from flask import g
 from app.users.models import AppUser
 from app.invitedGuest.models import InvitedGuest
 from app.invitedGuest import responses
-from app.utils.errors import EVENT_NOT_FOUND, USER_NOT_FOUND, ADD_INVITED_GUEST_FAILED, INVITED_GUEST_FOR_EVENT_EXISTS, FORBIDDEN, INVITED_GUEST_EMAIL_FAILED, INVITED_GUEST_NOT_FOUND, DELETE_INVITED_GUEST_FAILED
+from app.utils.errors import EVENT_NOT_FOUND, USER_NOT_FOUND, ADD_INVITED_GUEST_FAILED, INVITED_GUEST_FOR_EVENT_EXISTS, FORBIDDEN, INVITED_GUEST_EMAIL_FAILED, INVITED_GUEST_NOT_FOUND, DELETE_INVITED_GUEST_FAILED, SUB_EVENT_GUESTS_NOT_ALLOWED
 from app.invitedGuest.mixins import InvitedGuestListMixin, InvitedGuestTagMixin
 from app.users import api as UserAPI
 from app.users.mixins import SignupMixin
@@ -126,6 +126,9 @@ class InvitedGuestAPI(restful.Resource):
         if not event:
             return EVENT_NOT_FOUND
 
+        if event.parent_event_id is not None:
+            return SUB_EVENT_GUESTS_NOT_ALLOWED
+
         existingInvitedGuest = invited_guest_repository.get_for_event_and_user(event_id, user.id)
 
         if existingInvitedGuest:
@@ -220,6 +223,10 @@ class CreateUser(SignupMixin, restful.Resource):
         current_user = user_repository.get_by_id(g.current_user['id'])
         if not current_user.is_event_admin(event_id):
             return FORBIDDEN
+
+        event = event_repository.get_by_id(event_id)
+        if event and event.parent_event_id is not None:
+            return SUB_EVENT_GUESTS_NOT_ALLOWED
 
         user_api = UserAPI.UserAPI()
         user, status = user_api.post(invitedGuest=True)

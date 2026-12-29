@@ -230,6 +230,15 @@ EVENT_GROUP_CREATOR_NOT_FOUND = ({'message': 'This user is not an event creator 
 def EVENT_GROUP_INVALID(message):
     return {'message': message}, 400
 
+
+# Event hierarchy
+PARENT_EVENT_NOT_FOUND = ({'message': 'No main event exists with that ID.'}, 404)
+SUB_EVENT_GUESTS_NOT_ALLOWED = ({'message': 'Guests are managed on the main event.'}, 400)
+
+
+def PARENT_EVENT_INVALID(message):
+    return {'message': message}, 400
+
 EVENT_VENUE_MAP_INVALID_FILE = ({'message': 'The venue map must be a PDF, PNG, JPEG, WebP or GIF file.'}, 400)
 
 

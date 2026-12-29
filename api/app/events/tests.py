@@ -2842,3 +2842,274 @@ class EventVenueMapTest(EventPayloadTestCase):
         self.assertEqual(self._by_key(self.guest_email)['venue_map_file_id'], self.FILE_ID)
         self.assertEqual(self._by_key(self.admin_email)['venue_map_file_id'], self.FILE_ID)
         self.assertIsNone(self._by_key(self.applicant_email)['venue_map_file_id'])
+
+
+class EventHierarchyTest(EventPayloadTestCase):
+    """Calls and awards as sub-events of a main event (`parent_event_id`)."""
+
+    def setUp(self):
+        super().setUp()
+        self.seed_static_data()
+        self.add_organisation(name='Other Org', domain='other')
+        self.parent_id = self.english_event_id
+        self.other_parent_id = self.french_event_id
+        self.call_id = self.add_event(
+            {'en': 'Call'}, {'en': 'Desc'}, key='CALL1', languages=['en'],
+            event_type=EventType.CALL).id
+        self.other_org_event_id = self.add_event(
+            {'en': 'Other'}, {'en': 'Desc'}, key='OTHERORG', languages=['en'],
+            organisation_id=2).id
+        self.call_admin_email = self.add_user('calladmin@org.com').email
+        self.both_admin_email = self.add_user('both@org.com').email
+        call_admin_id = AppUser.query.filter_by(email=self.call_admin_email).one().id
+        both_admin_id = AppUser.query.filter_by(email=self.both_admin_email).one().id
+        self.add_event_role('admin', call_admin_id, self.call_id)
+        self.add_event_role('admin', both_admin_id, self.call_id)
+        self.add_event_role('admin', both_admin_id, self.parent_id)
+
+    def _link(self, event_id, parent_id):
+        event = Event.query.get(event_id)
+        event.parent_event_id = parent_id
+        db.session.commit()
+
+    def _call_payload(self, key='CALL1', event_type='CALL', event_id=None, **extra):
+        payload = self._event_payload(
+            key, {'en': 'E'}, {'en': 'D'}, languages=['en'],
+            event_id=self.call_id if event_id is None else event_id)
+        payload['event_type'] = event_type
+        payload.update(extra)
+        return payload
+
+    def _put_as(self, email, payload):
+        return self.app.put('api/v1/event', headers=self.get_auth_header_for(email),
+                            data=json.dumps(payload), content_type='application/json')
+
+    def _get_event(self, event_id):
+        return json.loads(self.app.get(
+            'api/v1/event', headers=self.get_auth_header_for(self.admin_email),
+            query_string={'id': event_id}).data)
+
+    def _by_key(self, key, email=None):
+        response = self.app.get(
+            'api/v1/event-by-key', headers=self.get_auth_header_for(email or self.user_email),
+            query_string={'event_key': key, 'language': 'en'})
+        self.assertEqual(response.status_code, 200)
+        return json.loads(response.data)
+
+    def _options(self, email):
+        response = self.app.get(
+            'api/v1/events/parent-options', headers=self.get_auth_header_for(email),
+            query_string={'language': 'en'})
+        self.assertEqual(response.status_code, 200)
+        return json.loads(response.data)
+
+    # Model
+
+    def test_call_with_parent_appears_in_sub_events(self):
+        self._link(self.call_id, self.parent_id)
+        call = Event.query.get(self.call_id)
+        parent = Event.query.get(self.parent_id)
+        self.assertEqual(call.parent_event.id, self.parent_id)
+        self.assertEqual([e.id for e in parent.sub_events], [self.call_id])
+        self.assertEqual(Event.query.get(self.other_parent_id).sub_events, [])
+
+    # PUT: link, clear, omit
+
+    def test_put_links_clears_and_omits(self):
+        response = self._put(self._call_payload(parent_event_id=self.parent_id))
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(json.loads(response.data)['parent_event_id'], self.parent_id)
+
+        response = self._put(self._call_payload())
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(json.loads(response.data)['parent_event_id'], self.parent_id)
+
+        response = self._put(self._call_payload(parent_event_id=None))
+        self.assertEqual(response.status_code, 200)
+        self.assertIsNone(json.loads(response.data)['parent_event_id'])
+
+    def test_put_awards_can_be_linked(self):
+        response = self._put(self._call_payload(event_type='AWARD', parent_event_id=self.parent_id))
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(self._get_event(self.call_id)['parent_event_id'], self.parent_id)
+
+    # PUT: invalid rows
+
+    def test_put_nonexistent_parent_is_404(self):
+        response = self._put(self._call_payload(parent_event_id=99999))
+        self.assertEqual(response.status_code, 404)
+
+    def test_put_non_integer_parent_is_404(self):
+        for bad in ('abc', True, 1.5):
+            response = self._put(self._call_payload(parent_event_id=bad))
+            self.assertEqual(response.status_code, 404, bad)
+
+    def test_put_other_organisation_parent_is_404(self):
+        response = self._put(self._call_payload(parent_event_id=self.other_org_event_id))
+        self.assertEqual(response.status_code, 404)
+        self.assertIsNone(self._get_event(self.call_id)['parent_event_id'])
+
+    def test_put_self_as_parent_is_400(self):
+        response = self._put(self._call_payload(parent_event_id=self.call_id))
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(json.loads(response.data)['message'], "An event can't be its own main event.")
+
+    def test_put_parent_must_be_an_event(self):
+        other_call_id = self.add_event(
+            {'en': 'C2'}, {'en': 'D'}, key='CALL2', languages=['en'], event_type=EventType.CALL).id
+        response = self._put(self._call_payload(parent_event_id=other_call_id))
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(json.loads(response.data)['message'],
+                         'Only events can have calls and awards under them.')
+
+    def test_put_parent_with_parent_is_400(self):
+        self._link(self.other_parent_id, self.parent_id)
+        response = self._put(self._call_payload(parent_event_id=self.other_parent_id))
+        self.assertEqual(response.status_code, 400)
+
+    def test_put_event_type_cannot_have_parent(self):
+        response = self._put(self._call_payload(event_type='EVENT', parent_event_id=self.parent_id))
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(json.loads(response.data)['message'],
+                         'Only calls and awards can be part of a main event.')
+
+    def test_put_event_with_sub_events_cannot_get_parent(self):
+        self._link(self.call_id, self.other_parent_id)
+        response = self._put(self._payload_for_event(self.other_parent_id, parent_event_id=self.parent_id))
+        self.assertEqual(response.status_code, 400)
+
+    def _payload_for_event(self, event_id, key='FRONLY', **extra):
+        payload = self._event_payload(key, {'fr': 'E'}, {'fr': 'D'}, languages=['fr'], event_id=event_id)
+        payload.update(extra)
+        return payload
+
+    def test_put_event_with_invited_guests_cannot_get_parent(self):
+        guest_id = self.add_user('guest@org.com').id
+        db.session.add(InvitedGuest(self.call_id, guest_id, 'Guest'))
+        db.session.commit()
+        response = self._put(self._call_payload(parent_event_id=self.parent_id))
+        self.assertEqual(response.status_code, 400)
+        self.assertIn('invited guests', json.loads(response.data)['message'])
+        self.assertIsNone(self._get_event(self.call_id)['parent_event_id'])
+
+    def test_put_call_admin_who_is_not_parent_admin_is_forbidden(self):
+        response = self._put_as(self.call_admin_email, self._call_payload(parent_event_id=self.parent_id))
+        self.assertEqual(response.status_code, 403)
+        self.assertIsNone(self._get_event(self.call_id)['parent_event_id'])
+
+    def test_put_admin_of_both_can_link(self):
+        response = self._put_as(self.both_admin_email, self._call_payload(parent_event_id=self.parent_id))
+        self.assertEqual(response.status_code, 200)
+
+    def test_put_call_admin_can_save_without_parent_key(self):
+        response = self._put_as(self.call_admin_email, self._call_payload())
+        self.assertEqual(response.status_code, 200)
+
+    # PUT: type changes when the key is absent
+
+    def test_put_linked_call_to_event_without_clearing_is_400(self):
+        self._link(self.call_id, self.parent_id)
+        response = self._put(self._call_payload(event_type='EVENT'))
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(json.loads(response.data)['message'],
+                         'Remove the main event before changing the type.')
+        self.assertEqual(self._get_event(self.call_id)['parent_event_id'], self.parent_id)
+
+    def test_put_linked_call_to_event_with_null_clears(self):
+        self._link(self.call_id, self.parent_id)
+        response = self._put(self._call_payload(event_type='EVENT', parent_event_id=None))
+        self.assertEqual(response.status_code, 200)
+        self.assertIsNone(json.loads(response.data)['parent_event_id'])
+
+    def test_put_linked_call_to_award_is_allowed(self):
+        self._link(self.call_id, self.parent_id)
+        response = self._put(self._call_payload(event_type='AWARD'))
+        self.assertEqual(response.status_code, 200)
+
+    def test_put_event_with_sub_events_to_call_is_400(self):
+        self._link(self.call_id, self.other_parent_id)
+        response = self._put(self._payload_for_event(self.other_parent_id, event_type='CALL'))
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(json.loads(response.data)['message'],
+                         'This event has calls or awards under it.')
+
+    # POST
+
+    def test_post_creates_call_with_parent(self):
+        payload = self._event_payload('NEWCALL', {'en': 'E'}, {'en': 'D'}, languages=['en'])
+        payload.update({'event_type': 'CALL', 'parent_event_id': self.parent_id})
+        response = self._post(payload)
+        self.assertEqual(response.status_code, 201)
+        self.assertEqual(json.loads(response.data)['parent_event_id'], self.parent_id)
+
+    def test_post_invalid_parent_creates_nothing(self):
+        payload = self._event_payload('NEWEVENT', {'en': 'E'}, {'en': 'D'}, languages=['en'])
+        payload['parent_event_id'] = self.parent_id
+        response = self._post(payload)
+        self.assertEqual(response.status_code, 400)
+        self.assertIsNone(Event.query.filter_by(key='NEWEVENT').first())
+
+        payload.update({'event_type': 'CALL', 'parent_event_id': self.other_org_event_id})
+        self.assertEqual(self._post(payload).status_code, 404)
+        self.assertIsNone(Event.query.filter_by(key='NEWEVENT').first())
+
+    # Payloads
+
+    def test_by_key_includes_upcoming_sub_events_and_parent(self):
+        ended_id = self.add_event(
+            {'en': 'Ended'}, {'en': 'D'}, key='ENDED', languages=['en'],
+            start_date=datetime.now() - timedelta(days=60),
+            end_date=datetime.now() - timedelta(days=30),
+            event_type=EventType.AWARD).id
+        self._link(self.call_id, self.parent_id)
+        self._link(ended_id, self.parent_id)
+
+        parent = self._by_key('ENONLY')
+        self.assertEqual([s['id'] for s in parent['sub_events']], [self.call_id])
+        self.assertIn('status', parent['sub_events'][0])
+        self.assertEqual(parent['sub_events'][0]['event_type'], 'CALL')
+        self.assertEqual(parent['sub_event_count'], 1)
+        self.assertIsNone(parent['parent_event'])
+
+        child = self._by_key('CALL1')
+        self.assertEqual(child['parent_event'], {'id': self.parent_id, 'key': 'ENONLY', 'name': 'English Event'})
+        self.assertEqual(child['sub_events'], [])
+        self.assertEqual(child['sub_event_count'], 0)
+
+    def test_events_list_includes_parent_and_count(self):
+        self._link(self.call_id, self.parent_id)
+        response = self.app.get(
+            'api/v1/events', headers=self.get_auth_header_for(self.user_email),
+            query_string={'language': 'en'})
+        by_id = {e['id']: e for e in json.loads(response.data)}
+        self.assertEqual(by_id[self.call_id]['parent_event']['id'], self.parent_id)
+        self.assertEqual(by_id[self.parent_id]['sub_event_count'], 1)
+        self.assertNotIn('sub_events', by_id[self.parent_id])
+
+    # Parent options
+
+    def test_parent_options_for_org_admin(self):
+        self._link(self.other_parent_id, None)
+        options = self._options(self.admin_email)
+        self.assertEqual({o['id'] for o in options}, {self.parent_id, self.other_parent_id})
+        by_id = {o['id']: o for o in options}
+        self.assertEqual(set(by_id[self.parent_id]), {'id', 'key', 'name', 'start_date'})
+        self.assertEqual(by_id[self.parent_id]['key'], 'ENONLY')
+        self.assertEqual(by_id[self.parent_id]['name'], 'English Event')
+        datetime.fromisoformat(by_id[self.parent_id]['start_date'])
+
+    def test_parent_options_excludes_calls_children_and_other_orgs(self):
+        self._link(self.other_parent_id, self.parent_id)
+        ids = {o['id'] for o in self._options(self.admin_email)}
+        self.assertEqual(ids, {self.parent_id})
+        self.assertNotIn(self.call_id, ids)
+        self.assertNotIn(self.other_org_event_id, ids)
+
+    def test_parent_options_only_events_user_administers(self):
+        self.assertEqual({o['id'] for o in self._options(self.both_admin_email)}, {self.parent_id})
+        self.assertEqual(self._options(self.call_admin_email), [])
+        self.assertEqual(self._options(self.user_email), [])
+
+    def test_parent_options_requires_auth(self):
+        response = self.app.get('api/v1/events/parent-options', query_string={'language': 'en'})
+        self.assertEqual(response.status_code, 401)

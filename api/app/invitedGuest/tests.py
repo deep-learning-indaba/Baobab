@@ -5,10 +5,11 @@ from datetime import datetime, timedelta
 from app import app, db, LOGGER
 from app.utils.testing import ApiTestCase
 from app.users.models import AppUser, PasswordReset, UserCategory, Country, UserComment
-from app.events.models import Event, EventRole
+from app.events.models import Event, EventRole, EventType
 from app.applicationModel.models import ApplicationForm
 from app.responses.models import Response
 from app.organisation.models import Organisation
+from app.invitedGuest.models import InvitedGuest
 from app.outbox.models import OutboxMessage
 
 
@@ -148,6 +149,46 @@ class InvitedGuestTest(ApiTestCase):
                          INVITED_GUEST['email'])
         self.assertEqual(data[1]['user']['email'],
                          INVITED_GUEST_2['email'])
+
+    def _add_call(self, key, parent_event_id=None):
+        call = self.add_event({'en': key}, {'en': key}, datetime.now(), datetime.now(), key,
+                              event_type=EventType.CALL)
+        call.parent_event_id = parent_event_id
+        db.session.commit()
+        call_id = call.id
+        admin = AppUser.query.filter_by(email='event_admin@ea.com').one()
+        db.session.add(EventRole('admin', admin.id, call_id))
+        db.session.commit()
+        return call_id
+
+    def test_create_invitedGuest_on_sub_event_rejected(self):
+        self.seed_static_data()
+        call_id = self._add_call('SUBCALL', self.event1_id)
+        response = self.app.post(
+            '/api/v1/invitedGuest', data=dict(INVITED_GUEST, event_id=call_id),
+            headers=self.adminHeaders)
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(InvitedGuest.query.count(), 0)
+
+    def test_create_invitedGuest_create_user_on_sub_event_rejected(self):
+        self.seed_static_data()
+        call_id = self._add_call('SUBCALL', self.event1_id)
+        response = self.app.post(
+            '/api/v1/invitedGuest/create', data=dict(USER_DATA, event_id=call_id),
+            headers=self.adminHeaders)
+        self.assertEqual(response.status_code, 400)
+        self.assertIsNone(AppUser.query.filter_by(email=USER_DATA['email']).first())
+        self.assertEqual(InvitedGuest.query.count(), 0)
+
+    def test_create_invitedGuest_on_main_event_and_unlinked_call(self):
+        self.seed_static_data()
+        call_id = self._add_call('SUBCALL', self.event1_id)
+        unlinked_id = self._add_call('LONECALL')
+        for event_id in (self.event1_id, unlinked_id):
+            response = self.app.post(
+                '/api/v1/invitedGuest', data=dict(INVITED_GUEST, event_id=event_id),
+                headers=self.adminHeaders)
+            self.assertEqual(response.status_code, 201)
 
 class InvitedGuestTagAPITest(ApiTestCase):
     def _seed_static_data(self):

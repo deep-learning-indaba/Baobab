@@ -30,6 +30,8 @@ from app.utils.errors import (
     DB_NOT_AVAILABLE,
     EVENT_NOT_FOUND,
     EVENT_GROUP_NOT_FOUND,
+    PARENT_EVENT_NOT_FOUND,
+    PARENT_EVENT_INVALID,
     EVENT_VENUE_MAP_INVALID_FILE,
     EVENT_STATS_NOT_AVAILABLE,
     EVENT_FEE_NOT_FOUND,
@@ -57,6 +59,7 @@ from app.email_template.service import queue_emails
 from app.events.repository import EventRepository as event_repository
 from app.organisation.models import Organisation
 from app.events.models import EventType
+from app.invitedGuest.models import InvitedGuest
 import app.events.status as event_status
 from app.reviews.repository import ReviewRepository as review_repository
 from app.reviews.repository import ReviewConfigurationRepository as review_config_repository
@@ -109,6 +112,40 @@ def _resolve_event_group(organisation_id):
     return True, group_id, None
 
 
+def _resolve_parent_event(event, event_type, organisation_id, current_user):
+    """Reads `parent_event_id` from the request body. Returns (present, parent_id,
+    error); `present` is False when the key is absent. `event` is None on create, and
+    `event_type` is the EventType the event has after this request."""
+    body = request.get_json(silent=True)
+    if not isinstance(body, dict) or 'parent_event_id' not in body:
+        return False, None, None
+    parent_id = body['parent_event_id']
+    if parent_id is None:
+        return True, None, None
+    if isinstance(parent_id, bool) or not isinstance(parent_id, int):
+        return True, None, PARENT_EVENT_NOT_FOUND
+    parent = event_repository.get_by_id(parent_id)
+    if parent is None or str(parent.organisation_id) != str(organisation_id):
+        return True, None, PARENT_EVENT_NOT_FOUND
+    if event is not None and parent.id == event.id:
+        return True, None, PARENT_EVENT_INVALID("An event can't be its own main event.")
+    if parent.event_type != EventType.EVENT:
+        return True, None, PARENT_EVENT_INVALID('Only events can have calls and awards under them.')
+    if parent.parent_event_id is not None:
+        return True, None, PARENT_EVENT_INVALID('The main event is itself part of another event.')
+    if event_type not in (EventType.CALL, EventType.AWARD):
+        return True, None, PARENT_EVENT_INVALID('Only calls and awards can be part of a main event.')
+    if event is not None:
+        if event.sub_events:
+            return True, None, PARENT_EVENT_INVALID('This event has calls or awards under it.')
+        if db.session.query(InvitedGuest).filter_by(event_id=event.id).count() > 0:
+            return True, None, PARENT_EVENT_INVALID(
+                "Remove this event's invited guests first; guests are managed on the main event.")
+    if not current_user.is_event_admin(parent.id):
+        return True, None, FORBIDDEN
+    return True, parent_id, None
+
+
 VENUE_MAP_FILE_ID_PATTERN = re.compile(r'^[0-9a-f]{32}$')
 VENUE_MAP_CONTENT_TYPES = {'image/png', 'image/jpeg', 'image/webp', 'image/gif', 'application/pdf'}
 
@@ -144,6 +181,22 @@ def _application_window(event):
     if event.application_open is not None and event.is_application_opening:
         return 'opening'
     return 'closed'
+
+
+def _parent_event_info(event, language):
+    parent = event.parent_event
+    if parent is None:
+        return None
+    return {
+        'id': parent.id,
+        'key': parent.key,
+        'name': parent.get_name(parent.resolve_language(language))
+    }
+
+
+def _upcoming_sub_events(event):
+    now = datetime.now()
+    return [child for child in event.sub_events if child.end_date is None or child.end_date >= now]
 
 
 def event_info(user_id, event, status, language):
@@ -199,7 +252,9 @@ def event_info(user_id, event, status, language):
         'event_group': _event_group_info(event, requested_language),
         'application_open_iso': event.application_open.isoformat() if event.application_open else None,
         'application_close_iso': event.application_close.isoformat() if event.application_close else None,
-        'application_window': _application_window(event)
+        'application_window': _application_window(event),
+        'parent_event': _parent_event_info(event, requested_language),
+        'sub_event_count': len(_upcoming_sub_events(event))
     }
 
 
@@ -232,6 +287,7 @@ event_fields = {
     'timezone': fields.String,
     'checkin_mode': fields.String,
     'event_group_id': fields.Integer(default=None),
+    'parent_event_id': fields.Integer(default=None),
     'venue_map_file_id': fields.String(default=None),
     'languages': fields.Raw(attribute=lambda event: event.effective_languages if isinstance(event, Event) else [])
 }
@@ -407,6 +463,8 @@ class EventAPI(EventMixin, restful.Resource):
         user_id = g.current_user["id"]
         current_user = user_repository.get_by_id(user_id)
         _, group_id, group_error = _resolve_event_group(args['organisation_id'])
+        parent_present, parent_id, parent_error = _resolve_parent_event(
+            None, EventType[args['event_type'].upper()], args['organisation_id'], current_user)
         if not current_user.is_admin:
             # Event creators must create the event in a group they create in, in their own organisation.
             if (group_error or group_id is None
@@ -456,6 +514,8 @@ class EventAPI(EventMixin, restful.Resource):
         
         if group_error:
             return group_error
+        if parent_error:
+            return parent_error
 
         if EventType[args['event_type'].upper()] == EventType.JOURNAL:
             event = make_journal_event(
@@ -507,6 +567,8 @@ class EventAPI(EventMixin, restful.Resource):
             )
 
         event.event_group_id = group_id
+        if parent_present:
+            event.parent_event_id = parent_id
         if venue_map_present:
             event.venue_map_file_id = venue_map_file_id
         event.add_event_role('admin', user_id)
@@ -566,6 +628,17 @@ class EventAPI(EventMixin, restful.Resource):
         if error:
             return error
 
+        new_event_type = EventType[args['event_type'].upper()]
+        parent_present, parent_id, parent_error = _resolve_parent_event(
+            event, new_event_type, args['organisation_id'], current_user)
+        if parent_error:
+            return parent_error
+        if not parent_present:
+            if event.parent_event_id is not None and new_event_type not in (EventType.CALL, EventType.AWARD):
+                return PARENT_EVENT_INVALID('Remove the main event before changing the type.')
+            if event.sub_events and new_event_type != EventType.EVENT:
+                return PARENT_EVENT_INVALID('This event has calls or awards under it.')
+
         venue_map_present, venue_map_file_id, venue_map_error = _resolve_venue_map_file_id()
         if venue_map_error:
             return venue_map_error
@@ -618,6 +691,8 @@ class EventAPI(EventMixin, restful.Resource):
             )
         if group_present:
             event.event_group_id = group_id
+        if parent_present:
+            event.parent_event_id = parent_id
         if venue_map_present:
             event.venue_map_file_id = venue_map_file_id
         db.session.commit()
@@ -843,7 +918,37 @@ class EventsByKeyAPI(EventsKeyMixin, restful.Resource):
             current_user.is_event_admin(event.id) or
             AttendanceRepository.is_confirmed_guest(event.id, user_id))
         info['venue_map_file_id'] = event.venue_map_file_id if can_see_venue_map else None
+        info['sub_events'] = [
+            event_info(user_id, child, event_status.get_event_status(child.id, user_id), language)
+            for child in _upcoming_sub_events(event)
+        ]
         return info, 200
+
+
+class EventParentOptionsAPI(restful.Resource):
+
+    @auth_required
+    def get(self):
+        user_id = g.current_user['id']
+        language = request.args['language']
+        current_user = user_repository.get_by_id(user_id)
+
+        candidates = (db.session.query(Event)
+                      .filter(Event.organisation_id == g.organisation.id,
+                              Event.event_type == EventType.EVENT,
+                              Event.parent_event_id.is_(None))
+                      .order_by(Event.start_date.desc())
+                      .all())
+        return [
+            {
+                'id': event.id,
+                'key': event.key,
+                'name': event.get_name(event.resolve_language(language)),
+                'start_date': event.start_date.isoformat()
+            }
+            for event in candidates
+            if current_user.is_event_admin(event.id)
+        ], 200
 
 
 class NotSubmittedReminderAPI(EventsMixin, restful.Resource):
