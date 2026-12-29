@@ -81,6 +81,13 @@ class Event(db.Model):
     # Blob id (in the default storage bucket) of the venue map file.
     venue_map_file_id = db.Column(db.String(64), nullable=True)
 
+    # A call or award listed under a main event. The API keeps the hierarchy one
+    # level deep: only EVENTs are parents and only CALLs and AWARDs are children.
+    parent_event_id = db.Column(
+        db.Integer(),
+        db.ForeignKey('event.id', name='event_parent_event_id_fkey', ondelete='SET NULL'),
+        nullable=True, index=True)
+
     organisation = db.relationship('Organisation', foreign_keys=[organisation_id])
     event_group = db.relationship('EventGroup', back_populates='events', foreign_keys=[event_group_id])
     survey_form = db.relationship('Form', foreign_keys=[survey_form_id])
@@ -89,6 +96,10 @@ class Event(db.Model):
     event_roles = db.relationship('EventRole')
     event_translations = db.relationship('EventTranslation', lazy='dynamic')
     event_fees = db.relationship('EventFee')
+    parent_event = db.relationship('Event', remote_side=[id], foreign_keys=[parent_event_id],
+                                   back_populates='sub_events')
+    sub_events = db.relationship('Event', foreign_keys=[parent_event_id],
+                                 back_populates='parent_event', order_by='Event.id')
 
     def __init__(
         self,
