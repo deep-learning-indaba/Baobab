@@ -167,7 +167,7 @@ It goes in `api/app/events/api.py` as `EventParentOptionsAPI` and is registered 
 
 1. In `groupUpcoming`, after sorting, split the items. An item whose `parent_event` is set **and** whose parent is also in the list becomes a child of that parent (`parent.subEvents`, in the sorted order). Every other item stays top-level, including a sub-event whose parent isn't in the list because the parent has ended.
 2. Grouping by `event_group` applies only to top-level items. A nested sub-event appears wherever its parent appears, whatever its own group is.
-3. `UpcomingEventCard`: when `event.subEvents` is non-empty, it adds a bordered list under the card body. The heading is "Calls and awards" (`t('Calls and awards')`), followed by one `SubEventRow` each. If there are more than 4, it shows the first 4 and a "View all {{count}}" link to `/<parent key>`.
+3. `UpcomingEventCard`: when `event.subEvents` is non-empty, it adds a bordered list under the card body. The heading is "Calls and awards" (`t('Calls and awards')`), followed by one `SubEventRow` for every sub-event. There is no limit and no "View all" link.
 4. `hasOpenOpportunities` and the empty state count top-level items and sub-events alike, so they don't change.
 
 **Event home page (`EventHome.js` `EventInfo`).**
@@ -188,7 +188,7 @@ It goes in `api/app/events/api.py` as `EventParentOptionsAPI` and is registered 
 
 ### i18n, accessibility and edge cases
 
-- New `en`/`fr` keys: "Calls and awards", "Main event", "None" (check whether it exists), "Part of {{name}}", "View all {{count}}", the help text above, "This event has calls or awards under it.", "Guests for this {{type}} are managed on the main event.", "Go to the main event's guest list".
+- New `en`/`fr` keys: "Calls and awards", "Main event", "None" (check whether it exists), "Part of {{name}}", the help text above, "This event has calls or awards under it.", "Guests for this {{type}} are managed on the main event.", "Go to the main event's guest list".
 - `SubEventRow` is a list item (`<ul>`/`<li>`), so screen readers announce the count. The window icons stay `aria-hidden`.
 - The parent's languages differ from the child's: each row uses its own `content_language` in `lang=`, as the cards do now.
 - The parent has ended but a sub-event is still open: the sub-event shows as an ordinary card (step 1 above), and its "Part of" link still works.
@@ -209,6 +209,8 @@ It goes in `api/app/events/api.py` as `EventParentOptionsAPI` and is registered 
 
 ## 5. Open questions
 
+Answered by the maintainer on the design PR: 1 A, 2 A, 3 A but with every sub-event shown as a row (no limit of 4, no "View all"), 4 A. The sections above reflect these answers.
+
 1. **How should this relate to event groups (#1469)?** Both reduce clutter on the home page.
    - A: Keep both. Groups are headings ("Deep Learning Indaba 2027", "IndabaX 2027"), and a main event's calls nest inside its card under its heading. No migration of existing groups.
    - B: Replace groups with the hierarchy and remove the group pages. This is less to maintain, but it loses headings for events that have no main event (IndabaX events, standalone programmes).
@@ -220,7 +222,7 @@ It goes in `api/app/events/api.py` as `EventParentOptionsAPI` and is registered 
    - Recommendation: A. It does what the issue asks without changing how awards work today, and B can follow once attendee consolidation is designed.
 
 3. **How should sub-events show on the home page?**
-   - A: Compact rows inside the main event's card (up to 4, then "View all"), so open calls are visible without a click.
+   - A: Compact rows inside the main event's card (all of them; see the answer above), so open calls are visible without a click.
    - B: The main event's card only shows "3 open calls" and links to the main event's page, where they're listed.
    - Recommendation: A. Calls with deadlines are what people come for, and hiding them one click away risks missed applications.
 
@@ -326,5 +328,4 @@ None of these depend on email delivery, Google Docs or Stripe.
 
 ## Noticed, not in scope
 
-- `InvitedGuestAPI.post` and `CreateUser.post` (`api/app/invitedGuest/api.py` L96, L195) are only `@auth_required`. Any signed-in user can add an invited guest to any event, and that sends the invitation email. This should be a separate bug fix. This design adds a sub-event check but doesn't change who may call these endpoints.
 - `InvitedGuestAPI.delete` reads `invited_guest.role` before checking that `invited_guest` exists (L150).
