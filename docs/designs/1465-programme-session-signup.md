@@ -320,7 +320,7 @@ A user who stops being a confirmed guest keeps their sign-ups (editors see them 
 
 ## 6. Implementation plan
 
-### Task 1: Model, migration, `GROUP_EDITORS` predicate hook
+### Task 1: Model and migration
 
 - **Depends on:** none
 - **Files:** `api/app/programme/models.py`, `api/migrations/versions/<rev>_programme_session_signup.py`
