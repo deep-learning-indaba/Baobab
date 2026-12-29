@@ -204,6 +204,8 @@ export function loadFormFromApi(apiData, languages) {
     description: apiData.description || {},
     is_active: apiData.is_active,
     is_open: apiData.is_open,
+    test_mode: !!apiData.test_mode,
+    test_response_count: apiData.test_response_count || 0,
     multiple_responses: apiData.multiple_responses,
     // Without these, the settings panel would show defaults instead of what was
     // saved: a form with allow_edits=false would display the toggle as on, and

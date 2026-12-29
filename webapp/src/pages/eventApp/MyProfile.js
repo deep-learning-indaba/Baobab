@@ -181,7 +181,11 @@ function MyProfile(props) {
     };
     profileService.updateMyProfile(payload).then(function(result) {
       setIsSaving(false);
-      if (result.error) {
+      if (result.code === 'public_not_allowed') {
+        setError(t('Only organisers can show their profile on the public organisers list.'));
+        setVisibility(profile.visibility || 'community');
+        setProfile(function(prev) { return { ...prev, can_be_public: false }; });
+      } else if (result.error) {
         setError(result.error);
       } else {
         // Keep the photo fields from state: an upload may have finished while the save was in flight.
@@ -192,7 +196,7 @@ function MyProfile(props) {
         setTimeout(function() { setSaveSuccess(false); }, 3000);
       }
     });
-  }, [eventId, headline, about, pronouns, namePronunciation, city, country, affiliation, visibility, selectedInterests, links]);
+  }, [eventId, headline, about, pronouns, namePronunciation, city, country, affiliation, visibility, selectedInterests, links, profile, t]);
 
   if (isLoading) {
     return (
@@ -416,18 +420,45 @@ function MyProfile(props) {
           </div>
         </div>
 
-        <div className="flex items-center gap-3">
-          <input
-            id="visibility-toggle"
-            type="checkbox"
-            className="rounded"
-            checked={visibility === 'community'}
-            onChange={function(e) { setVisibility(e.target.checked ? 'community' : 'hidden'); }}
-          />
-          <label htmlFor="visibility-toggle" className="text-sm text-foreground">
-            {t('Show my profile to other attendees')}
+        <fieldset className="space-y-2">
+          <legend className="block text-sm font-medium text-foreground mb-1">{t('Who can see my profile')}</legend>
+          <label className="flex items-center gap-2 text-sm text-foreground">
+            <input
+              type="radio"
+              name="profile-visibility"
+              checked={visibility === 'hidden'}
+              onChange={function() { setVisibility('hidden'); }}
+            />
+            {t('Hidden')}
           </label>
-        </div>
+          <label className="flex items-center gap-2 text-sm text-foreground">
+            <input
+              type="radio"
+              name="profile-visibility"
+              checked={visibility === 'community'}
+              onChange={function() { setVisibility('community'); }}
+            />
+            {t('Other attendees')}
+          </label>
+          {profile && profile.can_be_public && (
+            <label className="flex items-start gap-2 text-sm text-foreground">
+              <input
+                type="radio"
+                name="profile-visibility"
+                className="mt-1"
+                checked={visibility === 'public'}
+                onChange={function() { setVisibility('public'); }}
+                aria-describedby="profile-visibility-public-hint"
+              />
+              <span>
+                {t('Other attendees and the public organisers list')}
+                <span id="profile-visibility-public-hint" className="block text-foreground/60">
+                  {t('Your photo, pronouns, affiliation, country and LinkedIn are added to the public list of organisers.')}
+                </span>
+              </span>
+            </label>
+          )}
+        </fieldset>
       </div>
 
       {error && <div className="alert alert-danger">{error}</div>}

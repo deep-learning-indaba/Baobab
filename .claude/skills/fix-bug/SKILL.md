@@ -12,7 +12,7 @@ Read `.claude/agent-workflow.md` first; its labels, branch naming, budget and sa
 
 1. `gh issue view $ARGUMENTS --comments`. Note the reported behaviour, the expected behaviour, the page or endpoint, the user role, and any event or form it happened on.
 2. Add the `claude:in-progress` label.
-3. Find the code involved. Trace from the page in `webapp/src/pages/` through its service in `webapp/src/services/` to the endpoint in `api/app/`. Read the code before forming a theory.
+3. Find the code involved. Trace from the page in `webapp/src/pages/` through its service in `webapp/src/services/` to the endpoint in `api/app/`.
 4. If the report is too vague to say what "fixed" means, ask (see "Headless vs interactive" in the workflow doc) and stop.
 
 ## 2. Reproduce, before changing any code
@@ -29,8 +29,7 @@ If you can't reproduce the bug, don't fix it blind. Report what you tried, what 
 
 1. Create the branch `claude/bug-<issue>-<slug>` from `develop`.
 2. Make the smallest change that fixes the root cause. If the cause is in shared code, check the other callers with grep; the fix must not break them.
-3. Follow `.claude/CLAUDE.md`: i18n for any new UI text (en and fr), comment conventions, and CRLF line endings preserved on files that use them.
-4. Up to 3 attempts (see Budget in the workflow doc).
+3. Up to 3 attempts (see Budget in the workflow doc).
 
 ## 4. Verify
 

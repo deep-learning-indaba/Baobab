@@ -1,6 +1,6 @@
 # Define custom error messages here
 
-EMAIL_IN_USE = ({'message': 'User with that email already exists'}, 409)
+EMAIL_IN_USE = ({'message': 'An account with this email address already exists. Please log in or reset your password.'}, 409)
 UNAUTHORIZED = (
     {'message': 'Authentication is required to access this resource', 'type': 'UNAUTHORIZED'}, 401)
 BAD_CREDENTIALS = (
@@ -53,6 +53,18 @@ INVITED_GUEST_FOR_EVENT_EXISTS = (
     {'message': 'Invited guest already exists for this event.'}, 409)
 INVITED_GUEST_NOT_FOUND = (
     {'message': 'No invited guest exists with that email'}, 404)
+INVITATION_NOT_FOUND = (
+    {'message': 'No invitation exists for that link.'}, 404)
+INVITATION_EXPIRED = (
+    {'message': 'This invitation has expired.'}, 410)
+INVITATION_REJECTED = (
+    {'message': 'This invitation was declined.'}, 409)
+INVITATION_NOT_REJECTED = (
+    {'message': 'Only a declined invitation can be reset.'}, 409)
+INVITATION_ACCOUNT_SETUP_INVALID = (
+    {'message': 'First name, last name, password and agreement to the privacy policy are required.'}, 400)
+INVITATION_NOTE_TOO_LONG = (
+    {'message': 'The note must be at most 1000 characters.'}, 400)
 VERIFY_EMAIL_INVITED_GUEST = (
     {'message': 'Unable to verify email of invited guest.'}, 500)
 
@@ -212,10 +224,42 @@ EMAIL_CONTENT_UNAVAILABLE = ({'message': 'This email cannot be resent: its conte
 
 # Event groups
 EVENT_GROUP_NOT_FOUND = ({'message': 'No event group exists with that ID.'}, 404)
+EVENT_GROUP_CREATOR_NOT_FOUND = ({'message': 'This user is not an event creator for this group.'}, 404)
 
 
 def EVENT_GROUP_INVALID(message):
     return {'message': message}, 400
 
-
 EVENT_VENUE_MAP_INVALID_FILE = ({'message': 'The venue map must be a PDF, PNG, JPEG, WebP or GIF file.'}, 400)
+
+
+# Organisers. Each error has a stable `code` that the page translates; `message` is the English fallback.
+ORGANISER_COMMITTEE_NOT_FOUND = (
+    {'message': 'No committee exists with that ID.', 'code': 'committee_not_found'}, 404)
+ORGANISER_ROLE_NOT_FOUND = ({'message': 'No organiser role exists with that ID.', 'code': 'role_not_found'}, 404)
+ORGANISER_NOT_FOUND = ({'message': 'No organiser exists with that ID.', 'code': 'organiser_not_found'}, 404)
+ORGANISER_MEMBERSHIP_NOT_FOUND = (
+    {'message': 'No committee membership exists with that ID.', 'code': 'membership_not_found'}, 404)
+ORGANISER_ALREADY_MEMBER = (
+    {'message': 'This person is already a member of that committee.', 'code': 'already_member'}, 409)
+ORGANISER_ACCOUNT_NOT_ELIGIBLE = ({'message': 'That account cannot be linked: it must belong to this '
+                                              'organisation, be active and have a verified email.',
+                                   'code': 'account_not_eligible'}, 400)
+ORGANISER_ROLE_IN_USE = (
+    {'message': 'This role is assigned to at least one committee member.', 'code': 'role_in_use'}, 409)
+ORGANISER_COMMITTEE_HAS_SUBCOMMITTEES = (
+    {'message': 'Remove or move the sub-committees first.', 'code': 'committee_has_subcommittees'}, 409)
+
+
+def ORGANISER_ACCOUNT_ALREADY_LINKED(organiser_id, name):
+    return {'message': 'That account is already linked to someone else on this event.',
+            'code': 'account_already_linked', 'organiser_id': organiser_id, 'name': name}, 409
+
+
+def ORGANISERS_INVALID(code, message, field=None, **params):
+    """A 400 with a stable `code`, the `field` it is about if any, and the values its message uses."""
+    body = {'message': message, 'code': code}
+    if field is not None:
+        body['field'] = field
+    body.update(params)
+    return body, 400

@@ -106,6 +106,12 @@ def set_active_review_stage(event_id, stage):
     return selected
 
 
+def exclude_test(query):
+    """`query` without test responses. Use it wherever responses stand for real
+    people (counts, candidates, recipients)."""
+    return query.filter(FormResponse.is_test == False)  # noqa: E712
+
+
 def get_submitted_response(form, user_id):
     """The user's latest submitted, non-withdrawn response to `form`."""
     return (db.session.query(FormResponse)

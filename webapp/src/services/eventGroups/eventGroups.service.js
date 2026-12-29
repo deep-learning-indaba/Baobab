@@ -10,7 +10,10 @@ export const eventGroupService = {
   deleteGroup,
   reorderGroups,
   getOrganisationEvents,
-  assignEvent
+  assignEvent,
+  getCreators,
+  addCreator,
+  removeCreator
 };
 
 function request(promise) {
@@ -60,6 +63,20 @@ export function getOrganisationEvents(language) {
 export function assignEvent(eventId, groupId) {
   return request(
     axios.put(baseUrl + `/api/v1/event-groups/events/${eventId}`, { event_group_id: groupId }, { headers: authHeader() }));
+}
+
+export function getCreators(groupId) {
+  return request(axios.get(baseUrl + `/api/v1/event-groups/${groupId}/creators`, { headers: authHeader() }));
+}
+
+export function addCreator(groupId, email) {
+  return request(
+    axios.post(baseUrl + `/api/v1/event-groups/${groupId}/creators`, { email }, { headers: authHeader() }));
+}
+
+export function removeCreator(groupId, userId) {
+  return request(
+    axios.delete(baseUrl + `/api/v1/event-groups/${groupId}/creators/${userId}`, { headers: authHeader() }));
 }
 
 // Name in `language`, falling back to the first non-empty name.

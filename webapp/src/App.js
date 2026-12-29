@@ -16,6 +16,7 @@ import InstallBanner from "./components/InstallBanner";
 import { InstallProvider } from "./context/InstallContext";
 import ViewFile from "./components/ViewFile";
 import Reference from "./pages/references";
+import GuestInvitation from "./pages/guestInvitation";
 import CookieConsent from "react-cookie-consent";
 import ResponseList from './pages/ResponseList/ResponseList';
 import { AdminMenu } from './utils/adminMenu';
@@ -258,6 +259,7 @@ class AppComponent extends Component {
                   render={props => (
                     <EventConfig
                       {...props}
+                      user={this.state.user}
                       loggedIn={this.refreshUser}
                       organisation={this.props.organisation}
                     />
@@ -299,6 +301,13 @@ class AppComponent extends Component {
                 <Route exact path="/file/:filename" component={ViewFile} />
                 <PrivateRoute exact path="/profile" component={Profile} />
                 <Route exact path="/reference/:token" component={Reference} />
+                <Route
+                  exact
+                  path="/invitation/:token"
+                  render={props => (
+                    <GuestInvitation {...props} loggedIn={this.refreshUser} organisation={this.props.organisation} />
+                  )}
+                />
                 <PrivateRoute exact path="/payment/:invoiceId" component={Payment} />
                 <Route exact path="/payment-success" component={Success} />
                 <Route exact path="/payment-cancel" component={Failed} />

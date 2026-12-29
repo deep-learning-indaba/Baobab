@@ -2616,6 +2616,84 @@ class EventGroupEndpointsTest(EventPayloadTestCase):
         self.assertEqual(Event.query.count(), before)
 
 
+class EventCreatorCreateEventTest(EventPayloadTestCase):
+    """POST/PUT /api/v1/event as an event creator of an event group."""
+
+    def setUp(self):
+        super().setUp()
+        self.seed_static_data()
+        self.add_organisation(name='Other Org', domain='other')
+        self.own_group_id = self.add_event_group({'en': 'Own'}, 1).id
+        self.second_group_id = self.add_event_group({'en': 'Second'}, 1).id
+        self.other_group_id = self.add_event_group({'en': 'Other'}, 2).id
+        creator = self.add_user('creator@org.com')
+        self.creator_id = creator.id
+        self.creator_email = creator.email
+        self.add_event_group_role(self.creator_id, self.own_group_id)
+        self.event_count = Event.query.count()
+
+    def _payload(self, key, **extra):
+        payload = self._event_payload(key, {'en': 'E'}, {'en': 'D'}, languages=['en'])
+        payload.update(extra)
+        return payload
+
+    def _creator_request(self, method, payload, email=None):
+        return getattr(self.app, method)(
+            'api/v1/event', headers=self.get_auth_header_for(email or self.creator_email),
+            data=json.dumps(payload), content_type='application/json')
+
+    def _assert_forbidden_and_nothing_created(self, payload, email=None):
+        response = self._creator_request('post', payload, email)
+        self.assertEqual(response.status_code, 403)
+        self.assertEqual(Event.query.count(), self.event_count)
+
+    def test_creator_creates_event_in_own_group(self):
+        response = self._creator_request('post', self._payload('CRE1', event_group_id=self.own_group_id))
+        self.assertEqual(response.status_code, 201)
+        data = json.loads(response.data)
+        self.assertEqual(data['event_group_id'], self.own_group_id)
+        role = EventRole.query.filter_by(event_id=data['id'], user_id=self.creator_id).first()
+        self.assertIsNotNone(role)
+        self.assertEqual(role.role, 'admin')
+
+    def test_creator_can_edit_created_event(self):
+        response = self._creator_request('post', self._payload('CRE2', event_group_id=self.own_group_id))
+        event_id = json.loads(response.data)['id']
+        payload = self._payload('CRE2', event_group_id=self.own_group_id, url='changed.com')
+        payload['id'] = event_id
+        response = self._creator_request('put', payload)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(json.loads(response.data)['url'], 'changed.com')
+
+    def test_creator_forbidden_without_group(self):
+        self._assert_forbidden_and_nothing_created(self._payload('CRE3'))
+
+    def test_creator_forbidden_with_null_group(self):
+        self._assert_forbidden_and_nothing_created(self._payload('CRE4', event_group_id=None))
+
+    def test_creator_forbidden_in_group_not_theirs(self):
+        self._assert_forbidden_and_nothing_created(
+            self._payload('CRE5', event_group_id=self.second_group_id))
+
+    def test_creator_forbidden_in_other_organisation_group(self):
+        self._assert_forbidden_and_nothing_created(
+            self._payload('CRE6', event_group_id=self.other_group_id))
+
+    def test_creator_forbidden_with_other_organisation_id(self):
+        self._assert_forbidden_and_nothing_created(
+            self._payload('CRE7', event_group_id=self.other_group_id, organisation_id=2))
+
+    def test_user_without_creator_role_forbidden(self):
+        self._assert_forbidden_and_nothing_created(
+            self._payload('CRE8', event_group_id=self.own_group_id), email=self.user_email)
+
+    def test_org_admin_creates_with_and_without_group(self):
+        response = self._post(self._payload('CRE9', event_group_id=self.second_group_id))
+        self.assertEqual(response.status_code, 201)
+        response = self._post(self._payload('CRE10'))
+        self.assertEqual(response.status_code, 201)
+
+
 class ApplicationWindowTest(ApiTestCase):
     """application_window and the application ISO dates on GET /api/v1/events."""
 

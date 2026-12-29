@@ -18,6 +18,7 @@ from app.users.mixins import (AuthenticateMixin, PrivacyPolicyMixin,
                               UserProfileMixin, EventAttendeeMixin)
 from app.users.models import AppUser, PasswordReset, UserComment
 from app.users.repository import UserRepository as user_repository
+from app.invitedGuest.repository import InvitedGuestRepository as invited_guest_repository
 from app.utils import errors, misc
 from app.utils.auth import admin_required, auth_required, generate_token, get_user_from_request
 from app.email_template.service import queue_email
@@ -63,7 +64,9 @@ def user_info(user, roles):
         'title': user.user_title,
         'is_admin': user.is_admin,
         'primary_language': user.user_primaryLanguage,
-        'roles': [{'event_id': event_role.event_id, 'role': event_role.role} for event_role in roles]
+        'roles': [{'event_id': event_role.event_id, 'role': event_role.role} for event_role in roles],
+        'event_group_roles': [{'event_group_id': group_role.event_group_id, 'role': group_role.role}
+                              for group_role in user.event_group_roles]
     }
 
 
@@ -102,6 +105,10 @@ class UserAPI(SignupMixin, restful.Resource):
 
         LOGGER.info("Registering email: {}".format(email))
 
+        if user_repository.get_by_email(email, g.organisation.id) is not None:
+            LOGGER.info("email: {} already in use".format(email))
+            return EMAIL_IN_USE
+
         user = AppUser(
             email=email,
             firstname=firstname,
@@ -116,6 +123,7 @@ class UserAPI(SignupMixin, restful.Resource):
         try:
             db.session.commit()
         except IntegrityError:
+            db.session.rollback()
             LOGGER.error("email: {} already in use".format(email))
             return EMAIL_IN_USE
 
@@ -390,6 +398,7 @@ class PasswordResetConfirmAPI(restful.Resource):
             return RESET_PASSWORD_CODE_EXPIRED
 
         password_reset.user.set_password(args['password'])
+        invited_guest_repository.clear_account_setup_for_user(password_reset.user.id)
         db.session.delete(password_reset)
         db.session.commit()
 

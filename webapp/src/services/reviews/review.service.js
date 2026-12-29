@@ -563,7 +563,7 @@ function getFormReviewAssignments(reviewFormId, eventId) {
     });
 }
 
-function assignFormReviews(reviewFormId, eventId, reviewerUserEmail, numReviews, tagIds) {
+function assignFormReviews(reviewFormId, eventId, reviewerUserEmail, numReviews, tagIds, test = false) {
   return axios
     .post(
       baseUrl + '/api/v1/forms/' + reviewFormId + '/review-assignments?event_id=' + eventId,
@@ -571,7 +571,8 @@ function assignFormReviews(reviewFormId, eventId, reviewerUserEmail, numReviews,
         reviewer_user_email: reviewerUserEmail,
         num_reviews: numReviews,
         event_id: eventId,
-        tag_ids: tagIds || []
+        tag_ids: tagIds || [],
+        test: !!test
       },
       { headers: authHeader() }
     )

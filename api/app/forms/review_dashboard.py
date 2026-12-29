@@ -73,7 +73,7 @@ class ReviewDashboard:
         self._question_types = {q.id: q.type for q in review_form.questions}
         self._weights = {q.id: (q.settings or {}).get('weight') or 0 for q in review_form.questions}
 
-        self._reviews = (db.session.query(FormResponse)
+        self._reviews = (form_system.exclude_test(db.session.query(FormResponse))
                          .options(selectinload(FormResponse.answers), joinedload(FormResponse.user))
                          .filter(FormResponse.form_id == review_form.id,
                                  FormResponse.is_withdrawn == False)  # noqa: E712
@@ -82,7 +82,8 @@ class ReviewDashboard:
 
         submitted_ids = []
         if review_form.linked_form_id:
-            submitted_ids = [row[0] for row in db.session.query(FormResponse.id).filter(
+            submitted_ids = [row[0] for row in form_system.exclude_test(
+                db.session.query(FormResponse.id)).filter(
                 FormResponse.form_id == review_form.linked_form_id,
                 FormResponse.is_submitted == True,  # noqa: E712
                 FormResponse.is_withdrawn == False,  # noqa: E712

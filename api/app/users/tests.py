@@ -14,6 +14,7 @@ from app.utils.errors import POLICY_ALREADY_AGREED, POLICY_NOT_AGREED
 from app.utils.testing import ApiTestCase
 from app.outbox.models import OutboxMessage
 from mock import patch
+from sqlalchemy import func
 
 USER_DATA = {
         'email': 'something@email.com',
@@ -78,6 +79,21 @@ class UserApiTest(ApiTestCase):
 
         response = self.app.post('/api/v1/user', data=USER_DATA)
         assert response.status_code == 409
+
+    def test_duplicate_registration_different_case(self):
+        self.seed_static_data()
+        response = self.app.post('/api/v1/user', data=USER_DATA)
+        assert response.status_code == 201
+
+        user_data = copy.deepcopy(USER_DATA)
+        user_data['email'] = USER_DATA['email'].upper()
+        response = self.app.post('/api/v1/user', data=user_data)
+        assert response.status_code == 409
+
+        data = json.loads(response.data)
+        assert 'already exists' in data['message']
+        assert AppUser.query.filter(
+            func.lower(AppUser.email) == USER_DATA['email']).count() == 1
 
     def test_policy_not_agreed(self):
         self.seed_static_data()
@@ -262,6 +278,29 @@ class UserApiTest(ApiTestCase):
             {'event_id': self.event1_id, 'role': 'admin'},
             {'event_id': self.event2_id, 'role': 'reviewer'},
         ])
+
+    def test_authentication_and_refresh_include_event_group_roles(self):
+        self.seed_static_data()
+        response = self.app.post('/api/v1/user', data=USER_DATA)
+        user_id = json.loads(response.data)['id']
+        user = db.session.query(AppUser).filter(AppUser.id == user_id).first()
+        self.app.get('/api/v1/verify-email?token=' + user.verify_token)
+
+        response = self.app.post('/api/v1/authenticate', data=AUTH_DATA)
+        data = json.loads(response.data)
+        self.assertEqual(data['event_group_roles'], [])
+        headers = {'Authorization': data['token']}
+        response = self.app.get('/api/v1/authenticationrefresh', headers=headers)
+        self.assertEqual(json.loads(response.data)['event_group_roles'], [])
+
+        group_id = self.add_event_group({'en': 'Group'}).id
+        self.add_event_group_role(user_id, group_id)
+        expected = [{'event_group_id': group_id, 'role': 'event-creator'}]
+
+        response = self.app.post('/api/v1/authenticate', data=AUTH_DATA)
+        self.assertEqual(json.loads(response.data)['event_group_roles'], expected)
+        response = self.app.get('/api/v1/authenticationrefresh', headers=headers)
+        self.assertEqual(json.loads(response.data)['event_group_roles'], expected)
 
     def test_password_reset_user_does_not_exist(self):
         response = self.app.post('/api/v1/password-reset/request', data={
@@ -1120,3 +1159,36 @@ class EventAttendeeAPITest(ApiTestCase):
             data={'event_id': 1}
         )
         self.assertEqual(response.status_code, 200)
+
+
+class FormTesterRoleTest(ApiTestCase):
+
+    def setUp(self):
+        super().setUp()
+        self.event_id = self.add_event(key='TESTERS').id
+        self.other_event_id = self.add_event(key='OTHERTESTERS').id
+        self.user_ids = {}
+        for role in ('form-tester', 'admin', 'reviewer', 'form-viewer', None):
+            email = '{}@test.com'.format(role or 'norole')
+            user = self.add_user(email)
+            if role:
+                self.add_event_role(role, user.id, self.event_id)
+            self.user_ids[role] = user.id
+        self.user_ids['site'] = self.add_user('site@test.com', is_admin=True).id
+
+    def is_tester(self, key, event_id=None):
+        user = db.session.query(AppUser).get(self.user_ids[key])
+        return user.is_form_tester(event_id or self.event_id)
+
+    def test_form_tester_role_admin_and_site_admin_are_testers(self):
+        for key in ('form-tester', 'admin', 'site'):
+            self.assertTrue(self.is_tester(key), key)
+
+    def test_other_roles_and_no_role_are_not_testers(self):
+        for key in ('reviewer', 'form-viewer', None):
+            self.assertFalse(self.is_tester(key), key)
+
+    def test_role_is_scoped_to_its_event(self):
+        self.assertFalse(self.is_tester('form-tester', self.other_event_id))
+        self.assertFalse(self.is_tester('admin', self.other_event_id))
+        self.assertTrue(self.is_tester('site', self.other_event_id))

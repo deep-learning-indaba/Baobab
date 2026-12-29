@@ -159,6 +159,16 @@ class UserLookupApiTest(ApiTestCase):
         response = self._lookup('ada@example.com', headers=self.admin_headers)
         self.assertEqual(response.status_code, 200)
 
+    def test_form_tester_can_look_up_while_form_in_testing(self):
+        form = db.session.query(Form).get(self.form_id)
+        form.is_open = False
+        form.test_mode = True
+        form.visibility_expression = {'tag': 'vip'}
+        db.session.commit()
+        self.assertEqual(self._lookup('ada@example.com').status_code, 403)
+        self.add_event_role('form-tester', self.caller_id, self.event_id)
+        self.assertEqual(self._lookup('ada@example.com').status_code, 200)
+
     def test_form_not_visible_to_caller(self):
         form = db.session.query(Form).get(self.form_id)
         form.visibility_expression = {'tag': 'vip'}

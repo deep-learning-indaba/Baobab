@@ -1,4 +1,4 @@
-"""Exact-email lookup of accounts for `user-lookup` questions."""
+"""Account lookup by exact email, shared by `user-lookup` questions and the organisers editor."""
 import json
 from datetime import datetime, timedelta
 
@@ -13,16 +13,33 @@ USER_LOOKUP_LIMIT = 60
 USER_LOOKUP_WINDOW_SECONDS = 3600
 
 
+def linkable_users_query(organisation_id):
+    """Accounts a lookup may return: same organisation, active, not deleted, verified email.
+
+    Requiring a verified email stops someone being matched to an account that was registered
+    with their address by someone else and never confirmed.
+    """
+    return AppUser.query.filter(
+        AppUser.organisation_id == organisation_id,
+        AppUser.active.is_(True),
+        AppUser.is_deleted.is_(False),
+        AppUser.verified_email.is_(True))
+
+
+def is_linkable_user(user, organisation_id):
+    """The same rule as `linkable_users_query`, for one account already loaded."""
+    return bool(user is not None and user.organisation_id == organisation_id and user.active
+                and not user.is_deleted and user.verified_email)
+
+
 def resolve_lookup_user(email, organisation_id):
     """The account whose email exactly equals `email` (case-insensitive, trimmed)
     in the organisation, or None. Deleted, inactive and unverified accounts
     never match, so callers can't tell them apart from a missing account."""
-    if not isinstance(email, str):
+    if not isinstance(email, str) or not email.strip():
         return None
     user = user_repository.get_by_email(email.strip(), organisation_id)
-    if user is None or user.is_deleted or not user.active or not user.verified_email:
-        return None
-    return user
+    return user if is_linkable_user(user, organisation_id) else None
 
 
 def _parse_entries(value):

@@ -18,7 +18,9 @@ class EventStatus():
                  outcome_status=None,
                  offer_status=None,
                  registration_status=None,
-                 survey_status=None):
+                 survey_status=None,
+                 invited_guest_status=None,
+                 open_offer_status=None):
         if invited_guest is None and registration_status is not None and offer_status is None:
             raise ValueError('Non-invited guest must have an offer to have a registration status')
 
@@ -26,6 +28,10 @@ class EventStatus():
             raise ValueError('User must have applied to have an outcome')
 
         self.invited_guest=invited_guest
+        self.invited_guest_status = invited_guest_status
+        # 'pending' or 'accepted' when the user holds an offer they could still decline, else None.
+        self.open_offer_status = open_offer_status
+        self.has_open_offer = open_offer_status is not None
         self.application_status = application_status
         self.registration_status=registration_status
         self.offer_status=offer_status
@@ -98,12 +104,20 @@ def _new_registration_status(event_id, user_id, invited_guest=None, offer=None):
     return 'Not Confirmed'
 
 
+def _open_offer_status(event_id, user_id):
+    offer = offer_repository.get_open_for_user_and_event(user_id, event_id)
+    if offer is None:
+        return None
+    return 'accepted' if offer.candidate_response else 'pending'
+
+
 def get_event_status(event_id, user_id):
     survey_status = _get_survey_status(event_id, user_id)
     uses_new_forms = form_system.event_uses_new_forms(event_id)
 
     invited_guest = invited_guest_repository.get_for_event_and_user(event_id, user_id)
-    if invited_guest:
+    invited_guest_status = invited_guest.status.value if invited_guest else None
+    if invited_guest and invited_guest.is_active:
         if uses_new_forms:
             registration_status = _new_registration_status(event_id, user_id, invited_guest=invited_guest)
         else:
@@ -112,8 +126,11 @@ def get_event_status(event_id, user_id):
         # If they're an invited guest, we don't bother with whether they applied or not
         return EventStatus(invited_guest=invited_guest.role,
                            registration_status=registration_status,
-                           survey_status=survey_status)
+                           survey_status=survey_status,
+                           invited_guest_status=invited_guest_status,
+                           open_offer_status=_open_offer_status(event_id, user_id))
 
+    # A declined guest carries on through the application and offer path.
     if uses_new_forms:
         app_form = form_system.get_application_form(event_id)
         response = _latest_form_response(app_form, user_id) if app_form else None
@@ -151,4 +168,6 @@ def get_event_status(event_id, user_id):
                        outcome_status=outcome_status,
                        offer_status=offer_status,
                        registration_status=registration_status,
-                       survey_status=survey_status)
+                       survey_status=survey_status,
+                       invited_guest_status=invited_guest_status,
+                       open_offer_status=_open_offer_status(event_id, user_id))

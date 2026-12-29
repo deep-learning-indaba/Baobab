@@ -136,3 +136,31 @@ span.not-found {
     transition: 300ms;
     cursor: pointer;
 }
+.invitedguest-response-badge {
+    display: inline-block;
+    padding: 2px 10px;
+    border-radius: 9999px;
+    font-size: 12px;
+    font-weight: 600;
+}
+
+.invitedguest-response-pending {
+    background-color: #e5e7eb;
+    color: #374151;
+}
+
+.invitedguest-response-accepted {
+    background-color: #dcfce7;
+    color: #15803d;
+}
+
+.invitedguest-response-rejected {
+    background-color: #fee2e2;
+    color: #b91c1c;
+}
+
+.invitedguest-response-note {
+    font-size: 12px;
+    white-space: normal;
+    overflow-wrap: anywhere;
+}
