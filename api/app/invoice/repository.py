@@ -63,10 +63,10 @@ class InvoiceRepository(BaseRepository):
         )
     
     @staticmethod
-    def has_processed_stripe_webhook_event(idempotency_key):
+    def has_processed_stripe_webhook_event(stripe_event_id):
         return (
             db.session.query(StripeWebhookEvent.id)
-            .filter_by(idempotency_key=idempotency_key)
+            .filter_by(stripe_event_id=stripe_event_id)
             .first()
         ) is not None
     

@@ -333,53 +333,44 @@ class PaymentsWebhookAPI(PaymentsWebhookMixin, restful.Resource):
                 sig_header,
                 g.organisation.stripe_webhook_secret_key
             )
-        except ValueError as e:
-            raise e
-        except stripe.error.SignatureVerificationError as e:
-            raise e
-        
-        idempotency_key = event['request']['idempotency_key']
-        if invoice_repository.has_processed_stripe_webhook_event(idempotency_key):
+        except (ValueError, stripe.error.SignatureVerificationError) as e:
+            LOGGER.error(f"Rejected Stripe webhook: {e}")
+            return {'message': 'Invalid Stripe webhook'}, 400
+
+        # Anything other than a 2xx makes Stripe retry, and repeated failures make it
+        # disable the endpoint, which stops every later payment reaching Baobab. So events
+        # Baobab doesn't act on are acknowledged rather than rejected.
+        if invoice_repository.has_processed_stripe_webhook_event(event['id']):
             return 200
 
-        accepted_events = [
-            'payment_intent.succeeded',
-            'payment_intent.payment_failed',
-            'payment_intent.canceled'
-        ]
+        payment_statuses = {
+            'payment_intent.succeeded': PaymentStatus.PAID,
+            'payment_intent.payment_failed': PaymentStatus.FAILED,
+            'payment_intent.canceled': PaymentStatus.FAILED,
+        }
 
-        if event['type'] in accepted_events:
-            created_at_unix = event['created']
-            LOGGER.info(f"Handling {event['type']} event")
+        if event['type'] not in payment_statuses:
+            LOGGER.warning(f"Received an unexpected event: {event['type']}")
+            return 200
 
-            invoice_payment_status = None
-            if event['type'] == 'payment_intent.succeeded':
-                invoice_payment_status = InvoicePaymentStatus.from_stripe_webhook(
-                    PaymentStatus.PAID,
-                    created_at_unix
-                )
-            
-            if event['type'] == 'payment_intent.payment_failed' or event['type'] == 'payment_intent.payment_canceled':
-                invoice_payment_status = InvoicePaymentStatus.from_stripe_webhook(
-                    PaymentStatus.FAILED,
-                    created_at_unix
-                )
-            
-            payment_intent = event['data']['object']['id']
-            invoice = invoice_repository.get_from_payment_intent(payment_intent)
-            invoice.add_invoice_payment_status(invoice_payment_status)
-            invoice_repository.save()
+        LOGGER.info(f"Handling {event['type']} event {event['id']}")
 
-            stripe_webhook_event = StripeWebhookEvent(event)
-            invoice_repository.add(stripe_webhook_event)
+        # Payments made outside Baobab on the same Stripe account have no invoice.
+        payment_intent = event['data']['object']['id']
+        invoice = invoice_repository.get_from_payment_intent(payment_intent)
+        if invoice is None:
+            LOGGER.warning(f"No invoice found for payment intent {payment_intent} in event {event['id']}")
+            return 200
 
-            if invoice.is_paid and invoice.offer_id:
-                LOGGER.info(f"Invoice offer ID is {invoice.offer_id}")
-                offer = offer_repository.get_by_id(invoice.offer_id)
-                offer_api.confirm_offer_payment(offer)
+        invoice.add_invoice_payment_status(InvoicePaymentStatus.from_stripe_webhook(
+            payment_statuses[event['type']],
+            event['created']
+        ))
+        invoice_repository.add(StripeWebhookEvent(event))
 
-            invoice_repository.save()
-        else:
-            LOGGER.warn(f"Received an unexpected event: {event['type']}")
+        if invoice.is_paid and invoice.offer_id:
+            LOGGER.info(f"Invoice offer ID is {invoice.offer_id}")
+            offer = offer_repository.get_by_id(invoice.offer_id)
+            offer_api.confirm_offer_payment(offer)
 
         return 200

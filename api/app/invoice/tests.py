@@ -753,3 +753,97 @@ class PaymentsWebhookApiTest(BaseInvoiceApiTest):
         invoice = invoice_repository.get_by_id(invoice_id)
         self.assertEqual(len(invoice.invoice_payment_statuses), 1)
         self.assertEqual(invoice.current_payment_status.payment_status, PaymentStatus.UNPAID.value)
+
+class PaymentsWebhookRobustnessTest(BaseInvoiceApiTest):
+    payment_intent = 'pi_3L7GhOEpDzoopUbL0jGJhE2i'
+
+    def setUp(self):
+        super().setUp()
+        path = f"{os.path.dirname(__file__)}/test_event_payload.json"
+        with open(path, 'r') as f:
+            self.data = json.loads(f.read())
+        self.data['created'] = int(time()) + 1
+
+    def add_invoice_with_payment_intent(self):
+        invoice = self.add_invoice(self.treasurer_id, self.applicant_id, self.get_default_line_items())
+        invoice_id = invoice.id
+        invoice.add_payment_intent(self.payment_intent)
+        db.session.commit()
+        return invoice_id
+
+    def post_event(self, event):
+        unix_timestamp = int(time())
+        body = json.dumps(event)
+        payload_signature = sign_payload(f"{unix_timestamp}.{body}", self.dummy_org_webhook_secret)
+        headers = {
+            'User-Agent': 'Stripe/1.0 (+https://stripe.com/docs/webhooks)',
+            'Stripe-Signature': f"t={unix_timestamp},v1={payload_signature}",
+            'Content-Type': 'application/json; charset=utf-8'
+        }
+        return self.app.post('/api/v1/stripe-webhook', headers=headers, data=body)
+
+    def current_status(self, invoice_id):
+        return invoice_repository.get_by_id(invoice_id).current_payment_status.payment_status
+
+    def test_event_without_idempotency_key_marks_invoice_paid(self):
+        invoice_id = self.add_invoice_with_payment_intent()
+        self.data['request'] = {'id': None, 'idempotency_key': None}
+
+        response = self.post_event(self.data)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(self.current_status(invoice_id), PaymentStatus.PAID.value)
+
+    def test_event_without_request_marks_invoice_paid(self):
+        invoice_id = self.add_invoice_with_payment_intent()
+        self.data['request'] = None
+
+        response = self.post_event(self.data)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(self.current_status(invoice_id), PaymentStatus.PAID.value)
+
+    def test_events_sharing_an_idempotency_key_are_both_processed(self):
+        invoice_id = self.add_invoice_with_payment_intent()
+        failed = dict(self.data, id='evt_failed', type='payment_intent.payment_failed')
+        succeeded = dict(self.data, id='evt_succeeded', created=self.data['created'] + 1)
+
+        self.assertEqual(self.post_event(failed).status_code, 200)
+        self.assertEqual(self.post_event(succeeded).status_code, 200)
+
+        self.assertEqual(self.current_status(invoice_id), PaymentStatus.PAID.value)
+        self.assertEqual(db.session.query(StripeWebhookEvent).count(), 2)
+
+    def test_redelivered_event_is_processed_once(self):
+        invoice_id = self.add_invoice_with_payment_intent()
+
+        self.assertEqual(self.post_event(self.data).status_code, 200)
+        self.assertEqual(self.post_event(self.data).status_code, 200)
+
+        invoice = invoice_repository.get_by_id(invoice_id)
+        self.assertEqual(len(invoice.invoice_payment_statuses), 2)
+        self.assertEqual(db.session.query(StripeWebhookEvent).count(), 1)
+
+    def test_event_for_unknown_payment_intent_is_acknowledged(self):
+        self.data['data']['object']['id'] = 'pi_not_from_baobab'
+
+        response = self.post_event(self.data)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(db.session.query(StripeWebhookEvent).count(), 0)
+
+    def test_canceled_event_marks_invoice_failed(self):
+        invoice_id = self.add_invoice_with_payment_intent()
+        self.data['type'] = 'payment_intent.canceled'
+
+        response = self.post_event(self.data)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(self.current_status(invoice_id), PaymentStatus.FAILED.value)
+
+    def test_unhandled_event_type_is_acknowledged(self):
+        self.data['type'] = 'charge.refunded'
+
+        response = self.post_event(self.data)
+
+        self.assertEqual(response.status_code, 200)
