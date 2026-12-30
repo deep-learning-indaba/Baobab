@@ -336,7 +336,7 @@ class ResourceLinksAdmin extends Component {
                 <label
                   key={value}
                   className={`px-4 py-2 text-sm font-semibold cursor-pointer transition-colors focus-within:ring-2 focus-within:ring-primary/30
-                    ${editingLink.target === value ? 'bg-primary text-primary-foreground' : 'text-foreground/70 hover:bg-primary/10'}`}
+                    ${editingLink.target === value ? 'bg-primary' : 'hover:bg-primary/10'}`}
                 >
                   <input
                     type="radio"
@@ -346,7 +346,8 @@ class ResourceLinksAdmin extends Component {
                     onChange={() => this.setField('target', value)}
                     className="sr-only"
                   />
-                  {text}
+                  {/* The global `label` colour rule overrides text utilities set on the label itself. */}
+                  <span className={editingLink.target === value ? 'text-primary-foreground' : 'text-foreground/70'}>{text}</span>
                 </label>
               ))}
             </div>
