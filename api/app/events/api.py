@@ -53,7 +53,7 @@ from app.utils.errors import (
     EVENT_RESOURCE_LINK_INVALID_FILE
 )
 
-from app.utils.auth import auth_optional, auth_required, event_admin_required
+from app.utils.auth import auth_required, event_admin_required
 from app.email_template.service import queue_emails
 from app.events.repository import EventRepository as event_repository
 from app.organisation.models import Organisation

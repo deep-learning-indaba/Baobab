@@ -78,7 +78,6 @@ class Event(db.Model):
         db.ForeignKey('event_group.id', name='event_event_group_id_fkey', ondelete='SET NULL'),
         nullable=True, index=True)
 
-
     organisation = db.relationship('Organisation', foreign_keys=[organisation_id])
     event_group = db.relationship('EventGroup', back_populates='events', foreign_keys=[event_group_id])
     survey_form = db.relationship('Form', foreign_keys=[survey_form_id])
