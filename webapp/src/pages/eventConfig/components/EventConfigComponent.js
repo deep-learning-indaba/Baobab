@@ -9,7 +9,6 @@ import FormTextArea from "../../../components/form/FormTextArea";
 import FormDate from "../../../components/form/FormDate";
 import FormSelect from "../../../components/form/FormSelect";
 import { getEventLanguages } from "../../../utils/eventLanguages";
-import VenueMapField from "./VenueMapField";
 import { userService } from "../../../services/user";
 import { canCreateEvents, creatableGroupIds } from "../../../utils/user";
 
@@ -70,7 +69,6 @@ class EventConfigComponent extends Component {
       miniconf_url: "",
       contact_email: "",
       image: "",
-      venue_map_file_id: null,
       timezone: "UTC",
       checkin_mode: "per_event",
       languages: this.props.organisation.languages.map(l => l.code)
@@ -80,7 +78,7 @@ class EventConfigComponent extends Component {
       updatedEvent: this.emptyEvent,
       isNewEvent: this.props.event && this.props.event.id ? false : true,
       allFieldsComplete: false,
-      optionalFields: ["miniconf_url", "contact_email", "image", "venue_map_file_id", "timezone", "checkin_mode", "languages", "event_group_id"],
+      optionalFields: ["miniconf_url", "contact_email", "image", "timezone", "checkin_mode", "languages", "event_group_id"],
       requiredDateFields: [],
       isValid: false,
       loading: false,
@@ -918,11 +916,6 @@ class EventConfigComponent extends Component {
                 />
               </div>
             </div>
-
-            <VenueMapField
-              value={updatedEvent.venue_map_file_id}
-              onChange={fileId => this.updateEventDropDown("venue_map_file_id", { value: fileId })}
-            />
 
             {updatedEvent.event_type && (
               <div className="space-y-6 pt-4 border-t border-border/50">
