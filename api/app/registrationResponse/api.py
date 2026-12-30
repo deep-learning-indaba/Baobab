@@ -142,11 +142,11 @@ class RegistrationApi(restful.Resource):
                 offer_id=args['offer_id'],
                 registration_form_id=args['registration_form_id'],
                 confirmed=True,
-                confirmation_email_sent_at=date.today()
+                confirmation_email_sent_at=None
             )
 
             db.session.add(registration)
-            db.session.commit()
+            db.session.flush()
 
             event = event_repository.get_by_id(registration_form.event_id)
 
@@ -159,22 +159,26 @@ class RegistrationApi(restful.Resource):
                                                 value=answer_args['value'])
 
                     db.session.add(answer)
-            db.session.commit()
+            db.session.flush()
 
             registration_answers = db.session.query(RegistrationAnswer).filter(
                 RegistrationAnswer.registration_id == registration.id).all()
             registration_questions = db.session.query(RegistrationQuestion).filter(
                 RegistrationQuestion.registration_form_id == args['registration_form_id']).all()
 
-            self.send_confirmation(current_user, registration_questions, registration_answers, registration.confirmed, event)
+            if self.send_confirmation(current_user, registration_questions, registration_answers, registration.confirmed, event, commit=False):
+                registration.confirmation_email_sent_at = date.today()
+            db.session.commit()
 
             # 201 is 'CREATED' status code
             return marshal(registration, self.registration_fields), 201
 
         except SQLAlchemyError as e:
+            db.session.rollback()
             LOGGER.error("Database error encountered: {}".format(e))
             return errors.DB_NOT_AVAILABLE
         except Exception as e:
+            db.session.rollback()
             LOGGER.error("Encountered unknown error: {}".format(
                 traceback.format_exc()))
             return errors.DB_NOT_AVAILABLE
@@ -209,7 +213,6 @@ class RegistrationApi(restful.Resource):
                 return errors.FORBIDDEN
 
             registration.registration_form_id = args['registration_form_id']
-            db.session.commit()
 
             for answer_args in args['answers']:
                 answer = db.session.query(RegistrationAnswer).filter(
@@ -227,7 +230,7 @@ class RegistrationApi(restful.Resource):
                                                 value=answer_args['value'])
 
                     db.session.add(answer)
-            db.session.commit()
+            db.session.flush()
 
             current_user = user_repository.get_by_id(user_id)
 
@@ -243,13 +246,15 @@ class RegistrationApi(restful.Resource):
             event = event_repository.get_by_id(registration_form.event_id)
 
             self.send_confirmation(
-                current_user, registration_questions, registration_answers, registration.confirmed, event)
+                current_user, registration_questions, registration_answers, registration.confirmed, event, commit=False)
+            db.session.commit()
 
             return 200
         except Exception as e:
+            db.session.rollback()
             return 'Could not access DB', 400
 
-    def send_confirmation(self, user, questions, answers, confirmed, event):
+    def send_confirmation(self, user, questions, answers, confirmed, event, commit=True):
         if answers is None:
             LOGGER.warn(
                 'Found no answers associated with response with id {response_id}'.format(response_id=user.id))
@@ -266,11 +271,16 @@ class RegistrationApi(restful.Resource):
 
             queue_email('registration-received', user, event=event,
                         context={'registration': {'confirmed': confirmed, 'answers': pairs}})
-            db.session.commit()
+            if commit:
+                db.session.commit()
+            return True
 
         except Exception as e:
+            if commit:
+                db.session.rollback()
             LOGGER.error('Could not send confirmation email for response with id : {response_id}'.format(
                 response_id=user.id))
+            return False
 
 
 def map_registration_info(registration_info):
@@ -385,12 +395,15 @@ class RegistrationConfirmedAPI(RegistrationAdminMixin, restful.Resource):
         return _get_registrations(event_id, user_id, confirmed=None, exclude_already_signed_in=exclude_already_signed_in)
 
 
-def send_registration_confirmation_mail(user, event):
+def send_registration_confirmation_mail(user, event, commit=True):
     try:
         queue_email('registration-confirmed', user, event=event)
-        db.session.commit()
+        if commit:
+            db.session.commit()
         return True
     except Exception as e:
+        if commit:
+            db.session.rollback()
         LOGGER.error(
             'Error occured while sending email to {}: {}'.format(user.email, e))
         return False
@@ -400,7 +413,7 @@ def confirm_registration(registration, offer):
     registration.confirm()
     registration_user = UserRepository.get_by_id(offer.user_id)
     registration_event = EventRepository.get_by_id(offer.event_id)
-    if send_registration_confirmation_mail(registration_user, registration_event):
+    if send_registration_confirmation_mail(registration_user, registration_event, commit=False):
         registration.confirmation_email_sent_at = datetime.now()
     return registration_user
 
@@ -425,6 +438,7 @@ class RegistrationConfirmAPI(RegistrationConfirmMixin, restful.Resource):
             return 'Confirmed Registration for {} {}'.format(registration_user.firstname, registration_user.lastname), 200
 
         except Exception as e:
+            db.session.rollback()
             LOGGER.error('Error occured while confirming registration with id {}: {}'.format(
                 registration_id, e))
             return errors.DB_NOT_AVAILABLE

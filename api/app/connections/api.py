@@ -178,8 +178,9 @@ class ConnectionAPI(restful.Resource):
                         me_user.firstname, me_user.lastname),
                     'url': '/{}/app/connections'.format(event.key),
                 })
-            except Exception:
-                pass
+            except Exception as e:
+                db.session.rollback()
+                LOGGER.warning('Failed to send connection request push to user %s: %s', to_id, e)
 
         return {'status': 'pending'}, 201
 
@@ -209,8 +210,9 @@ class ConnectionRespondAPI(restful.Resource):
             return errors.CONNECTION_NOT_FOUND
 
         if action == 'accept':
-            ConnectionRepository.set_status(event_id, from_id, me_id, ConnectionStatus.CONNECTED)
-            ConnectionRepository.set_status(event_id, me_id, from_id, ConnectionStatus.CONNECTED)
+            ConnectionRepository.set_status(event_id, from_id, me_id, ConnectionStatus.CONNECTED, commit=False)
+            ConnectionRepository.set_status(event_id, me_id, from_id, ConnectionStatus.CONNECTED, commit=False)
+            db.session.commit()
             me_user = UserRepository.get_by_id(me_id)
             event = EventRepository.get_by_id(event_id)
             if me_user and event:
@@ -221,8 +223,9 @@ class ConnectionRespondAPI(restful.Resource):
                             me_user.firstname, me_user.lastname),
                         'url': '/{}/app/connections'.format(event.key),
                     })
-                except Exception:
-                    pass
+                except Exception as e:
+                    db.session.rollback()
+                    LOGGER.warning('Failed to send connection accepted push to user %s: %s', from_id, e)
         elif action == 'reject':
             ConnectionRepository.set_status(event_id, from_id, me_id, ConnectionStatus.REJECTED)
         elif action == 'block':
@@ -450,10 +453,10 @@ class ConnectionReportRemovePhotoAPI(restful.Resource):
         if profile is not None:
             profile.photo_url = None
             profile.photo_removed_at = datetime.utcnow()
-            db.session.commit()
 
         actioned_ids = ConnectionRepository.action_photo_reports(
-            event_id, reported_id, me_id, extra_report=report)
+            event_id, reported_id, me_id, extra_report=report, commit=False)
+        db.session.commit()
 
         event = EventRepository.get_by_id(event_id)
         if event:

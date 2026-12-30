@@ -11,7 +11,18 @@ from flask import g
 from app.users.models import AppUser
 from app.invitedGuest.models import InvitedGuest
 from app.invitedGuest import responses
-from app.utils.errors import EVENT_NOT_FOUND, USER_NOT_FOUND, ADD_INVITED_GUEST_FAILED, INVITED_GUEST_FOR_EVENT_EXISTS, FORBIDDEN, INVITED_GUEST_EMAIL_FAILED, INVITED_GUEST_NOT_FOUND, DELETE_INVITED_GUEST_FAILED
+from app.utils.errors import (
+    EVENT_NOT_FOUND,
+    USER_NOT_FOUND,
+    ADD_INVITED_GUEST_FAILED,
+    INVITED_GUEST_FOR_EVENT_EXISTS,
+    FORBIDDEN,
+    INVITED_GUEST_EMAIL_FAILED,
+    INVITED_GUEST_NOT_FOUND,
+    DELETE_INVITED_GUEST_FAILED,
+    EMAIL_IN_USE,
+    POLICY_NOT_AGREED,
+)
 from app.invitedGuest.mixins import InvitedGuestListMixin, InvitedGuestTagMixin
 from app.users import api as UserAPI
 from app.users.mixins import SignupMixin
@@ -132,19 +143,23 @@ class InvitedGuestAPI(restful.Resource):
             return INVITED_GUEST_FOR_EVENT_EXISTS
 
         try:
-            invitedGuest = invited_guest_repository.add_invited_guest(event_id, user.id, role, tag_ids)
+            invitedGuest = invited_guest_repository.add_invited_guest(event_id, user.id, role, tag_ids, commit=False)
         except IntegrityError:
+            db.session.rollback()
             LOGGER.error(
                 "Failed to add invited guest: {}".format(email))
             return ADD_INVITED_GUEST_FAILED
 
         if send_email:
             try:
-                responses.send_invitation_email(invitedGuest, user, event)
-
+                responses.send_invitation_email(invitedGuest, user, event, commit=False)
+                db.session.commit()
             except Exception as e:
+                db.session.rollback()
                 LOGGER.error('Failed to send email to invited guest with user Id {}, due to {}'.format(user.id, e))
                 return INVITED_GUEST_EMAIL_FAILED
+        else:
+            db.session.commit()
 
         return invitedGuest_info(invitedGuest, user), 201
 
@@ -165,16 +180,16 @@ class InvitedGuestAPI(restful.Resource):
         user = user_repository.get_by_id(invited_guest.user_id)
 
         try:
-            invited_guest_repository.delete_invited_guest(invited_guest_id)
-        except Exception as e:
-            LOGGER.error('Failed to delete invited guest with user Id {}, due to {}'.format(user.id, e))
-            return DELETE_INVITED_GUEST_FAILED
-
-        try:
-            queue_email('guest-removal', user, event=event, context={'guest': role})
+            invited_guest_repository.delete_invited_guest(invited_guest_id, commit=False)
+            try:
+                queue_email('guest-removal', user, event=event, context={'guest': role})
+            except Exception as e:
+                LOGGER.error('Failed to send removal email to guest with user Id {}, due to {}'.format(user.id, e))
             db.session.commit()
         except Exception as e:
-            LOGGER.error('Failed to send removal email to guest with user Id {}, due to {}'.format(user.id, e))
+            db.session.rollback()
+            LOGGER.error('Failed to delete invited guest with user Id {}, due to {}'.format(user.id, e))
+            return DELETE_INVITED_GUEST_FAILED
 
         return {"invited_guest_id": invited_guest_id}, 200
 
@@ -214,36 +229,69 @@ class CreateUser(SignupMixin, restful.Resource):
     def post(self):
         args = self.req_parser.parse_args()
 
-        event_parser = reqparse.RequestParser()
-        event_parser.add_argument('event_id', type=int, required=True)
-        event_id = event_parser.parse_args()['event_id']
+        guest_parser = reqparse.RequestParser()
+        guest_parser.add_argument('event_id', type=int, required=True)
+        guest_parser.add_argument('role', type=str, required=True)
+        guest_parser.add_argument('tag_ids', type=list, required=False, location='json')
+        guest_args = guest_parser.parse_args()
+        event_id = guest_args['event_id']
+        role = guest_args['role']
+        tag_ids = guest_args['tag_ids']
+
         current_user = user_repository.get_by_id(g.current_user['id'])
         if not current_user.is_event_admin(event_id):
             return FORBIDDEN
 
-        user_api = UserAPI.UserAPI()
-        user, status = user_api.post(invitedGuest=True)
-        if status != 201:
-            return user, status
+        if not args['policy_agreed']:
+            return POLICY_NOT_AGREED
 
-        invited_guest_api = InvitedGuestAPI()
-        invited_guest_info, status = invited_guest_api.post(send_email=False)
+        email = args['email']
+        if user_repository.get_by_email(email, g.organisation.id) is not None:
+            LOGGER.info("email: {} already in use".format(email))
+            return EMAIL_IN_USE
 
-        if status == 201:
-            event_id = invited_guest_info['event_id']
-            user = user_repository.get_by_id(user['id'])
-            event = event_repository.get_by_id(event_id)
-            invited_guest = invited_guest_repository.get_by_id(invited_guest_info['invitedGuest_id'])
+        event = event_repository.get_by_id(event_id)
+        if not event:
+            return EVENT_NOT_FOUND
+
+        user = AppUser(
+            email=email,
+            firstname=args['firstname'],
+            lastname=args['lastname'],
+            user_title=args['user_title'],
+            password=UserAPI.UserAPI().randomPassword(),
+            organisation_id=g.organisation.id,
+        )
+        user.user_primaryLanguage = args['language']
+        user.verified_email = True
+        db.session.add(user)
+
+        try:
+            db.session.flush()
+        except IntegrityError:
+            db.session.rollback()
+            LOGGER.error("email: {} already in use".format(email))
+            return EMAIL_IN_USE
+
+        try:
+            invited_guest = invited_guest_repository.add_invited_guest(
+                event_id, user.id, role, tag_ids, commit=False
+            )
             invited_guest.account_setup_required = True
+        except IntegrityError:
+            db.session.rollback()
+            LOGGER.error("Failed to add invited guest: {}".format(email))
+            return ADD_INVITED_GUEST_FAILED
+
+        try:
+            responses.send_invitation_email(invited_guest, user, event, commit=False)
             db.session.commit()
+        except Exception as e:
+            db.session.rollback()
+            LOGGER.error('Failed to send email for invited guest with user Id {} due to: {}'.format(user.id, e))
+            return INVITED_GUEST_EMAIL_FAILED
 
-            try:
-                responses.send_invitation_email(invited_guest, user, event)
-            except Exception as e:
-                LOGGER.error('Failed to send email for invited guest with user Id {} due to: {}'.format(user.id, e))
-                return INVITED_GUEST_EMAIL_FAILED
-
-        return invited_guest_info, status
+        return invitedGuest_info(invited_guest, user), 201
 
 
 class InvitedGuestView():

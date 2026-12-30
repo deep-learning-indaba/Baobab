@@ -115,8 +115,9 @@ def _fail_unexpected(row_id, error):
     the real cause and stalling every row claimed after it in the batch."""
     db.session.rollback()
     row = db.session.query(GeneratedDocument).filter_by(id=row_id).first()
+    if row is None:
+        return 'failed'
     row.mark_failed('INTERNAL_ERROR', f'{type(error).__name__}: {error}', retryable=True)
-    db.session.commit()
     _record_if_terminal(row)
     db.session.commit()
     return 'failed'
@@ -133,7 +134,6 @@ def _process_one(row, client):
         row.mark_failed(
             'RECIPIENT_OR_TEMPLATE_DELETED',
             'The template, recipient or event no longer exists.', retryable=False)
-        db.session.commit()
         _record_if_terminal(row)
         db.session.commit()
         return 'failed'
@@ -143,7 +143,11 @@ def _process_one(row, client):
 
     try:
         _process_row(row, document_template, user, event, row.language,
-                     client=client, override_eligibility=override_eligibility, retryable=True)
+                     client=client, override_eligibility=override_eligibility, retryable=True,
+                     commit=False)
+        _record_if_terminal(row)
+        db.session.commit()
+        return 'generated'
     except GenerationError:
         _record_if_terminal(row)
         db.session.commit()
@@ -151,10 +155,6 @@ def _process_one(row, client):
     except Exception as e:
         LOGGER.exception('Unexpected error generating document %s', row.id)
         return _fail_unexpected(row.id, e)
-
-    _record_if_terminal(row)
-    db.session.commit()
-    return 'generated'
 
 
 def run_bulk_generation(batch_size=None, time_budget_seconds=None):
@@ -182,8 +182,16 @@ def run_bulk_generation(batch_size=None, time_budget_seconds=None):
     except Exception as e:
         LOGGER.exception('Could not create the Google client for the document worker')
         row_ids = [row.id for row in rows]
-        for row_id in row_ids:
-            _fail_unexpected(row_id, e)
+        db.session.rollback()
+        failed_rows = (
+            db.session.query(GeneratedDocument)
+            .filter(GeneratedDocument.id.in_(row_ids))
+            .all()
+        )
+        for failed_row in failed_rows:
+            failed_row.mark_failed('INTERNAL_ERROR', f'{type(e).__name__}: {e}', retryable=True)
+            _record_if_terminal(failed_row)
+        db.session.commit()
         summary['failed'] = len(row_ids)
         return summary
 

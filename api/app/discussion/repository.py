@@ -117,7 +117,7 @@ class DiscussionRepository:
         return db.session.query(DiscussionThread).get(thread_id)
 
     @staticmethod
-    def create_thread(event_id, space_id, user_id, subject, body_markdown):
+    def create_thread(event_id, space_id, user_id, subject, body_markdown, commit=True):
         """Create a thread and its root message atomically. Returns (thread, root_message)."""
         now = datetime.utcnow()
         thread = DiscussionThread(
@@ -132,7 +132,10 @@ class DiscussionRepository:
             parent_message_id=None, body_markdown=body_markdown, created_at=now,
         )
         db.session.add(root)
-        db.session.commit()
+        if commit:
+            db.session.commit()
+        else:
+            db.session.flush()
         return thread, root
 
     @staticmethod
@@ -171,7 +174,7 @@ class DiscussionRepository:
                 .scalar())
 
     @staticmethod
-    def create_reply(thread, user_id, body_markdown):
+    def create_reply(thread, user_id, body_markdown, commit=True):
         now = datetime.utcnow()
         root = DiscussionRepository.get_root_message(thread.id)
         reply = DiscussionMessage(
@@ -181,7 +184,10 @@ class DiscussionRepository:
         )
         db.session.add(reply)
         thread.last_activity_at = now
-        db.session.commit()
+        if commit:
+            db.session.commit()
+        else:
+            db.session.flush()
         return reply
 
     @staticmethod
@@ -228,7 +234,7 @@ class DiscussionRepository:
         return sub
 
     @staticmethod
-    def auto_subscribe(thread_id, user_id):
+    def auto_subscribe(thread_id, user_id, commit=True):
         """Auto-subscribe on post/reply, but respect a sticky (explicit) unsubscribe.
 
         - no row        -> create subscribed=True
@@ -238,7 +244,8 @@ class DiscussionRepository:
         sub = DiscussionRepository.get_subscription(thread_id, user_id)
         if sub is None:
             db.session.add(DiscussionSubscription(thread_id=thread_id, user_id=user_id, subscribed=True))
-            db.session.commit()
+            if commit:
+                db.session.commit()
         # if a row exists (subscribed True or sticky-False), leave it as-is.
 
     @staticmethod
@@ -275,7 +282,7 @@ class DiscussionRepository:
                 .first())
 
     @staticmethod
-    def mark_read(thread_id, user_id):
+    def mark_read(thread_id, user_id, commit=True):
         """Upsert the per-user last-viewed marker for a thread.
 
         Decoupled from subscription (viewing a thread never implicitly
@@ -288,7 +295,8 @@ class DiscussionRepository:
             read.last_read_at = now
         else:
             db.session.add(DiscussionRead(thread_id=thread_id, user_id=user_id, last_read_at=now))
-        db.session.commit()
+        if commit:
+            db.session.commit()
 
     # ---------- Reports ----------
 

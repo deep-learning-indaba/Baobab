@@ -3,9 +3,10 @@ from datetime import datetime
 import flask_restful as restful
 from flask_restful import fields, marshal
 from flask import g, request
+from sqlalchemy.exc import IntegrityError
 import stripe
 
-from app import LOGGER
+from app import LOGGER, db
 from app.events.repository import EventRepository as event_repository
 from app.invoice.mixins import InvoiceMixin, InvoiceAdminMixin, PaymentsMixin, PaymentsWebhookMixin
 from app.invoice.models import InvoicePaymentStatus, PaymentStatus, StripeWebhookEvent
@@ -195,9 +196,16 @@ class InvoiceAdminAPI(InvoiceAdminMixin, restful.Resource):
 
         invoices = []
 
-        for offer in offers:
-            invoice = invoice_service.issue_invoice_for_offer(offer, event_fees, due_date, user_id)
-            invoices.append(invoice)
+        try:
+            for offer in offers:
+                invoice = invoice_service.issue_invoice_for_offer(
+                    offer, event_fees, due_date, user_id, commit=False
+                )
+                invoices.append(invoice)
+            invoice_repository.save()
+        except Exception:
+            db.session.rollback()
+            raise
 
         return marshal(invoices, invoice_list_fields), 201
 
@@ -226,11 +234,12 @@ class InvoiceAdminAPI(InvoiceAdminMixin, restful.Resource):
                 if invoice.offer_id:
                     LOGGER.info(f"Invoice offer ID is {invoice.offer_id}")
                     offer = offer_repository.get_by_id(invoice.offer_id)
-                    offer_api.confirm_offer_payment(offer)
+                    offer_api.confirm_offer_payment(offer, commit=False)
                 invoice_repository.save()
             else:
                 return {'message': 'Invalid action'}, 400
         except BaobabError as be:
+            db.session.rollback()
             return {'message': be.message}, 400  
         
         return marshal(invoice, invoice_fields), 200
@@ -314,8 +323,12 @@ class PaymentsAPI(PaymentsMixin, restful.Resource):
             cancel_url=f'{g.organisation.system_url}/payment-cancel',
         )
 
-        invoice.add_payment_intent(session.payment_intent)
-        invoice_repository.save()
+        try:
+            invoice.add_payment_intent(session.payment_intent)
+            invoice_repository.save()
+        except Exception:
+            db.session.rollback()
+            raise
 
         return marshal(session, payment_fields), 200
 
@@ -366,11 +379,16 @@ class PaymentsWebhookAPI(PaymentsWebhookMixin, restful.Resource):
             payment_statuses[event['type']],
             event['created']
         ))
-        invoice_repository.add(StripeWebhookEvent(event))
+        try:
+            invoice_repository.add(StripeWebhookEvent(event))
+        except IntegrityError:
+            db.session.rollback()
+            LOGGER.info(f"Duplicate Stripe webhook event {event['id']} already processed")
+            return 200
 
         if invoice.is_paid and invoice.offer_id:
             LOGGER.info(f"Invoice offer ID is {invoice.offer_id}")
             offer = offer_repository.get_by_id(invoice.offer_id)
-            offer_api.confirm_offer_payment(offer)
+            offer_api.confirm_offer_payment(offer, commit=True)
 
         return 200

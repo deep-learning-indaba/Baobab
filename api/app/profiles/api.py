@@ -104,10 +104,12 @@ class ProfileAPI(restful.Resource):
             if photo_error:
                 return {'message': photo_error, 'field': 'photo_url'}, 400
 
-        profile = profile_repository.get_or_create(current_user_id)
-        if args['visibility'] == 'public' and not _can_be_public(user, profile):
+        existing_profile = profile_repository.get(current_user_id)
+        if args['visibility'] == 'public' and not _can_be_public(user, existing_profile):
             return {'message': 'Only organisers can show their profile on the public organisers list.',
                     'field': 'visibility', 'code': 'public_not_allowed'}, 400
+
+        profile = profile_repository.get_or_create(current_user_id, commit=False)
 
         is_first_save = not any([
             profile.headline, profile.about, profile.pronouns,
@@ -136,13 +138,13 @@ class ProfileAPI(restful.Resource):
         if args['visibility'] in ('hidden', 'community', 'public'):
             profile.visibility = args['visibility']
 
-        db.session.commit()
-
         if args['interest_ids'] is not None:
-            profile_repository.set_interests(current_user_id, args['interest_ids'])
+            profile_repository.set_interests(current_user_id, args['interest_ids'], commit=False)
 
         if args['links'] is not None:
-            profile_repository.set_links(profile, args['links'])
+            profile_repository.set_links(profile, args['links'], commit=False)
+
+        db.session.commit()
 
         fields_filled = sum(1 for f in [
             profile.headline, profile.about, profile.pronouns,

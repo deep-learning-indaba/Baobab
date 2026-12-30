@@ -19,7 +19,7 @@ def is_expired(invited_guest):
     return expires_at is not None and datetime.now() > expires_at
 
 
-def send_invitation_email(invited_guest, user, event):
+def send_invitation_email(invited_guest, user, event, commit=True):
     """Queue the email carrying the invitation link and stamp `invited_at`. A guest whose
     account still needs setting up gets `new-guest`, anyone else `guest-invitation`."""
     if invited_guest.account_setup_required:
@@ -27,7 +27,8 @@ def send_invitation_email(invited_guest, user, event):
     else:
         queue_email('guest-invitation', user, event=event, context={'guest': invited_guest})
     invited_guest.invited_at = datetime.now()
-    db.session.commit()
+    if commit:
+        db.session.commit()
 
 
 def offer_state(offer):
@@ -51,11 +52,11 @@ def accept_invitation(invited_guest, commit=True):
     return None
 
 
-def accept_on_registration(user_id, event_id):
+def accept_on_registration(user_id, event_id, commit=True):
     """Submitting a registration counts as accepting. A declined invitation is left alone."""
     invited_guest = invited_guest_repository.get_for_event_and_user(event_id, user_id)
     if invited_guest and invited_guest.status == InvitedGuestStatus.PENDING:
-        invited_guest_repository.set_status(invited_guest, InvitedGuestStatus.ACCEPTED)
+        invited_guest_repository.set_status(invited_guest, InvitedGuestStatus.ACCEPTED, commit=commit)
 
 
 def _withdraw_registration(invited_guest):
@@ -87,8 +88,9 @@ def decline_invitation(invited_guest, note, decline_offer, acting_user_id):
         if not keeps_accepted_offer:
             registration_withdrawn = _withdraw_registration(invited_guest)
         if open_offer is not None and decline_offer:
-            offer_repository.decline_offer(open_offer, note, acting_user_id)
-        invited_guest_repository.set_status(invited_guest, InvitedGuestStatus.REJECTED, note)
+            offer_repository.decline_offer(open_offer, note, acting_user_id, commit=False)
+        invited_guest_repository.set_status(invited_guest, InvitedGuestStatus.REJECTED, note, commit=False)
+        db.session.commit()
     else:
         registration_withdrawn = False
         form = form_system.get_registration_form(event_id)

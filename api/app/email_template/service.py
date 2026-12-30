@@ -263,7 +263,11 @@ def queue_rendered(email_type, to, organisation, event, rendered, source=None, s
     if send_now:
         db.session.commit()
         from app.outbox.sender import deliver_now
-        deliver_now([row.id])
+        try:
+            deliver_now([row.id])
+        except Exception as e:  # noqa: BLE001 - the queued row is the fallback
+            LOGGER.error('Immediate delivery of message %s failed; left for the worker: %s', row.id, e)
+            db.session.rollback()
     return row
 
 

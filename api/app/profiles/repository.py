@@ -52,12 +52,15 @@ def validate_profile_photo(file_id):
 
 class ProfileRepository:
     @staticmethod
-    def get_or_create(user_id):
+    def get_or_create(user_id, commit=True):
         p = db.session.query(MemberProfile).filter_by(user_id=user_id).first()
         if p is None:
             p = MemberProfile(user_id=user_id)
             db.session.add(p)
-            db.session.commit()
+            if commit:
+                db.session.commit()
+            else:
+                db.session.flush()
         return p
 
     @staticmethod
@@ -65,21 +68,23 @@ class ProfileRepository:
         return db.session.query(MemberProfile).filter_by(user_id=user_id).first()
 
     @staticmethod
-    def set_interests(user_id, tag_ids):
+    def set_interests(user_id, tag_ids, commit=True):
         db.session.query(MemberProfileInterest).filter_by(user_id=user_id).delete()
         for tid in set(tag_ids):
             db.session.add(MemberProfileInterest(user_id=user_id, tag_id=tid))
-        db.session.commit()
+        if commit:
+            db.session.commit()
 
     @staticmethod
-    def set_links(profile, links):
+    def set_links(profile, links, commit=True):
         allowed = {'linkedin', 'twitter', 'scholar', 'website'}
         db.session.query(MemberProfileLink).filter_by(profile_id=profile.id).delete()
         for link_type, url in (links or {}).items():
             if link_type in allowed and url:
                 db.session.add(MemberProfileLink(
                     profile_id=profile.id, link_type=link_type, url=url))
-        db.session.commit()
+        if commit:
+            db.session.commit()
 
     @staticmethod
     def get_interests_for_user(user_id):

@@ -290,8 +290,10 @@ def get_user_event_response_status(user_id, event_id):
                 return "Apply now"
 
     except SQLAlchemyError as e:
+        db.session.rollback()
         LOGGER.error("Database error encountered: {}".format(e))
     except:
+        db.session.rollback()
         LOGGER.error("Encountered unknown error: {}".format(
             traceback.format_exc()))
 
@@ -812,9 +814,11 @@ class EventStatsAPI(EventsMixin, restful.Resource):
             }, 200
 
         except SQLAlchemyError as e:
+            db.session.rollback()
             LOGGER.error("Database error encountered: {}".format(e))
             return DB_NOT_AVAILABLE
         except Exception:
+            db.session.rollback()
             LOGGER.error("Encountered unknown error: {}".format(
                 traceback.format_exc()))
             return EVENT_STATS_NOT_AVAILABLE

@@ -129,12 +129,11 @@ def _registration_confirmed(user_id, event_id):
 
 def _queue(email_type, user, event, context=None):
     """Emails are a side effect: a failure is logged, never surfaced, so the
-    submission it accompanies still succeeds."""
+    submission it accompanies still succeeds. Does not commit; the caller
+    commits so the primary change and outbox rows land atomically."""
     try:
         queue_email(email_type, user, event=event, context=context)
-        db.session.commit()
     except Exception as e:
-        db.session.rollback()
         LOGGER.error('Could not queue {} email for user {}: {}'.format(email_type, user.id, e))
 
 
@@ -145,7 +144,7 @@ def on_submitted(response):
     user = response.user
     event = form.event
     if form.form_type == form_system.REGISTRATION and not response.is_test:
-        accept_on_registration(user.id, event.id)
+        accept_on_registration(user.id, event.id, commit=False)
     language = user_language_for_event(user, event)
     sections = answer_sections(response, language)
 

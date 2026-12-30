@@ -501,6 +501,11 @@ class FormAPI(restful.Resource):
             if settings_error:
                 return _error(settings_error, 400)
 
+            if 'linked_form_id' in args and args['linked_form_id'] and not _linked_form_is_in_event(
+                args['linked_form_id'], form.event_id
+            ):
+                return _error('Linked form must belong to the same event', 400)
+
             # Update form properties
             if 'is_open' in args:
                 form.is_open = args['is_open']
@@ -515,10 +520,6 @@ class FormAPI(restful.Resource):
             if 'visibility_expression' in args:
                 form.visibility_expression = args['visibility_expression']
             if 'linked_form_id' in args:
-                if args['linked_form_id'] and not _linked_form_is_in_event(
-                    args['linked_form_id'], form.event_id
-                ):
-                    return _error('Linked form must belong to the same event', 400)
                 form.linked_form_id = args['linked_form_id']
             if 'settings' in args:
                 form.settings = args['settings']
@@ -573,6 +574,7 @@ class FormAPI(restful.Resource):
         except Exception as e:
             LOGGER.error(f"Error deleting form {form_id}: {str(e)}")
             LOGGER.error(traceback.format_exc())
+            db.session.rollback()
             return errors.DB_NOT_AVAILABLE
 
 
@@ -732,6 +734,7 @@ class FormStructureAPI(restful.Resource):
                     section = existing_sections.get(section_data['id'])
 
                     if not section:
+                        db.session.rollback()
                         return _error(f"Section {section_data['id']} not found", 404)
                     
                     # Reactivate if it was previously soft deleted
@@ -802,6 +805,7 @@ class FormStructureAPI(restful.Resource):
                         question = existing_questions.get(question_data['id'])
 
                         if not question:
+                            db.session.rollback()
                             return _error(f"Question {question_data['id']} not found", 404)
                         
                         # Reactivate if it was previously soft deleted
@@ -1075,6 +1079,7 @@ class FormResponseAPI(restful.Resource):
                     # the FK alone would happily let a caller write answers
                     # against another form's questions.
                     if question_id not in valid_question_ids:
+                        db.session.rollback()
                         return {
                             'error': 'Invalid question',
                             'message': f'Question {question_id} does not belong to this form'
@@ -1160,6 +1165,7 @@ class FormResponseAPI(restful.Resource):
                         continue
 
                     if question_id not in valid_question_ids:
+                        db.session.rollback()
                         return {
                             'error': 'Invalid question',
                             'message': f'Question {question_id} does not belong to this form'
@@ -1299,9 +1305,10 @@ class FormResponseSubmitAPI(restful.Resource):
             response.submitted_timestamp = datetime.now()
             response.is_withdrawn = False
             response.withdrawn_timestamp = None
-            db.session.commit()
+            db.session.flush()
 
             form_lifecycle.on_submitted(response)
+            db.session.commit()
 
             return serialize_response(response), 200
 
@@ -1469,9 +1476,9 @@ class FormResponseWithdrawAPI(restful.Resource):
             response.withdrawn_timestamp = datetime.now()
             response.is_submitted = False
             response.submitted_timestamp = None
-            db.session.commit()
 
             form_lifecycle.on_withdrawn(response)
+            db.session.commit()
 
             return serialize_response(response), 200
             
@@ -1928,6 +1935,18 @@ class FormResponseDetailAdminAPI(restful.Resource):
             form_name = _form_name(form, user_language_for_event(user, event))
 
             _delete_response(response)
+
+            email_sent = False
+            if not is_test:
+                # A broken template must not prevent deleting the response;
+                # report email_sent=False so the admin can follow up by hand.
+                email_sent = True
+                try:
+                    queue_email('form-response-deleted', user, event=event, context={'form': {'name': form_name}})
+                except Exception as e:
+                    LOGGER.error(f"Failed to queue response deletion email to user {user.id}: {str(e)}")
+                    email_sent = False
+
             db.session.commit()
 
         except Exception as e:
@@ -1940,18 +1959,6 @@ class FormResponseDetailAdminAPI(restful.Resource):
         # is_test tells the client no email was due, so email_sent=False isn't a failure.
         if is_test:
             return {'email_sent': False, 'is_test': True}, 200
-
-        # The response is already gone, so a failed email must not turn into
-        # an error response - report it so the admin can follow up by hand.
-        # email_sent means queued: delivery itself happens in the outbox worker.
-        email_sent = True
-        try:
-            queue_email('form-response-deleted', user, event=event, context={'form': {'name': form_name}})
-            db.session.commit()
-        except Exception as e:
-            LOGGER.error(f"Failed to queue response deletion email to user {user.id}: {str(e)}")
-            db.session.rollback()
-            email_sent = False
 
         return {'email_sent': email_sent}, 200
 
@@ -2384,8 +2391,13 @@ class FormReviewAssignmentAPI(restful.Resource):
                 if test_error:
                     return test_error
 
+            # Clamp: a negative num_reviews makes random.sample raise.
+            try:
+                num_reviews = max(0, int(num_reviews))
+            except (TypeError, ValueError):
+                return _error('num_reviews must be a number', 400)
+
             reviewer_id = reviewer.id
-            reviewer_email = reviewer.email
 
             _ensure_reviewer_role(reviewer_id, event_id)
 
@@ -2452,13 +2464,6 @@ class FormReviewAssignmentAPI(restful.Resource):
                 if r.id not in fully_assigned_ids and r.id not in already_assigned_ids
             ]
 
-            # Clamp: a negative num_reviews made random.sample raise, which the
-            # blanket handler then reported as a database error.
-            try:
-                num_reviews = max(0, int(num_reviews))
-            except (TypeError, ValueError):
-                return _error('num_reviews must be a number', 400)
-
             to_assign = random.sample(eligible_ids, min(len(eligible_ids), num_reviews))
 
             for app_response_id in to_assign:
@@ -2470,14 +2475,12 @@ class FormReviewAssignmentAPI(restful.Resource):
                 assignment.is_test = is_test
                 db.session.add(assignment)
 
-            db.session.commit()
-
             if len(to_assign) > 0:
                 event = event_repository.get_by_id(event_id)
-                reviewer = user_repository.get_by_email(reviewer_email, g.organisation.id)
                 queue_email('reviews-assigned', reviewer, event=event,
                             context={'reviews': len(to_assign)})
-                db.session.commit()
+
+            db.session.commit()
 
             return {'reviews_assigned': len(to_assign)}, 201
 
@@ -2784,7 +2787,6 @@ class FormResponseReviewsAdminAPI(restful.Resource):
             )
             review_response.is_test = is_test
             db.session.add(review_response)
-            db.session.commit()
 
             event = event_repository.get_by_id(event_id)
             queue_email('reviews-assigned', reviewer, event=event, context={'reviews': 1})

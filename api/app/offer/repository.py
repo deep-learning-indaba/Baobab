@@ -25,18 +25,18 @@ class OfferRepository():
         return offer
 
     @staticmethod
-    def decline_offer(offer, reason, user_id):
+    def decline_offer(offer, reason, user_id, commit=True):
         """Reject `offer` and cancel its unpaid invoices."""
         offer.responded_at = datetime.now()
         offer.candidate_response = False
         offer.rejected_reason = reason
-        db.session.commit()
 
         if offer.payment_required:
             for invoice in offer.get_valid_invoices():
                 if not invoice.is_paid:
                     invoice.cancel(user_id)
                 # TODO: Send email to admin if there is a paid invoice.
+        if commit:
             db.session.commit()
 
     @staticmethod
