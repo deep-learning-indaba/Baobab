@@ -93,12 +93,12 @@ POST and PUT bodies:
 
 - `url` becomes `required=False`; `file_id` and `file_name` are new optional arguments on both parsers.
 - After `strip()`, empty strings count as absent. If neither or both of `url` and `file_id` are present, return the new `EVENT_RESOURCE_LINK_TARGET_REQUIRED` (400): "A resource link needs either a URL or an uploaded file."
-- `file_id` is validated as the venue map was: matches `^[0-9a-f]{32}$`, the blob exists (`storage.get_storage_bucket().blob(file_id).reload()`, `NotFound` → invalid), and its `content_type` is in the allowed set (open question 2). Otherwise return the new `EVENT_RESOURCE_LINK_INVALID_FILE` (400): "The file must be a PDF, PNG, JPEG, WebP or GIF file." The venue map helper is turned into `_validate_resource_link_file(file_id)` next to `_resource_link_titles`; the `VENUE_MAP_*` names go.
+- `file_id` is validated as the venue map was: matches `^[0-9a-f]{32}$`, the blob exists (`storage.get_storage_bucket().blob(file_id).reload()`, `NotFound` → invalid), and its `content_type` is in the allowed set (PDF, PNG, JPEG, WebP, GIF; open question 2, decided A). Otherwise return the new `EVENT_RESOURCE_LINK_INVALID_FILE` (400): "The file must be a PDF, PNG, JPEG, WebP or GIF file." The venue map helper is turned into `_validate_resource_link_file(file_id)` next to `_resource_link_titles`; the `VENUE_MAP_*` names go.
 - `file_name` is reduced to its basename (strip anything up to the last `/` or `\`), stripped and truncated to 255 characters; stored only when `file_id` is set, otherwise `None`.
 - PUT stays a full replacement: a PUT with `url` clears `file_id` and `file_name`, and a PUT with `file_id` clears `url`.
 - Every response (GET items, POST, PUT) gains `file_id` and `file_name`, with `url` `null` for file links. The three hand-built dicts become one `_resource_link_dict(link, language)` helper.
 - GET orders by `sort_order, id`, so links with the same `sort_order` keep a stable order (the migrated venue map links rely on this; see §8).
-- GET permissions: open question 1.
+- GET is `@auth_required`; it returns 403 `FORBIDDEN` unless the user is an event admin or a confirmed guest (open question 1, decided A). The event-not-found check stays first.
 
 **`EventAPI` and `EventsByKeyAPI`**: remove `venue_map_file_id` from `event_fields`, the masking in `EventAPI.get`, the reads in `post` / `put`, and the block in `EventsByKeyAPI.get`. Remove `EVENT_VENUE_MAP_INVALID_FILE`.
 
@@ -108,7 +108,8 @@ POST and PUT bodies:
 | --- | --- | --- |
 | Event admin / site admin | ✅ | ✅ |
 | Confirmed guest | ✅ | ❌ |
-| Other logged-in user, anonymous | Today ✅ — see open question 1 | ❌ |
+| Other logged-in user | ❌ (403) | ❌ |
+| Anonymous | ❌ (401) | ❌ |
 
 The file itself is served by the unauthenticated `GET /api/v1/file`, as the venue map, org logos and discussion attachments are. Only the id is gated (if at all).
 
@@ -175,11 +176,13 @@ Behaviour is unchanged from the venue map field: hidden file input, "Upload file
    - A: Restrict GET to event admins and confirmed guests (`is_event_admin` or `AttendanceRepository.is_confirmed_guest`), `@auth_required`; others get 403. Matches what the UI shows and keeps the venue map's protection. Breaks anything that reads links anonymously; nothing in the webapp does.
    - B: Leave GET open, as today. Venue map ids become listable by any visitor who knows the event id; the files were already fetchable by anyone holding the URL.
    - Recommendation: A. Resource links are guest material (WiFi details, handbooks, venue maps), and the change only closes an access path the UI never uses.
+   - **Decided: A** (maintainer review on #1524).
 
 2. **Which file types can be uploaded?**
    - A: PDF and raster images (PNG, JPEG, WebP, GIF), as the venue map allowed. All open inline in a new tab, no extra metadata needed.
    - B: A, plus Word, Excel and PowerPoint (`.docx/.xlsx/.pptx` and the legacy types). These must be served with `disposition=attachment`, so the link has to know the file's type: store a `file_content_type` column and pick the disposition from it.
    - Recommendation: A for now. PDF covers sharing documents; an admin can export office files to PDF. B can be added later without changing anything in A.
+   - **Decided: A** (maintainer review on #1524).
 
 ## 6. Implementation plan
 
@@ -197,7 +200,7 @@ Behaviour is unchanged from the venue map field: hidden file input, "Upload file
   - `Event`: remove `venue_map_file_id`.
   - Migration (`down_revision` = current `flask db heads`). **Upgrade:** add `file_id` and `file_name`; alter `url` to nullable; `INSERT INTO event_resource_link (event_id, title_en, title_fr, url, file_id, file_name, category, icon, sort_order, created_at) SELECT id, 'Venue map', 'Plan du lieu', NULL, venue_map_file_id, NULL, NULL, 'fas fa-map-marked-alt', 0, now() FROM event WHERE venue_map_file_id IS NOT NULL AND venue_map_file_id <> ''`; create the check constraint; drop `event.venue_map_file_id`. **Downgrade:** add `event.venue_map_file_id` back (nullable, empty); drop the constraint; delete rows where `url IS NULL`; alter `url` to NOT NULL; drop `file_name` and `file_id`.
   - `EventResourceLinkAPI` as in §3 API: `url` optional; `file_id` / `file_name` on POST and PUT parsers; the one-target rule (`EVENT_RESOURCE_LINK_TARGET_REQUIRED`); `_validate_resource_link_file(file_id)` built from `_resolve_venue_map_file_id` (`EVENT_RESOURCE_LINK_INVALID_FILE`); basename-and-truncate `file_name`; full-replacement PUT clears the unused target; one `_resource_link_dict(link, language)` used by GET, POST and PUT, including `file_id` and `file_name`; GET ordered by `sort_order, id`.
-  - GET permission: as decided in open question 1 (if A: `@auth_required`, 403 `FORBIDDEN` unless event admin or `AttendanceRepository.is_confirmed_guest(event_id, user_id)`; event-not-found check stays first).
+  - GET permission (open question 1, decided A): `@auth_required`, 403 `FORBIDDEN` unless event admin or `AttendanceRepository.is_confirmed_guest(event_id, user_id)`; event-not-found check stays first.
   - Remove all venue map code from `api.py` (`VENUE_MAP_*`, `_resolve_venue_map_file_id`, `event_fields` entry, `EventAPI.get` masking, `post`/`put` reads, `EventsByKeyAPI.get` block) and `EVENT_VENUE_MAP_INVALID_FILE` from `errors.py`, plus any imports only they used.
 - **Acceptance criteria:**
   - An event admin can POST a link with a `file_id` of an existing PDF or PNG blob; the response and GET return `file_id`, `file_name` and `url: null`.
@@ -207,7 +210,7 @@ Behaviour is unchanged from the venue map field: hidden file input, "Upload file
   - PUT switching a file link to a URL clears `file_id` and `file_name`, and vice versa.
   - Existing URL-only POST/PUT/DELETE behaviour and non-admin 403s are unchanged.
   - GET returns links with equal `sort_order` in id order.
-  - GET permission matches open question 1's answer (if A: a confirmed guest and an event admin get 200; an applicant without an accepted offer and an anonymous request get 403 / 401).
+  - GET: a confirmed guest and an event admin get 200; a logged-in user who isn't a confirmed guest gets 403; an anonymous request gets 401.
   - `grep -rn venue_map api/app` finds nothing. `flask db upgrade` applies on the dev DB, and an event with a `venue_map_file_id` before the upgrade has a matching resource link after it; `flask db downgrade` then `upgrade` both succeed.
 - **Tests:** in `EventResourceLinkAPITest`, one per criterion above. Mock storage with `mock.patch('app.events.api.storage.get_storage_bucket')`, returning a blob whose `content_type` the test sets and whose `reload()` raises `google.cloud.exceptions.NotFound` for the missing case (the existing venue map tests show the pattern; move what applies and delete the rest). Add a model-level test that inserting a link with both or neither target raises `IntegrityError`. Update `test_create_resource_link_as_admin` etc. for the new response keys. Capture ids in `setUp` before the first request (`DetachedInstanceError`, see `.claude/rules/backend.md`). Verify the data migration by hand on the dev DB, since pytest doesn't run migrations: set `venue_map_file_id` on `agent-test`, downgrade one revision first if needed, upgrade, check the row, then remove the link you created.
 
@@ -259,7 +262,7 @@ Data: the seed has no resource links. Scenario 1 creates one. The verifier gener
 | 5 | `event-admin` | `/agent-test/resourceLinks` | Edit "Venue map", switch to "Web address", enter `https://example.org/map`, Save. | The list shows the URL; the guest's tile now points at it. |
 | 6 | `guest` | `/agent-test` (375px viewport) | Load the page with one file link and one web link. | Both tiles fit the two-column grid, no horizontal scroll; each opens its target. |
 | 7 | `event-admin` | `/agent-test/eventConfig` | Look for the venue map field; change the description; "Update Event". | No venue map field; the event saves. |
-| 8 | `applicant` | `/agent-test` | Load the event home page. | No quick links or resource tiles. If open question 1 is A, a direct GET to `/api/v1/event-resource-links?event_id=<id>` as this user returns 403. |
+| 8 | `applicant` | `/agent-test` | Load the event home page. | No quick links or resource tiles. A direct GET to `/api/v1/event-resource-links?event_id=<id>` as this user returns 403. |
 
 None depend on email, Google Docs or Stripe. Server-side type checks, the one-target rule and the venue map data migration are covered by Task 1's tests and manual migration check.
 
@@ -267,5 +270,5 @@ None depend on email, Google Docs or Stripe. Server-side type checks, the one-ta
 
 - One migration: adds `file_id` / `file_name`, makes `url` nullable, copies each non-empty `event.venue_map_file_id` into a resource link, adds the check constraint, drops `event.venue_map_file_id`. Backend and webapp must deploy together: an old webapp would still send `venue_map_file_id` (ignored by the new API) and would show file links with an empty `href`.
 - After deploy, migrated maps appear among the resource links instead of directly after "Discussion"; ties with other sort_order-0 links put them last (see Decisions).
-- If open question 1 is A, anonymous and non-guest reads of the resource link API start returning 401/403. Nothing in the webapp makes such reads.
+- Anonymous and non-guest reads of the resource link API start returning 401/403. Nothing in the webapp makes such reads.
 - **Noticed, not in scope:** `EventAppHome.js` is exported from `pages/eventApp/index.js` but not routed anywhere; it could be deleted in a separate change.
