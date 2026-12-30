@@ -52,7 +52,7 @@ import { EventAppProgramme, ProgrammeEditor, EventAppAnnouncements, Announcement
 import EventDashboard from '../eventDashboard';
 import ResourceLinksAdmin from '../resourceLinks';
 import { getEventLanguages } from '../../utils/eventLanguages';
-import { getFileURL } from '../../utils/files';
+import { resourceLinkHref } from '../resourceLinks/resourceLinkHref';
 import EventLanguageNotice from '../../components/EventLanguageNotice';
 
 function iconCls(icon) {
@@ -64,14 +64,12 @@ function iconCls(icon) {
 
 const TILE_CLS = "flex flex-col items-center justify-center gap-2 p-4 min-h-[96px] bg-white rounded-xl border border-border hover:bg-primary/5 hover:border-primary/20 transition-colors";
 
-const QuickTile = ({ to, icon, label, external }) => {
+const QuickTile = ({ to, icon, label }) => {
   const inner = <>
     <i className={`${icon} text-primary text-2xl`} />
     <span className="text-xs font-semibold text-foreground text-center leading-tight">{label}</span>
   </>;
-  return external
-    ? <a href={to} target="_blank" rel="noopener noreferrer" className={TILE_CLS}>{inner}</a>
-    : <Link to={to} className={TILE_CLS}>{inner}</Link>;
+  return <Link to={to} className={TILE_CLS}>{inner}</Link>;
 };
 
 const DOT_PATTERN = {
@@ -303,16 +301,13 @@ class EventInfo extends Component {
             <QuickTile to={`/${eventKey}/app/scan`}            icon="fas fa-qrcode"       label={t('Scan Badge')} />
             <QuickTile to={`/${eventKey}/event-app/programme`} icon="fas fa-calendar-alt" label={t('Programme')} />
             <QuickTile to={`/${eventKey}/event-app/discussion`} icon="fas fa-comments"      label={t('Discussion')} />
-            {event.venue_map_file_id && (
-              <QuickTile to={getFileURL(event.venue_map_file_id, 'inline')} icon="fas fa-map-marked-alt" label={t('Venue map')} external />
-            )}
             {appContentLoaded && links.map(link => {
               const cls = iconCls(link.icon);
               const isEmoji = link.icon && !cls;
               return (
                 <a
                   key={link.id}
-                  href={link.url}
+                  href={resourceLinkHref(link)}
                   target="_blank"
                   rel="noopener noreferrer"
                   className={TILE_CLS}
@@ -321,7 +316,7 @@ class EventInfo extends Component {
                     ? <i className={`${cls} text-primary text-2xl`} />
                     : isEmoji
                       ? <span className="text-2xl leading-none">{link.icon}</span>
-                      : <i className="fas fa-link text-primary text-2xl" />
+                      : <i className={`${link.file_id ? 'fas fa-file-alt' : 'fas fa-link'} text-primary text-2xl`} />
                   }
                   <span className="text-xs font-semibold text-foreground text-center leading-tight line-clamp-2">{link.title}</span>
                 </a>
