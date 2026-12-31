@@ -78,9 +78,6 @@ class Event(db.Model):
         db.ForeignKey('event_group.id', name='event_event_group_id_fkey', ondelete='SET NULL'),
         nullable=True, index=True)
 
-    # Blob id (in the default storage bucket) of the venue map file.
-    venue_map_file_id = db.Column(db.String(64), nullable=True)
-
     organisation = db.relationship('Organisation', foreign_keys=[organisation_id])
     event_group = db.relationship('EventGroup', back_populates='events', foreign_keys=[event_group_id])
     survey_form = db.relationship('Form', foreign_keys=[survey_form_id])
@@ -552,19 +549,31 @@ class EventResourceLink(db.Model):
     # Only the titles in the event's languages are set.
     title_en = db.Column(db.String(160), nullable=True)
     title_fr = db.Column(db.String(160), nullable=True)
-    url = db.Column(db.String(1024), nullable=False)
+    # Exactly one of url and file_id is set.
+    url = db.Column(db.String(1024), nullable=True)
+    # Blob id (in the default storage bucket) of an uploaded file.
+    file_id = db.Column(db.String(64), nullable=True)
+    # Original filename of the uploaded file.
+    file_name = db.Column(db.String(255), nullable=True)
     category = db.Column(db.String(40), nullable=True)
     icon = db.Column(db.String(40), nullable=True)
     sort_order = db.Column(db.Integer(), nullable=False, default=0)
     created_at = db.Column(db.DateTime(), nullable=False, default=datetime.utcnow)
 
+    __table_args__ = (
+        db.CheckConstraint('(url IS NULL) <> (file_id IS NULL)', name='ck_event_resource_link_target'),
+    )
+
     event = db.relationship('Event', foreign_keys=[event_id])
 
-    def __init__(self, event_id, title_en, url, title_fr=None, category=None, icon=None, sort_order=0):
+    def __init__(self, event_id, title_en, url=None, title_fr=None, category=None, icon=None, sort_order=0,
+                 file_id=None, file_name=None):
         self.event_id = event_id
         self.title_en = title_en
         self.title_fr = title_fr
         self.url = url
+        self.file_id = file_id
+        self.file_name = file_name
         self.category = category
         self.icon = icon
         self.sort_order = sort_order

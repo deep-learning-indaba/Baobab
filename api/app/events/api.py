@@ -30,7 +30,6 @@ from app.utils.errors import (
     DB_NOT_AVAILABLE,
     EVENT_NOT_FOUND,
     EVENT_GROUP_NOT_FOUND,
-    EVENT_VENUE_MAP_INVALID_FILE,
     EVENT_STATS_NOT_AVAILABLE,
     EVENT_FEE_NOT_FOUND,
     FORBIDDEN,
@@ -49,10 +48,12 @@ from app.utils.errors import (
     INVALID_TIMEZONE,
     INVALID_CHECKIN_MODE,
     EVENT_RESOURCE_LINK_NOT_FOUND,
-    EVENT_RESOURCE_LINK_TITLE_REQUIRED
+    EVENT_RESOURCE_LINK_TITLE_REQUIRED,
+    EVENT_RESOURCE_LINK_TARGET_REQUIRED,
+    EVENT_RESOURCE_LINK_INVALID_FILE
 )
 
-from app.utils.auth import auth_optional, auth_required, event_admin_required
+from app.utils.auth import auth_required, event_admin_required
 from app.email_template.service import queue_emails
 from app.events.repository import EventRepository as event_repository
 from app.organisation.models import Organisation
@@ -107,32 +108,6 @@ def _resolve_event_group(organisation_id):
     if group is None or str(group.organisation_id) != str(organisation_id):
         return True, None, EVENT_GROUP_NOT_FOUND
     return True, group_id, None
-
-
-VENUE_MAP_FILE_ID_PATTERN = re.compile(r'^[0-9a-f]{32}$')
-VENUE_MAP_CONTENT_TYPES = {'image/png', 'image/jpeg', 'image/webp', 'image/gif', 'application/pdf'}
-
-
-def _resolve_venue_map_file_id():
-    """Reads `venue_map_file_id` from the request body. Returns (present, file_id,
-    error); `present` is False when the key is absent, `file_id` is None when the
-    map is cleared, and `error` is set when the id is not an uploaded PDF or image."""
-    body = request.get_json(silent=True)
-    if not isinstance(body, dict) or 'venue_map_file_id' not in body:
-        return False, None, None
-    file_id = body['venue_map_file_id']
-    if file_id is None or file_id == '':
-        return True, None, None
-    if not isinstance(file_id, str) or not VENUE_MAP_FILE_ID_PATTERN.match(file_id):
-        return True, None, EVENT_VENUE_MAP_INVALID_FILE
-    try:
-        blob = storage.get_storage_bucket().blob(file_id)
-        blob.reload()
-    except NotFound:
-        return True, None, EVENT_VENUE_MAP_INVALID_FILE
-    if blob.content_type not in VENUE_MAP_CONTENT_TYPES:
-        return True, None, EVENT_VENUE_MAP_INVALID_FILE
-    return True, file_id, None
 
 
 def _application_window(event):
@@ -232,7 +207,6 @@ event_fields = {
     'timezone': fields.String,
     'checkin_mode': fields.String,
     'event_group_id': fields.Integer(default=None),
-    'venue_map_file_id': fields.String(default=None),
     'languages': fields.Raw(attribute=lambda event: event.effective_languages if isinstance(event, Event) else [])
 }
 
@@ -394,11 +368,7 @@ class EventAPI(EventMixin, restful.Resource):
         event = event_repository.get_by_id(event_id)
         if not event:
             return EVENT_NOT_FOUND
-        result = marshal(event, event_fields)
-        current_user = user_repository.get_by_id(g.current_user['id'])
-        if not current_user.is_event_admin(event.id):
-            result['venue_map_file_id'] = None
-        return result, 200
+        return marshal(event, event_fields), 200
 
     @auth_required
     def post(self):
@@ -416,10 +386,6 @@ class EventAPI(EventMixin, restful.Resource):
 
         if event_repository.exists_by_key(args['key']):
             return EVENT_KEY_IN_USE
-
-        venue_map_present, venue_map_file_id, venue_map_error = _resolve_venue_map_file_id()
-        if venue_map_error:
-            return venue_map_error
 
         timezone = args['timezone'] or 'UTC'
         if timezone not in pytz.all_timezones_set:
@@ -507,8 +473,6 @@ class EventAPI(EventMixin, restful.Resource):
             )
 
         event.event_group_id = group_id
-        if venue_map_present:
-            event.venue_map_file_id = venue_map_file_id
         event.add_event_role('admin', user_id)
         event = event_repository.add(event)
 
@@ -566,10 +530,6 @@ class EventAPI(EventMixin, restful.Resource):
         if error:
             return error
 
-        venue_map_present, venue_map_file_id, venue_map_error = _resolve_venue_map_file_id()
-        if venue_map_error:
-            return venue_map_error
-
         if EventType[args['event_type'].upper()] == EventType.JOURNAL:
             update_journal_event(
                 event,
@@ -618,8 +578,6 @@ class EventAPI(EventMixin, restful.Resource):
             )
         if group_present:
             event.event_group_id = group_id
-        if venue_map_present:
-            event.venue_map_file_id = venue_map_file_id
         db.session.commit()
 
         event = event_repository.get_by_id(event.id)
@@ -838,11 +796,6 @@ class EventsByKeyAPI(EventsKeyMixin, restful.Resource):
             event, 
             event_status.get_event_status(event.id, user_id),
             language)
-        current_user = user_repository.get_by_id(user_id)
-        can_see_venue_map = (
-            current_user.is_event_admin(event.id) or
-            AttendanceRepository.is_confirmed_guest(event.id, user_id))
-        info['venue_map_file_id'] = event.venue_map_file_id if can_see_venue_map else None
         return info, 200
 
 
@@ -1024,17 +977,8 @@ class EventRoleAPI(EventRoleMixin, restful.Resource):
         return {}, 200
 
 
-event_resource_link_fields = {
-    'id': fields.Integer,
-    'event_id': fields.Integer,
-    'title': fields.String,
-    'title_en': fields.String,
-    'title_fr': fields.String,
-    'url': fields.String,
-    'category': fields.String,
-    'icon': fields.String,
-    'sort_order': fields.Integer,
-}
+RESOURCE_LINK_FILE_ID_PATTERN = re.compile(r'^[0-9a-f]{32}$')
+RESOURCE_LINK_FILE_CONTENT_TYPES = {'image/png', 'image/jpeg', 'image/webp', 'image/gif', 'application/pdf'}
 
 
 def _resource_link_titles(event, args):
@@ -1049,6 +993,52 @@ def _resource_link_titles(event, args):
     return titles
 
 
+def _validate_resource_link_file(file_id):
+    """Returns an error unless `file_id` names an uploaded PDF or raster image."""
+    if not RESOURCE_LINK_FILE_ID_PATTERN.match(file_id):
+        return EVENT_RESOURCE_LINK_INVALID_FILE
+    try:
+        blob = storage.get_storage_bucket().blob(file_id)
+        blob.reload()
+    except NotFound:
+        return EVENT_RESOURCE_LINK_INVALID_FILE
+    if blob.content_type not in RESOURCE_LINK_FILE_CONTENT_TYPES:
+        return EVENT_RESOURCE_LINK_INVALID_FILE
+    return None
+
+
+def _resource_link_target(args):
+    """Returns (url, file_id, file_name, error) from the request arguments. Exactly
+    one of url and file_id must be given; file_name is kept only with file_id."""
+    url = (args.get('url') or '').strip() or None
+    file_id = (args.get('file_id') or '').strip() or None
+    if (url is None) == (file_id is None):
+        return None, None, None, EVENT_RESOURCE_LINK_TARGET_REQUIRED
+    if url is not None:
+        return url, None, None, None
+    error = _validate_resource_link_file(file_id)
+    if error:
+        return None, None, None, error
+    file_name = re.split(r'[/\\]', args.get('file_name') or '')[-1].strip()[:255] or None
+    return None, file_id, file_name, None
+
+
+def _resource_link_dict(link, language):
+    return {
+        'id': link.id,
+        'event_id': link.event_id,
+        'title': link.get_title(language),
+        'title_en': link.title_en,
+        'title_fr': link.title_fr,
+        'url': link.url,
+        'file_id': link.file_id,
+        'file_name': link.file_name,
+        'category': link.category,
+        'icon': link.icon,
+        'sort_order': link.sort_order,
+    }
+
+
 class EventResourceLinkAPI(restful.Resource):
 
     resource_get_parser = reqparse.RequestParser()
@@ -1059,7 +1049,9 @@ class EventResourceLinkAPI(restful.Resource):
     resource_post_parser.add_argument('event_id', type=int, required=True)
     resource_post_parser.add_argument('title_en', type=str, required=False)
     resource_post_parser.add_argument('title_fr', type=str, required=False)
-    resource_post_parser.add_argument('url', type=str, required=True)
+    resource_post_parser.add_argument('url', type=str, required=False)
+    resource_post_parser.add_argument('file_id', type=str, required=False)
+    resource_post_parser.add_argument('file_name', type=str, required=False)
     resource_post_parser.add_argument('category', type=str, required=False)
     resource_post_parser.add_argument('icon', type=str, required=False)
     resource_post_parser.add_argument('sort_order', type=int, required=False)
@@ -1069,7 +1061,9 @@ class EventResourceLinkAPI(restful.Resource):
     resource_put_parser.add_argument('event_id', type=int, required=True)
     resource_put_parser.add_argument('title_en', type=str, required=False)
     resource_put_parser.add_argument('title_fr', type=str, required=False)
-    resource_put_parser.add_argument('url', type=str, required=True)
+    resource_put_parser.add_argument('url', type=str, required=False)
+    resource_put_parser.add_argument('file_id', type=str, required=False)
+    resource_put_parser.add_argument('file_name', type=str, required=False)
     resource_put_parser.add_argument('category', type=str, required=False)
     resource_put_parser.add_argument('icon', type=str, required=False)
     resource_put_parser.add_argument('sort_order', type=int, required=False)
@@ -1078,30 +1072,22 @@ class EventResourceLinkAPI(restful.Resource):
     resource_delete_parser.add_argument('id', type=int, required=True, location='args')
     resource_delete_parser.add_argument('event_id', type=int, required=True, location='args')
 
-    @auth_optional
+    @auth_required
     def get(self):
         args = self.resource_get_parser.parse_args()
         event = event_repository.get_by_id(args['event_id'])
         if not event:
             return EVENT_NOT_FOUND
+        user_id = g.current_user['id']
+        current_user = user_repository.get_by_id(user_id)
+        if not (current_user.is_event_admin(event.id) or
+                AttendanceRepository.is_confirmed_guest(event.id, user_id)):
+            return FORBIDDEN
         language = event.resolve_language(args['language'])
         links = db.session.query(EventResourceLink).filter_by(
             event_id=args['event_id']
-        ).order_by(EventResourceLink.sort_order).all()
-        result = []
-        for link in links:
-            result.append({
-                'id': link.id,
-                'event_id': link.event_id,
-                'title': link.get_title(language),
-                'title_en': link.title_en,
-                'title_fr': link.title_fr,
-                'url': link.url,
-                'category': link.category,
-                'icon': link.icon,
-                'sort_order': link.sort_order,
-            })
-        return result, 200
+        ).order_by(EventResourceLink.sort_order, EventResourceLink.id).all()
+        return [_resource_link_dict(link, language) for link in links], 200
 
     @auth_required
     def post(self):
@@ -1116,28 +1102,23 @@ class EventResourceLinkAPI(restful.Resource):
         titles = _resource_link_titles(event, args)
         if titles is None:
             return EVENT_RESOURCE_LINK_TITLE_REQUIRED
+        url, file_id, file_name, error = _resource_link_target(args)
+        if error:
+            return error
         link = EventResourceLink(
             event_id=args['event_id'],
             title_en=titles['en'],
-            url=args['url'],
+            url=url,
             title_fr=titles['fr'],
             category=args['category'],
             icon=args['icon'],
-            sort_order=args['sort_order'] or 0
+            sort_order=args['sort_order'] or 0,
+            file_id=file_id,
+            file_name=file_name
         )
         db.session.add(link)
         db.session.commit()
-        return {
-            'id': link.id,
-            'event_id': link.event_id,
-            'title': link.get_title(link.event.primary_language),
-            'title_en': link.title_en,
-            'title_fr': link.title_fr,
-            'url': link.url,
-            'category': link.category,
-            'icon': link.icon,
-            'sort_order': link.sort_order,
-        }, 201
+        return _resource_link_dict(link, link.event.primary_language), 201
 
     @auth_required
     def put(self):
@@ -1154,24 +1135,19 @@ class EventResourceLinkAPI(restful.Resource):
         titles = _resource_link_titles(link.event, args)
         if titles is None:
             return EVENT_RESOURCE_LINK_TITLE_REQUIRED
+        url, file_id, file_name, error = _resource_link_target(args)
+        if error:
+            return error
         link.title_en = titles['en']
         link.title_fr = titles['fr']
-        link.url = args['url']
+        link.url = url
+        link.file_id = file_id
+        link.file_name = file_name
         link.category = args['category']
         link.icon = args['icon']
         link.sort_order = args['sort_order'] if args['sort_order'] is not None else link.sort_order
         db.session.commit()
-        return {
-            'id': link.id,
-            'event_id': link.event_id,
-            'title': link.get_title(link.event.primary_language),
-            'title_en': link.title_en,
-            'title_fr': link.title_fr,
-            'url': link.url,
-            'category': link.category,
-            'icon': link.icon,
-            'sort_order': link.sort_order,
-        }, 200
+        return _resource_link_dict(link, link.event.primary_language), 200
 
     @auth_required
     def delete(self):
