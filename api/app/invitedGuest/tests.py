@@ -1,4 +1,5 @@
 import json
+from unittest import mock
 
 from datetime import datetime, timedelta
 
@@ -10,6 +11,7 @@ from app.applicationModel.models import ApplicationForm
 from app.responses.models import Response
 from app.organisation.models import Organisation
 from app.outbox.models import OutboxMessage
+from app.invitedGuest.models import InvitedGuest
 
 
 INVITED_GUEST = {
@@ -148,6 +150,23 @@ class InvitedGuestTest(ApiTestCase):
                          INVITED_GUEST['email'])
         self.assertEqual(data[1]['user']['email'],
                          INVITED_GUEST_2['email'])
+
+    def test_create_invitedGuest_create_user_rolls_back_when_email_fails(self):
+        self.seed_static_data()
+        with mock.patch(
+            'app.invitedGuest.responses.queue_email',
+            side_effect=RuntimeError('template broken'),
+        ):
+            response = self.app.post(
+                '/api/v1/invitedGuest/create',
+                data=USER_DATA,
+                headers=self.adminHeaders,
+            )
+        self.assertEqual(response.status_code, 500)
+        self.assertIsNone(
+            db.session.query(AppUser).filter_by(email=USER_DATA['email']).first()
+        )
+        self.assertEqual(db.session.query(InvitedGuest).count(), 0)
 
 class InvitedGuestTagAPITest(ApiTestCase):
     def _seed_static_data(self):

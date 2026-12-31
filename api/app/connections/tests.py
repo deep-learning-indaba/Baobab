@@ -626,6 +626,29 @@ class ConnectionApiTest(ApiTestCase):
         data = json.loads(resp.data)
         self.assertEqual(data['connection']['state'], 'blocked')
 
+    def test_connection_accept_is_atomic(self):
+        ConnectionRepository.upsert_request(self.event_id, self.user_a_id, self.user_b_id)
+        with patch('app.connections.api.db.session.commit', side_effect=RuntimeError('commit failed')):
+            with self.assertRaises(RuntimeError):
+                self.app.post(
+                    '/api/v1/connection/respond',
+                    data=json.dumps({
+                        'event_id': self.event_id,
+                        'from_user_id': self.user_a_id,
+                        'action': 'accept',
+                    }),
+                    content_type='application/json',
+                    headers=self.hdr_b,
+                )
+        forward = db.session.query(Connection).filter_by(
+            event_id=self.event_id, from_user_id=self.user_a_id, to_user_id=self.user_b_id
+        ).first()
+        reverse = db.session.query(Connection).filter_by(
+            event_id=self.event_id, from_user_id=self.user_b_id, to_user_id=self.user_a_id
+        ).first()
+        self.assertEqual(forward.status, ConnectionStatus.PENDING)
+        self.assertIsNone(reverse)
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -1,5 +1,6 @@
 from datetime import datetime
 import json
+from unittest import mock
 
 from app import db
 from app.attendance.models import Attendance, EventQRToken, Checkin, EventIndemnity
@@ -364,6 +365,32 @@ class AttendanceApiTest(ApiTestCase):
         self.assertFalse(attendance.confirmed)
         self.assertTrue(attendance.indemnity_signed)
         self.assertTrue(attendance.badge_exported)
+
+    def test_delete_attendance_rolls_back_when_save_fails(self):
+        self.seed_static_data()
+        self.setup_delete_attendance()
+        checkin = Checkin(
+            event_id=1,
+            user_id=1,
+            checked_in_by_user_id=2,
+            method='manual',
+            day=None,
+        )
+        db.session.add(checkin)
+        db.session.commit()
+
+        header = self.get_auth_header_for('ra@ra.com')
+        params = {'user_id': 1, 'event_id': 1}
+        with mock.patch('app.attendance.api.attendance_repository.save', side_effect=RuntimeError('db error')):
+            with self.assertRaises(RuntimeError):
+                self.app.delete('/api/v1/attendance', headers=header, data=params)
+
+        self.assertEqual(
+            db.session.query(Checkin).filter_by(event_id=1, user_id=1).count(),
+            1,
+        )
+        attendance = attendance_repository.get(1, 1)
+        self.assertTrue(attendance.confirmed)
 
 
 class IndemnitySigningTest(AttendanceApiTest):
@@ -889,6 +916,29 @@ class CheckinAPITest(ApiTestCase):
         attendance = attendance_repository.get(self.event_id, self.guest_id)
         self.assertIsNotNone(attendance)
         self.assertFalse(attendance.confirmed)
+
+    def test_checkin_post_rolls_back_when_email_queue_fails(self):
+        self.seed_static_data()
+        header = self.get_auth_header_for('volunteer@test.com')
+        with mock.patch('app.attendance.api.queue_email', side_effect=RuntimeError('mail down')):
+            with self.assertRaises(RuntimeError):
+                self.app.post(
+                    '/api/v1/checkin',
+                    headers=header,
+                    data={
+                        'event_id': self.event_id,
+                        'user_id': self.guest_id,
+                        'indemnity_signed': True,
+                    },
+                )
+        self.assertEqual(
+            db.session.query(Checkin).filter_by(event_id=self.event_id, user_id=self.guest_id).count(),
+            0,
+        )
+        self.assertEqual(
+            db.session.query(Attendance).filter_by(event_id=self.event_id, user_id=self.guest_id).count(),
+            0,
+        )
 
 
 class BadgeExportAPITest(ApiTestCase):

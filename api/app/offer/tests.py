@@ -9,6 +9,7 @@ from app.forms.models import Form, FormResponse
 from app.offer.repository import OfferRepository as offer_repository
 from app.outcome.repository import OutcomeRepository as outcome_repository
 from app.outcome.models import Outcome, Status
+from app.invoice.models import Invoice
 from app.outbox.models import OutboxMessage
 import mock
 
@@ -354,7 +355,55 @@ class OfferApiTest(ApiTestCase):
         self.assertEqual(data['payment_amount'], 1000)
         self.assertEqual(data['payment_currency'], 'usd')
         self.assertEqual(data['invoice_id'], 1)
-        
+
+    def test_offer_post_rolls_back_when_email_queue_fails(self):
+        self._seed_static_data(add_offer=False)
+        tag = self.add_tag(event_id=self.event_id, tag_type='GRANT')
+        tag_id = tag.id
+        now = datetime.utcnow()
+        payload = {
+            'event_id': self.event_id,
+            'user_id': 1,
+            'offer_date': now.strftime('%Y-%m-%dT%H:%M:%S.%fZ'),
+            'expiry_date': (now + timedelta(days=10)).strftime('%Y-%m-%dT%H:%M:%S.%fZ'),
+            'payment_required': False,
+            'grant_tags': [{'id': tag_id}],
+            'note_tags': [],
+        }
+        with mock.patch('app.offer.api.queue_email', side_effect=RuntimeError('template broken')):
+            with self.assertRaises(RuntimeError):
+                self.app.post(
+                    '/api/v1/offer',
+                    data=json.dumps(payload),
+                    content_type='application/json',
+                    headers=self.adminHeaders,
+                )
+        self.assertEqual(db.session.query(Offer).count(), 0)
+        self.assertEqual(db.session.query(OfferTag).count(), 0)
+        self.assertEqual(db.session.query(Outcome).count(), 0)
+
+    def test_offer_put_paid_rolls_back_when_invoice_fails(self):
+        self._seed_static_data()
+        offer_id = self.offer_with_payment_id
+        with mock.patch(
+            'app.invoice.service.generator.from_invoice_model',
+            side_effect=RuntimeError('invoice generator down'),
+        ):
+            response = self.app.put(
+                '/api/v1/offer',
+                data=json.dumps({
+                    'offer_id': offer_id,
+                    'candidate_response': True,
+                    'grant_tags': [],
+                }),
+                content_type='application/json',
+                headers=self.headers2,
+            )
+        self.assertEqual(response.status_code, 500)
+        reloaded = db.session.query(Offer).get(offer_id)
+        self.assertIsNone(reloaded.candidate_response)
+        self.assertEqual(db.session.query(Invoice).count(), 0)
+
 
 class OfferTagAPITest(ApiTestCase):
 

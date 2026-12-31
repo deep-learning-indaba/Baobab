@@ -6,7 +6,7 @@ import warnings
 import os
 
 from app import db
-from app.invoice.models import PaymentStatus, InvoicePaymentStatus, StripeWebhookEvent
+from app.invoice.models import Invoice, PaymentStatus, InvoicePaymentStatus, StripeWebhookEvent
 from app.invoice.repository import InvoiceRepository as invoice_repository
 from app.utils.auth import sign_payload
 from app.utils.testing import ApiTestCase
@@ -545,6 +545,41 @@ class InvoiceAdminApiTest(BaseInvoiceApiTest):
         data = json.loads(response.data)
         self.assertEqual(response.status_code, 400)
         self.assertEqual(data["message"], "Cannot cancel an invoice that's already been paid.")
+
+    def test_issue_invoices_batch_rolls_back_all_on_second_failure(self):
+        fee = self.add_event_fee(self.event_id, self.treasurer_id, amount=100.00)
+        fee_id = fee.id
+        other_applicant = self.add_user("second_applicant@user.com")
+        offer1 = self.add_offer(self.applicant_id, self.event_id, payment_required=True)
+        offer2 = self.add_offer(other_applicant.id, self.event_id, payment_required=True)
+        offer1_id, offer2_id = offer1.id, offer2.id
+
+        from app.invoice import generator as invoice_generator
+        real_from_invoice_model = invoice_generator.from_invoice_model
+        calls = {'n': 0}
+
+        def fail_on_second(invoice, org):
+            calls['n'] += 1
+            if calls['n'] == 2:
+                raise RuntimeError('generator failed on second invoice')
+            return real_from_invoice_model(invoice, org)
+
+        due_date = (datetime.utcnow() + timedelta(days=10)).strftime('%Y-%m-%dT%H:%M:%SZ')
+        header = self.get_auth_header_for(self.treasurer_email)
+        with patch('app.invoice.service.generator.from_invoice_model', side_effect=fail_on_second):
+            with self.assertRaises(RuntimeError):
+                self.app.post(
+                    self.url,
+                    headers=header,
+                    data=json.dumps({
+                        'event_id': self.event_id,
+                        'due_date': due_date,
+                        'offer_ids': [offer1_id, offer2_id],
+                        'event_fee_ids': [fee_id],
+                    }),
+                    content_type='application/json',
+                )
+        self.assertEqual(db.session.query(Invoice).count(), 0)
 
 class PaymentsApiTest(BaseInvoiceApiTest):
     def __init__(self, *args, **kwargs):

@@ -483,6 +483,35 @@ class UserApiTest(ApiTestCase):
         self.assertEqual(data[1]['submitted_timestamp'], None)
         self.assertEqual(data[1]['is_withdrawn'], True)
 
+    def test_user_signup_rolls_back_when_email_queue_fails(self):
+        self.seed_static_data()
+        with patch('app.users.api.queue_email', side_effect=RuntimeError('mail down')):
+            with self.assertRaises(RuntimeError):
+                self.app.post(
+                    '/api/v1/user',
+                    data=json.dumps(USER_DATA),
+                    content_type='application/json',
+                )
+        self.assertIsNone(
+            db.session.query(AppUser).filter_by(email=USER_DATA['email']).first()
+        )
+
+    def test_password_reset_rolls_back_when_email_queue_fails(self):
+        self.seed_static_data()
+        user = self.add_user('resetuser@email.com')
+        user_id = user.id
+        with patch('app.users.api.queue_email', side_effect=RuntimeError('mail down')):
+            with self.assertRaises(RuntimeError):
+                self.app.post(
+                    '/api/v1/password-reset/request',
+                    data=json.dumps({'email': 'resetuser@email.com'}),
+                    content_type='application/json',
+                )
+        self.assertEqual(
+            db.session.query(PasswordReset).filter_by(user_id=user_id).count(),
+            0,
+        )
+
 
 class UserCommentAPITest(ApiTestCase):
 
