@@ -163,6 +163,8 @@ class InvitedGuestTest(ApiTestCase):
                 headers=self.adminHeaders,
             )
         self.assertEqual(response.status_code, 500)
+        data = json.loads(response.data)
+        self.assertNotIn('was added', data['message'])
         self.assertIsNone(
             db.session.query(AppUser).filter_by(email=USER_DATA['email']).first()
         )

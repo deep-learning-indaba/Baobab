@@ -129,10 +129,13 @@ def _registration_confirmed(user_id, event_id):
 
 def _queue(email_type, user, event, context=None):
     """Emails are a side effect: a failure is logged, never surfaced, so the
-    submission it accompanies still succeeds. Does not commit; the caller
-    commits so the primary change and outbox rows land atomically."""
+    submission it accompanies still succeeds. Flushing inside a savepoint
+    isolates DB errors on the outbox insert from the caller's transaction."""
+    db.session.flush()
     try:
-        queue_email(email_type, user, event=event, context=context)
+        with db.session.begin_nested():
+            queue_email(email_type, user, event=event, context=context)
+            db.session.flush()
     except Exception as e:
         LOGGER.error('Could not queue {} email for user {}: {}'.format(email_type, user.id, e))
 
@@ -145,22 +148,27 @@ def on_submitted(response):
     event = form.event
     if form.form_type == form_system.REGISTRATION and not response.is_test:
         accept_on_registration(user.id, event.id, commit=False)
-    language = user_language_for_event(user, event)
-    sections = answer_sections(response, language)
+    db.session.flush()
 
-    if form.form_type == form_system.APPLICATION:
-        context = {'response': {'applicant': user, 'sections': sections}}
-        _queue('application-submitted', user, event, context)
-        if event.event_type == EventType.JOURNAL and not response.is_test:
-            for admin in EventRepository.get_event_admins(event_id=event.id):
-                _queue('application-submitted', admin, event, context)
-    else:
-        answers = [pair for section in sections for pair in section['answers']]
-        context = {'registration': {
-            'confirmed': _registration_confirmed(user.id, event.id),
-            'answers': answers,
-        }}
-        _queue('registration-received', user, event, context)
+    try:
+        language = user_language_for_event(user, event)
+        sections = answer_sections(response, language)
+
+        if form.form_type == form_system.APPLICATION:
+            context = {'response': {'applicant': user, 'sections': sections}}
+            _queue('application-submitted', user, event, context)
+            if event.event_type == EventType.JOURNAL and not response.is_test:
+                for admin in EventRepository.get_event_admins(event_id=event.id):
+                    _queue('application-submitted', admin, event, context)
+        else:
+            answers = [pair for section in sections for pair in section['answers']]
+            context = {'registration': {
+                'confirmed': _registration_confirmed(user.id, event.id),
+                'answers': answers,
+            }}
+            _queue('registration-received', user, event, context)
+    except Exception as e:
+        LOGGER.error('Could not prepare submission email for response {}: {}'.format(response.id, e))
 
 
 def on_withdrawn(response):

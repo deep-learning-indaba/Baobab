@@ -182,7 +182,9 @@ class InvitedGuestAPI(restful.Resource):
         try:
             invited_guest_repository.delete_invited_guest(invited_guest_id, commit=False)
             try:
-                queue_email('guest-removal', user, event=event, context={'guest': role})
+                with db.session.begin_nested():
+                    queue_email('guest-removal', user, event=event, context={'guest': role})
+                    db.session.flush()
             except Exception as e:
                 LOGGER.error('Failed to send removal email to guest with user Id {}, due to {}'.format(user.id, e))
             db.session.commit()

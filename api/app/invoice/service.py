@@ -73,6 +73,8 @@ def issue_invoice_for_offer(offer: Offer, event_fees: Sequence[EventFee], due_da
     invoice_pdf = None
     try:
         invoice_repository.add(invoice, commit=False)
+        db.session.expire(offer, ['offer_invoices'])
+        db.session.expire(invoice, ['invoice_payment_statuses'])
 
         invoice_pdf, invoice_number = generator.from_invoice_model(invoice, g.organisation)
         filename = f"invoice_{invoice_number}.pdf"

@@ -1935,14 +1935,17 @@ class FormResponseDetailAdminAPI(restful.Resource):
             form_name = _form_name(form, user_language_for_event(user, event))
 
             _delete_response(response)
+            db.session.flush()
 
             email_sent = False
             if not is_test:
-                # A broken template must not prevent deleting the response;
-                # report email_sent=False so the admin can follow up by hand.
+                # A broken template or outbox insert failure must not prevent deleting
+                # the response; report email_sent=False so the admin can follow up by hand.
                 email_sent = True
                 try:
-                    queue_email('form-response-deleted', user, event=event, context={'form': {'name': form_name}})
+                    with db.session.begin_nested():
+                        queue_email('form-response-deleted', user, event=event, context={'form': {'name': form_name}})
+                        db.session.flush()
                 except Exception as e:
                     LOGGER.error(f"Failed to queue response deletion email to user {user.id}: {str(e)}")
                     email_sent = False

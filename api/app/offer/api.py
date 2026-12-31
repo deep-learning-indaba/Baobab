@@ -83,9 +83,12 @@ def validate_offer_tags(event_id, grant_tags, note_tags):
 
 
 def confirm_offer_payment(offer: Offer, commit=True):
+    db.session.flush()
     ok = True
     try:
-        queue_email('offer-paid', offer.user, event=offer.event, context={'offer': offer})
+        with db.session.begin_nested():
+            queue_email('offer-paid', offer.user, event=offer.event, context={'offer': offer})
+            db.session.flush()
     except Exception as e:
         LOGGER.error(
             'Error occured while sending email to {}: {}'.format(offer.user.email, e))
@@ -108,10 +111,16 @@ def confirm_offer_payment(offer: Offer, commit=True):
 
 
 def notify_offer_reset(offer: Offer, commit=True):
+    if not commit:
+        db.session.flush()
     try:
-        queue_email('offer-reset', offer.user, event=offer.event, context={'offer': offer})
         if commit:
+            queue_email('offer-reset', offer.user, event=offer.event, context={'offer': offer})
             db.session.commit()
+        else:
+            with db.session.begin_nested():
+                queue_email('offer-reset', offer.user, event=offer.event, context={'offer': offer})
+                db.session.flush()
         return True
     except Exception as e:
         if commit:

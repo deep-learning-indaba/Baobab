@@ -269,10 +269,15 @@ class RegistrationApi(restful.Resource):
                         pairs.append({'question': question.headline,
                                       'answer': _get_answer_value(answer, question)})
 
-            queue_email('registration-received', user, event=event,
-                        context={'registration': {'confirmed': confirmed, 'answers': pairs}})
             if commit:
+                queue_email('registration-received', user, event=event,
+                            context={'registration': {'confirmed': confirmed, 'answers': pairs}})
                 db.session.commit()
+            else:
+                with db.session.begin_nested():
+                    queue_email('registration-received', user, event=event,
+                                context={'registration': {'confirmed': confirmed, 'answers': pairs}})
+                    db.session.flush()
             return True
 
         except Exception as e:
@@ -396,10 +401,16 @@ class RegistrationConfirmedAPI(RegistrationAdminMixin, restful.Resource):
 
 
 def send_registration_confirmation_mail(user, event, commit=True):
+    if not commit:
+        db.session.flush()
     try:
-        queue_email('registration-confirmed', user, event=event)
         if commit:
+            queue_email('registration-confirmed', user, event=event)
             db.session.commit()
+        else:
+            with db.session.begin_nested():
+                queue_email('registration-confirmed', user, event=event)
+                db.session.flush()
         return True
     except Exception as e:
         if commit:

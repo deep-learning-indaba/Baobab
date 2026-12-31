@@ -257,6 +257,37 @@ class ApplicationLifecycleTest(NewFormSystemTestCase):
         self._withdraw(response_id)
         self.assertEqual(len(self._emails('withdrawal')), 1)
 
+    def test_submit_succeeds_when_outbox_insert_fails(self):
+        from unittest import mock
+        from app.outbox.models import OutboxMessage
+
+        response_id = self._application(self.applicant_id, submitted=False)
+
+        def queue_invalid_outbox(*args, **kwargs):
+            # Missing required NOT NULL columns triggers an IntegrityError on flush.
+            db.session.add(OutboxMessage())
+
+        with mock.patch('app.forms.lifecycle.queue_email', side_effect=queue_invalid_outbox):
+            response, data = self._submit(response_id)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(data['is_submitted'])
+        reloaded = db.session.query(FormResponse).get(response_id)
+        self.assertTrue(reloaded.is_submitted)
+        self.assertEqual(len(self._emails('application-submitted')), 0)
+
+    def test_submit_succeeds_when_answer_sections_raises(self):
+        from unittest import mock
+
+        response_id = self._application(self.applicant_id, submitted=False)
+        with mock.patch('app.forms.lifecycle.answer_sections', side_effect=ValueError('bad option')):
+            response, data = self._submit(response_id)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(data['is_submitted'])
+        reloaded = db.session.query(FormResponse).get(response_id)
+        self.assertTrue(reloaded.is_submitted)
+
     def test_admin_status_update_keeps_flags_exclusive(self):
         response_id = self._application(self.applicant_id)
         url = '/api/v1/forms/{}/responses/{}/admin-status?event_id={}'.format(

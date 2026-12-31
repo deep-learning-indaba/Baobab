@@ -123,14 +123,17 @@ def _process_row(generated_document, document_template, user, event, language,
     bucket.blob(blob_name).upload_from_string(pdf_bytes, content_type='application/pdf')
 
     generated_document.mark_generated(blob_name, filename, snapshot)
+    db.session.flush()
 
     if document_template.delivery_mode != 'none':
         # The PDF already exists and is downloadable; a delivery problem must
         # not turn it into a failed document. An admin can resend it.
         try:
-            _enqueue_delivery_email(
-                document_template, generated_document, user, event, filename, language, commit=False
-            )
+            with db.session.begin_nested():
+                _enqueue_delivery_email(
+                    document_template, generated_document, user, event, filename, language, commit=False
+                )
+                db.session.flush()
         except Exception as e:
             LOGGER.exception('Could not queue the delivery email for generated document %s', generated_document.id)
             generated_document.email_skipped_reason = '{}: {}'.format(EMAIL_NOT_QUEUED_REASON, e)[:255]

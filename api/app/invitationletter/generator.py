@@ -166,6 +166,12 @@ def generate(template_path, event_id, work_address, addressed_to, residential_ad
         return False
     finally:
         if output_file and os.path.exists(output_file):
-            os.remove(output_file)
+            try:
+                os.remove(output_file)
+            except OSError as e:
+                LOGGER.warning('Failed to remove temporary invitation letter %s: %s', output_file, e)
         if copied_document_id:
-            drive_service.files().delete(fileId=copied_document_id).execute()
+            try:
+                drive_service.files().delete(fileId=copied_document_id).execute()
+            except Exception as e:
+                LOGGER.warning('Failed to delete temporary Google Doc %s: %s', copied_document_id, e)

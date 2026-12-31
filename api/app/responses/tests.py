@@ -9,6 +9,7 @@ from unittest import skip
 import dateutil.parser
 
 from app import db
+from app.responses.models import Response
 from app.utils.testing import ApiTestCase
 
 
@@ -367,6 +368,66 @@ class ResponseApiTest(ApiTestCase):
         answer = data['answers'][1]
         self.assertEqual(answer['value'], 'This is the 2nd answer.')
         self.assertEqual(answer['question_id'], self.question2_id)
+
+    def test_post_validation_failure_keeps_draft_answers(self):
+        self._seed_data()
+        response_data = {
+            'application_form_id': self.form_id,
+            'is_submitted': True,
+            'answers': [
+                {
+                    'question_id': self.question_id,
+                    'value': 'Draft answer to keep',
+                }
+            ],
+        }
+
+        response = self.app.post(
+            '/api/v1/response',
+            data=json.dumps(response_data),
+            content_type='application/json',
+            headers={'Authorization': self.user_data['token']},
+            query_string={'language': 'en'},
+        )
+        self.assertEqual(response.status_code, 422)
+
+        saved = db.session.query(Response).filter_by(
+            user_id=self.user_data['id'], application_form_id=self.form_id
+        ).first()
+        self.assertIsNotNone(saved)
+        self.assertFalse(saved.is_submitted)
+        self.assertEqual([(a.question_id, a.value) for a in saved.answers], [
+            (self.question_id, 'Draft answer to keep'),
+        ])
+
+    def test_put_validation_failure_keeps_draft_answers(self):
+        self._seed_data()
+        update_data = {
+            'id': self.response_id,
+            'application_form_id': self.form_id,
+            'is_submitted': True,
+            'answers': [
+                {
+                    'question_id': self.question_id,
+                    'value': 'Updated draft answer',
+                }
+            ],
+        }
+
+        response = self.app.put(
+            '/api/v1/response',
+            data=json.dumps(update_data),
+            content_type='application/json',
+            headers={'Authorization': self.other_user_data['token']},
+            query_string={'language': 'en'},
+        )
+        self.assertEqual(response.status_code, 422)
+
+        saved = db.session.query(Response).get(self.response_id)
+        self.assertFalse(saved.is_submitted)
+        self.assertEqual([(a.question_id, a.value) for a in saved.answers], [
+            (self.question_id, 'Updated draft answer'),
+        ])
 
     def test_update_missing(self):
         """Test that 404 is returned if we try to update a response that doesn't exist."""

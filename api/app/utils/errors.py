@@ -121,7 +121,7 @@ REGISTRATION_NOT_FOUND = (
 EMAIL_NOT_SENT = (
     {'message': 'Email failed to send'}, 500)
 INVITED_GUEST_EMAIL_FAILED = (
-    {'message': 'The invited guest was added added to the database, but the email failed to send. You may want to contact them manually.'}, 500)
+    {'message': 'Failed to send the invitation email; no changes were saved. Please try again.'}, 500)
 ATTENDANCE_ALREADY_CONFIRMED = (
     {'message': 'Attendance has already been confirmed for this user and event.'}, 400)
 ATTENDANCE_NOT_FOUND = (

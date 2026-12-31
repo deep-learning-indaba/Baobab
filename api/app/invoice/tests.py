@@ -581,6 +581,38 @@ class InvoiceAdminApiTest(BaseInvoiceApiTest):
                 )
         self.assertEqual(db.session.query(Invoice).count(), 0)
 
+    def test_zero_fee_invoice_email_renders_invoice_number_and_paid_status(self):
+        from app.outbox.models import OutboxMessage
+
+        self.add_email_template(
+            'invoice',
+            template='Invoice={{ offer.invoice_number }} Paid={{ offer.is_paid }}',
+            event_id=self.event_id,
+        )
+        fee = self.add_event_fee(self.event_id, self.treasurer_id, amount=0.00)
+        fee_id = fee.id
+        offer = self.add_offer(self.applicant_id, self.event_id, payment_required=True)
+        offer_id = offer.id
+
+        due_date = (datetime.utcnow() + timedelta(days=10)).strftime('%Y-%m-%dT%H:%M:%SZ')
+        header = self.get_auth_header_for(self.treasurer_email)
+        response = self.app.post(
+            self.url,
+            headers=header,
+            data=json.dumps({
+                'event_id': self.event_id,
+                'due_date': due_date,
+                'offer_ids': [offer_id],
+                'event_fee_ids': [fee_id],
+            }),
+            content_type='application/json',
+        )
+        self.assertEqual(response.status_code, 201)
+        invoice = db.session.query(Invoice).one()
+        email = db.session.query(OutboxMessage).filter_by(template_key='invoice').one()
+        self.assertIn(f'Invoice={invoice.invoice_number}', email.body_text)
+        self.assertIn('Paid=true', email.body_text)
+
 class PaymentsApiTest(BaseInvoiceApiTest):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)

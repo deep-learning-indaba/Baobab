@@ -163,7 +163,7 @@ class ResponseAPI(ResponseMixin, restful.Resource):
         if is_submitted:
             is_valid, validation_errors = self.validate_response(response, application_form)
             if not is_valid:
-                db.session.rollback()
+                db.session.commit()
                 return validation_errors, 422
 
             response.submit()
@@ -225,7 +225,7 @@ class ResponseAPI(ResponseMixin, restful.Resource):
         if is_submitted:
             is_valid, validation_errors = self.validate_response(response, application_form)
             if not is_valid:
-                db.session.rollback()
+                db.session.commit()
                 return validation_errors, 422
 
             response.submit()
@@ -260,12 +260,15 @@ class ResponseAPI(ResponseMixin, restful.Resource):
             return errors.UNAUTHORIZED
 
         response.withdraw()
+        db.session.flush()
 
         try:
             user = user_repository.get_by_id(current_user_id)
             event = response.application_form.event
 
-            queue_email('withdrawal', user, event=event)
+            with db.session.begin_nested():
+                queue_email('withdrawal', user, event=event)
+                db.session.flush()
         except Exception:
             LOGGER.error('Failed to send withdrawal confirmation email for response with ID : {id}, but the response was withdrawn succesfully'.format(id=args['id']))
 
@@ -291,12 +294,17 @@ class ResponseAPI(ResponseMixin, restful.Resource):
 
         try:
             language = user_language_for_event(user, event)
-            queue_email('application-submitted', user, event=event, context={'response': {
+            context = {'response': {
                 'applicant': response.user,
                 'sections': strings.response_answer_sections(answers, language, application_form),
-            }})
+            }}
             if commit:
+                queue_email('application-submitted', user, event=event, context=context)
                 db.session.commit()
+            else:
+                with db.session.begin_nested():
+                    queue_email('application-submitted', user, event=event, context=context)
+                    db.session.flush()
 
         except Exception as e:
             if commit:

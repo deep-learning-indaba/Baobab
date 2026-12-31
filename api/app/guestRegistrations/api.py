@@ -258,10 +258,15 @@ class GuestRegistrationApi(restful.Resource):
                         pairs.append({'question': question.headline,
                                       'answer': _get_answer_value(answer, question)})
 
-            queue_email('guest-registration-confirmation', user, event=event,
-                        context={'registration': {'confirmed': True, 'answers': pairs}})
             if commit:
+                queue_email('guest-registration-confirmation', user, event=event,
+                            context={'registration': {'confirmed': True, 'answers': pairs}})
                 db.session.commit()
+            else:
+                with db.session.begin_nested():
+                    queue_email('guest-registration-confirmation', user, event=event,
+                                context={'registration': {'confirmed': True, 'answers': pairs}})
+                    db.session.flush()
 
             return True
 
