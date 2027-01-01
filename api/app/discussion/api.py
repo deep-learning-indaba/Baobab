@@ -31,6 +31,11 @@ def _is_moderator(user_id, event_id):
     return is_event_moderator(user_id, event_id)
 
 
+def _can_read(event_id, user_id):
+    """Confirmed guests take part in discussions; moderators can read them without being guests."""
+    return _is_confirmed_guest(event_id, user_id) or _is_moderator(user_id, event_id)
+
+
 def _emit(event, user_id, event_type, metadata=None):
     """Best-effort engagement event. Never let analytics break a request."""
     try:
@@ -192,7 +197,7 @@ def _serialize_space(space, user_id):
 
 
 class DiscussionSpaceListAPI(restful.Resource):
-    """GET  /api/v1/discussion/space?event_id=   list spaces (any confirmed guest)
+    """GET  /api/v1/discussion/space?event_id=   list spaces (confirmed guest or moderator)
        POST /api/v1/discussion/space              create a space (comms officer)"""
 
     @auth_required
@@ -201,7 +206,7 @@ class DiscussionSpaceListAPI(restful.Resource):
         parser.add_argument('event_id', type=int, required=True)
         args = parser.parse_args()
         event_id, user_id = args['event_id'], g.current_user['id']
-        if not _is_confirmed_guest(event_id, user_id):
+        if not _can_read(event_id, user_id):
             return errors.FORBIDDEN
         include_archived = _is_moderator(user_id, event_id)
         spaces = repo.list_spaces(event_id, include_archived=include_archived)
@@ -231,7 +236,7 @@ class DiscussionSpaceListAPI(restful.Resource):
 
 
 class DiscussionSpaceAPI(restful.Resource):
-    """GET    /api/v1/discussion/space/<id>?event_id=   space detail (any confirmed guest, incl. archived)
+    """GET    /api/v1/discussion/space/<id>?event_id=   space detail (confirmed guest or moderator, incl. archived)
        PUT    /api/v1/discussion/space/<id>   edit a space (comms officer)
        DELETE /api/v1/discussion/space/<id>   archive (if non-empty) or delete (if empty)"""
 
@@ -241,7 +246,7 @@ class DiscussionSpaceAPI(restful.Resource):
         parser.add_argument('event_id', type=int, required=True)
         args = parser.parse_args()
         event_id, user_id = args['event_id'], g.current_user['id']
-        if not _is_confirmed_guest(event_id, user_id):
+        if not _can_read(event_id, user_id):
             return errors.FORBIDDEN
 
         space = _get_valid_space(space_id, event_id)
@@ -311,7 +316,7 @@ class DiscussionThreadListAPI(restful.Resource):
         parser.add_argument('space_id', type=int, required=True)
         args = parser.parse_args()
         event_id, space_id, user_id = args['event_id'], args['space_id'], g.current_user['id']
-        if not _is_confirmed_guest(event_id, user_id):
+        if not _can_read(event_id, user_id):
             return errors.FORBIDDEN
         if not _get_valid_space(space_id, event_id):
             return {'message': 'Space not found'}, 404
@@ -364,7 +369,7 @@ class DiscussionThreadDetailAPI(restful.Resource):
         parser.add_argument('event_id', type=int, required=True)
         args = parser.parse_args()
         event_id, user_id = args['event_id'], g.current_user['id']
-        if not _is_confirmed_guest(event_id, user_id):
+        if not _can_read(event_id, user_id):
             return errors.FORBIDDEN
         thread = repo.get_thread(thread_id)
         if not thread or thread.event_id != event_id:

@@ -56,6 +56,15 @@ class EventRepository(BaseRepository):
                          .all()
     
     @staticmethod
+    def get_past_with_role_for_organisation(organisation_id, user_id):
+        """Past events the user holds an event role on, such as admin or reviewer."""
+        return db.session.query(Event)\
+                         .filter(Event.end_date < datetime.now(), Event.event_type != EventType.JOURNAL)\
+                         .filter_by(organisation_id=organisation_id)\
+                         .filter(Event.event_roles.any(EventRole.user_id == user_id))\
+                         .all()
+
+    @staticmethod
     def get_event_fee(event_id, event_fee_id):
         return (
             db.session.query(EventFee)

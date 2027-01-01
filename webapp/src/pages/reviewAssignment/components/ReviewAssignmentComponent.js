@@ -388,7 +388,7 @@ class ReviewAssignmentComponent extends Component {
     }
 
     if (this.state.reviewFormMissing) {
-      return <FormNotAvailable message={t('Create a review form in Form Configuration before assigning reviews.')} />;
+      return <FormNotAvailable message={t('Create a review form in Forms before assigning reviews.')} />;
     }
 
     const columns = [{
@@ -449,7 +449,7 @@ class ReviewAssignmentComponent extends Component {
           )}
 
           <div>
-            <h1 className="font-heading text-2xl font-bold text-foreground mb-1">{t('Review Assignment')}</h1>
+            <h1 className="font-heading text-2xl font-bold text-foreground mb-1">{t('Assign reviews')}</h1>
             <p className="text-sm text-muted-foreground">{t('Review allocations and assign candidates to reviewers.')}</p>
           </div>
 

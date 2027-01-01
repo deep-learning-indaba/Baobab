@@ -1,7 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { useTranslation } from 'react-i18next';
 import { discussionService } from '../../services/eventApp/discussion.service';
-import { isCommsOfficer } from '../../utils/user';
 import Modal, { ConfirmModal } from '../../components/Modal';
 import DiscussionThreadListItem from './DiscussionThreadListItem';
 import { stripMarkdown } from '../../utils/markdown';
@@ -88,13 +87,13 @@ function SpaceEditorModal(props) {
   );
 }
 
+/** The event's discussion spaces: for members to browse, or with `manage`, for moderators to set up. */
 function DiscussionSpaces(props) {
-  var event = props.event, history = props.history, user = props.user;
+  var event = props.event, history = props.history, manage = props.manage;
   var { t } = useTranslation();
   var eventId = event && event.id;
   var eventKey = event && event.key;
   var timezone = (event && event.timezone) || 'UTC';
-  var isAdmin = isCommsOfficer(user, event);
 
   var [tab, setTab] = useState(TABS.SPACES);
 
@@ -156,8 +155,8 @@ function DiscussionSpaces(props) {
   return (
     <div className="w-full max-w-5xl mx-auto pt-6 space-y-4">
       <div className="flex items-center justify-between">
-        <h1 className="font-heading text-2xl font-bold text-foreground">{t('Discussion')}</h1>
-        {tab === TABS.SPACES && isAdmin && (
+        <h1 className="font-heading text-2xl font-bold text-foreground">{manage ? t('Spaces') : t('Discussion')}</h1>
+        {manage && (
           <button
             onClick={function () { setEditorSpace(null); }}
             className="bg-primary text-primary-foreground text-sm font-semibold px-4 py-2 rounded-full"
@@ -167,7 +166,7 @@ function DiscussionSpaces(props) {
         )}
       </div>
 
-      <div className="flex gap-2 border-b border-border">
+      {!manage && <div className="flex gap-2 border-b border-border">
         {[TABS.SPACES, TABS.SUBSCRIPTIONS].map(function (tb) {
           var label = tb === TABS.SPACES ? t('Spaces') : t('My subscriptions');
           return (
@@ -180,7 +179,7 @@ function DiscussionSpaces(props) {
             </button>
           );
         })}
-      </div>
+      </div>}
 
       {tab === TABS.SPACES && (
         <React.Fragment>
@@ -189,7 +188,7 @@ function DiscussionSpaces(props) {
 
           {!loading && !error && spaces.length === 0 && (
             <p className="text-sm text-muted-foreground py-8 text-center">
-              {isAdmin ? t('No spaces yet. Create one to get started.') : t('Discussion has not been set up for this event yet.')}
+              {manage ? t('No spaces yet. Create one to get started.') : t('Discussion has not been set up for this event yet.')}
             </p>
           )}
 
@@ -219,7 +218,7 @@ function DiscussionSpaces(props) {
                         {t('{{count}} threads', { count: space.thread_count })}
                       </p>
                     </button>
-                    {isAdmin && (
+                    {manage && (
                       <div className="flex-shrink-0 flex gap-2">
                         <button
                           onClick={function () { setEditorSpace(space); }}

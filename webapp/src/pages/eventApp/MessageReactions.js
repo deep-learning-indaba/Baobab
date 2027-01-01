@@ -13,7 +13,7 @@ function sortedUsers(users) {
 }
 
 function MessageReactions(props) {
-  var reactions = props.reactions || [], t = props.t, onAdd = props.onAdd, onRemove = props.onRemove;
+  var reactions = props.reactions || [], t = props.t, onAdd = props.onAdd, onRemove = props.onRemove, readOnly = props.readOnly;
 
   var [openEmoji, setOpenEmoji] = useState(null);   // emoji key whose names list is showing
   var [pinned, setPinned] = useState(false);        // opened by click, so hover-out must not close it
@@ -59,6 +59,8 @@ function MessageReactions(props) {
   }
 
   var mine = reactions.reduce(function (acc, r) { if (r.reacted_by_me) acc[r.emoji] = true; return acc; }, {});
+
+  if (readOnly && reactions.length === 0) return null;
 
   return (
     <div ref={rootRef} className="mt-3 flex flex-wrap items-center gap-1.5">
@@ -112,7 +114,7 @@ function MessageReactions(props) {
                       );
                     })}
                   </ul>
-                  {!r.reacted_by_me && (
+                  {!readOnly && !r.reacted_by_me && (
                     <div className="px-3 pt-1.5 mt-1 border-t border-border">
                       <button
                         onClick={function () { handleAdd(r.emoji); }}
@@ -130,7 +132,7 @@ function MessageReactions(props) {
         );
       })}
 
-      <div className="relative">
+      {!readOnly && <div className="relative">
         <button
           onClick={function () { setOpenEmoji(null); setPinned(false); setPickerOpen(!pickerOpen); }}
           aria-label={t('Add reaction')}
@@ -163,7 +165,7 @@ function MessageReactions(props) {
             </div>
           </div>
         )}
-      </div>
+      </div>}
     </div>
   );
 }

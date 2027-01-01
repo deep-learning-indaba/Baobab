@@ -137,7 +137,7 @@ class Connections extends Component {
 
     return (
       <div className="w-full max-w-2xl mx-auto pt-6 space-y-4">
-        <h1 className="font-heading text-2xl font-bold text-foreground text-left">{t('Connections')}</h1>
+        <h1 className="font-heading text-2xl font-bold text-foreground text-left">{t('My connections')}</h1>
 
         {/* Tabs */}
         <div className="flex gap-1 border-b border-border overflow-x-auto">

@@ -1,8 +1,10 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { Link } from 'react-router-dom';
 import { eventGroupService, groupDisplayName } from '../../services/eventGroups';
 import { organisationService } from '../../services/organisation/organisation.service';
-import { Button } from '../../components/ui/button';
+import { Button, buttonVariants } from '../../components/ui/button';
+import { canCreateEvents, creatableGroupIds, isEventAdmin } from '../../utils/user';
 import { Badge } from '../../components/ui/badge';
 import { Card } from '../../components/ui/card';
 import Loading from '../../components/Loading';
@@ -169,11 +171,15 @@ const CreatorsPanel = ({ group, panelId, creators, onLoaded }) => {
   );
 };
 
-/** Admin page for the organisation's event groups and which event belongs to which. */
+/**
+ * The organisation's events, by group. Organisation admins can also edit the groups and
+ * move events between them; event creators see the groups they create events in.
+ */
 const EventGroups = () => {
   const { t, i18n } = useTranslation();
   const user = readUser();
   const isAdmin = !!(user && user.is_admin);
+  const canOpen = canCreateEvents(user);
   const language = i18n.language;
 
   const [groups, setGroups] = useState(null);
@@ -186,6 +192,7 @@ const EventGroups = () => {
   const [saving, setSaving] = useState(false);
   const [formError, setFormError] = useState(null);
   const [showPast, setShowPast] = useState(false);
+  const [editingGroups, setEditingGroups] = useState(false);
   const [rowStatus, setRowStatus] = useState({});
   const [creatorsByGroup, setCreatorsByGroup] = useState({});
   const [openCreators, setOpenCreators] = useState({});
@@ -212,7 +219,7 @@ const EventGroups = () => {
   }), [language]);
 
   useEffect(() => {
-    if (!isAdmin) return;
+    if (!canOpen) return;
     organisationService.getOrganisation().then((result) => {
       if (result.error) {
         setLoadError(result.error);
@@ -221,13 +228,13 @@ const EventGroups = () => {
       setLanguages(result.organisation.languages || []);
     });
     loadGroups();
-  }, [isAdmin, loadGroups]);
+  }, [canOpen, loadGroups]);
 
   useEffect(() => {
-    if (isAdmin) loadEvents();
-  }, [isAdmin, loadEvents]);
+    if (canOpen) loadEvents();
+  }, [canOpen, loadEvents]);
 
-  if (!isAdmin) {
+  if (!canOpen) {
     return (
       <div className="max-w-3xl mx-auto py-8 px-4">
         <ErrorBox>{t("You don't have permission to view this page.")}</ErrorBox>
@@ -326,12 +333,44 @@ const EventGroups = () => {
     ...groups.map((g) => ({ value: g.id, label: groupDisplayName(g, language) })),
   ];
 
-  return (
-    <div className="max-w-3xl mx-auto py-8 px-4 space-y-6">
-      <h1 className="font-heading text-2xl font-semibold text-foreground">{t('Event groups')}</h1>
+  const creatableGroups = isAdmin ? [] : creatableGroupIds(user);
+  const sections = [
+    ...groups
+      .filter((g) => isAdmin || creatableGroups.includes(g.id))
+      .map((g) => ({ id: g.id, name: groupDisplayName(g, language) })),
+    { id: null, name: groups.length > 0 ? t('No group') : null },
+  ].map((section) => ({
+    ...section,
+    events: visibleEvents.filter((e) => (e.event_group_id ?? null) === section.id),
+  })).filter((section) => section.events.length > 0);
 
+  return (
+    <div className="max-w-5xl mx-auto py-8 px-4 space-y-6 text-left">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <h1 className="font-heading text-2xl font-semibold text-foreground">{t('Events')}</h1>
+        <div className="flex flex-wrap gap-2">
+          {isAdmin && (
+            <Button variant="secondary" aria-expanded={editingGroups} onClick={() => setEditingGroups(!editingGroups)}>
+              {editingGroups ? t('Done editing groups') : t('Edit groups')}
+            </Button>
+          )}
+          <Link to="/eventConfig" className={`${buttonVariants()} !text-primary-foreground`}>
+            <i className="fas fa-plus" aria-hidden="true" />
+            {t('New event')}
+          </Link>
+        </div>
+      </div>
+
+      {loadError && <ErrorBox>{loadError}</ErrorBox>}
+
+      {editingGroups && (
       <Card className="p-5 space-y-4">
-        <h2 className="font-heading text-lg font-semibold text-foreground">{t('Event groups')}</h2>
+        <div className="space-y-1">
+          <h2 className="font-heading text-lg font-semibold text-foreground">{t('Event groups')}</h2>
+          <p className="text-sm text-muted-foreground">
+            {t('Groups are the headings that events are listed under. Choose the group of each event in the list below.')}
+          </p>
+        </div>
         {actionError && <ErrorBox>{actionError}</ErrorBox>}
         {groups.length === 0 && !adding && (
           <p className="text-sm text-muted-foreground">
@@ -433,45 +472,66 @@ const EventGroups = () => {
           </Button>
         )}
       </Card>
+      )}
 
-      <Card className="p-5 space-y-4">
-        <h2 className="font-heading text-lg font-semibold text-foreground">{t('Events')}</h2>
-        <label className="flex items-center gap-2 text-sm text-foreground">
-          <input
-            type="checkbox"
-            checked={showPast}
-            onChange={(e) => setShowPast(e.target.checked)}
-          />
-          {t('Show past events')}
-        </label>
-        <ul className="space-y-3">
-          {visibleEvents.map((event) => {
-            const status = rowStatus[event.id];
-            const selected = groupOptions.find((o) => o.value === (event.event_group_id ?? null)) || groupOptions[0];
-            return (
-              <li key={event.id} className="rounded-lg border border-border p-3 space-y-2">
-                <div className="flex items-center gap-2 flex-wrap">
-                  <span className="font-semibold text-foreground">{event.name}</span>
-                  <Badge variant="secondary">{typeLabel(event.event_type)}</Badge>
-                  <span className="text-sm text-muted-foreground">
-                    {formatDate(event.start_date)} - {formatDate(event.end_date)}
-                  </span>
-                </div>
-                <FormSelect
-                  id={`event-group-${event.id}`}
-                  value={selected}
-                  options={groupOptions}
-                  onChange={(id, option) => assign(event, option.value)}
-                />
-                {status && status.saved && (
-                  <p role="status" className="text-sm text-muted-foreground">{t('Saved')}</p>
-                )}
-                {status && status.error && <ErrorBox>{status.error}</ErrorBox>}
-              </li>
-            );
-          })}
-        </ul>
-      </Card>
+      <label className="flex items-center gap-2 !mb-4 text-sm text-foreground">
+        <input
+          type="checkbox"
+          checked={showPast}
+          onChange={(e) => setShowPast(e.target.checked)}
+        />
+        {t('Show past events')}
+      </label>
+
+      {sections.length === 0 && (
+        <p className="text-sm text-muted-foreground py-8 text-center">{t('No events to show.')}</p>
+      )}
+
+      {sections.map((section) => (
+        <section key={section.id === null ? 'none' : section.id} className="space-y-3">
+          {section.name && <h2 className="font-heading text-lg font-semibold text-foreground">{section.name}</h2>}
+          <Card className="p-0">
+            <ul className="divide-y divide-border">
+              {section.events.map((event) => {
+                const status = rowStatus[event.id];
+                const selected = groupOptions.find((o) => o.value === (event.event_group_id ?? null)) || groupOptions[0];
+                return (
+                  <li key={event.id} className="px-5 py-4 space-y-2">
+                    <div className="flex items-center gap-x-3 gap-y-1 flex-wrap">
+                      <Link to={`/${event.key}`} className="font-semibold !text-foreground hover:!text-primary">{event.name}</Link>
+                      <Badge variant="secondary">{typeLabel(event.event_type)}</Badge>
+                      <span className="text-sm text-muted-foreground">
+                        {[event.start_date, event.end_date].filter(Boolean).map(formatDate).join(' – ')}
+                      </span>
+                      {isEventAdmin(user, event) && (
+                        <Link
+                          to={`/${event.key}/dashboard`}
+                          aria-label={t('Manage {{name}}', { name: event.name })}
+                          className={`${buttonVariants({ variant: 'outline', size: 'sm' })} ml-auto`}
+                        >
+                          {t('Manage')}
+                        </Link>
+                      )}
+                    </div>
+                    {editingGroups && (
+                      <FormSelect
+                        id={`event-group-${event.id}`}
+                        value={selected}
+                        options={groupOptions}
+                        onChange={(id, option) => assign(event, option.value)}
+                      />
+                    )}
+                    {status && status.saved && (
+                      <p role="status" className="text-sm text-muted-foreground">{t('Saved')}</p>
+                    )}
+                    {status && status.error && <ErrorBox>{status.error}</ErrorBox>}
+                  </li>
+                );
+              })}
+            </ul>
+          </Card>
+        </section>
+      ))}
     </div>
   );
 };

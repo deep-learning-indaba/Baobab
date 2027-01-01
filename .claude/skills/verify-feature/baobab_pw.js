@@ -9,7 +9,10 @@ const path = require('path');
 
 // Accounts created by `flask seed-agent` (api/app/utils/seed_agent.py), all
 // sharing the password in BAOBAB_TEST_PASSWORD.
-const ROLES = ['admin', 'user', 'event-admin', 'reviewer', 'applicant', 'guest'];
+const ROLES = [
+  'admin', 'user', 'event-admin', 'reviewer', 'applicant', 'guest', 'registration-admin',
+  'registration-volunteer', 'treasurer', 'programme-editor', 'comms-officer', 'form-viewer', 'event-creator',
+];
 
 async function openSession(chromium, opts = {}) {
   const role = opts.as || 'admin';

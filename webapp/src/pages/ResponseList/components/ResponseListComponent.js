@@ -270,7 +270,7 @@ class ResponseListComponent extends Component {
                 )}
 
                 <div className="bg-white rounded-2xl shadow-sm border border-border p-8 space-y-6" key="response-table">
-                    <h1 className="font-heading text-2xl font-bold text-foreground mb-6">{t("Response List")}</h1>
+                    <h1 className="font-heading text-2xl font-bold text-foreground mb-6">{t("Applications")}</h1>
 
                     <div className="grid grid-cols-1 md:grid-cols-4 gap-6">
                         <div className="space-y-2">

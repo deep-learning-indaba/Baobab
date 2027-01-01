@@ -1,5 +1,10 @@
-import EventNav from '../../components/EventNav';
 import React, { Component } from "react";
+import EventNav from '../../components/EventNav';
+import SidebarLayout from '../../components/SidebarLayout';
+import PageTabs from '../../components/PageTabs';
+import { describeNavigation, isAttendedEvent, mobileTabs } from '../../navigation/eventNav';
+import { markArrived } from '../../utils/arrival';
+import { documentsService } from '../../services/documents';
 import { Link, Redirect, Route, Switch } from "react-router-dom";
 import { eventService } from "../../services/events/events.service";
 import { announcementService } from "../../services/eventApp/announcement.service";
@@ -12,13 +17,9 @@ import Review from "../review";
 import ReviewList from "../reviewList"
 import ReviewAssignment from "../reviewAssignment";
 import ReviewHistory from "../reviewHistory";
-import EventStats from "../eventStats";
 import EventConfig from "../eventConfig";
 import TagConfig from "../tagConfig";
-import ProfileList from "../profileList";
-import ViewProfile from "../viewprofile";
 import InvitedGuests from "../invitedGuests";
-import CreateInvitedGuests from "../createInvitedGuest";
 import Registration from "../registration";
 import InvitedLetter from "../invitationLetter";
 import OrganisersAdmin from "../organisers";
@@ -37,18 +38,17 @@ import ReviewDashboard from "../reviewDashboard";
 import { ReviewQueuePage, ReviewPage, ReviewHistoryPage, ReviewDashboardPage } from "../formReviews";
 import { Attendance, Indemnity } from '../attendance';
 import EventRoleAdmin from "../eventRoleAdmin";
-import FormManagement from "../formManagement";
 import FormPreviewPage from "../formPreview";
 import FormResponseList from "../formResponseList";
 import FormResponseDetail from "../formResponseDetail";
 import ApplicationFormResponsePage from "../applicationFormResponse";
 import FormConfigPage from "../formConfig";
 import FormResponsesPage from "../formResponses";
-import { isEventAdmin } from "../../utils/user";
+import { isCommsOfficer, isEventAdmin } from "../../utils/user";
 import { withTranslation, useTranslation } from 'react-i18next';
 import { useInstall } from '../../context/InstallContext';
 import { isPushSupported, getNotificationPermission, registerPushSubscription } from '../../utils/push';
-import { EventAppProgramme, ProgrammeEditor, EventAppAnnouncements, AnnouncementDetail, AnnouncementsAdmin, MyTicket, CheckinConsole, BadgeExport, MyProfile, ViewMemberProfile, ProfileBrowser, ScanConnect, Connections, ConnectLanding, DiscussionSpaces, DiscussionBoard, DiscussionThread, NewDiscussionThread, DiscussionReportsAdmin, ProfileReportsAdmin } from '../eventApp';
+import { EventAppProgramme, ProgrammeEditor, EventAppAnnouncements, AnnouncementDetail, AnnouncementsAdmin, MyTicket, CheckinConsole, BadgeExport, MyProfile, ViewMemberProfile, ProfileBrowser, ScanConnect, Connections, ConnectLanding, DiscussionSpaces, DiscussionBoard, DiscussionThread, NewDiscussionThread, CommunityReports } from '../eventApp';
 import EventDashboard from '../eventDashboard';
 import ResourceLinksAdmin from '../resourceLinks';
 import { getEventLanguages } from '../../utils/eventLanguages';
@@ -296,11 +296,13 @@ class EventInfo extends Component {
         {/* Quick links */}
         {isConfirmedGuest && (
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+            {isAttendedEvent(event) && <>
             <QuickTile to={`/${eventKey}/app/ticket`}          icon="fas fa-ticket-alt"  label={t('My Ticket')} />
-            <QuickTile to={`/${eventKey}/app/profile`}         icon="fas fa-user"         label={t('My Profile')} />
+            <QuickTile to={`/${eventKey}/app/profile`}         icon="fas fa-user"         label={t('Public profile')} />
             <QuickTile to={`/${eventKey}/app/scan`}            icon="fas fa-qrcode"       label={t('Scan Badge')} />
             <QuickTile to={`/${eventKey}/event-app/programme`} icon="fas fa-calendar-alt" label={t('Programme')} />
             <QuickTile to={`/${eventKey}/event-app/discussion`} icon="fas fa-comments"      label={t('Discussion')} />
+            </>}
             {appContentLoaded && links.map(link => {
               const cls = iconCls(link.icon);
               const isEmoji = link.icon && !cls;
@@ -326,7 +328,7 @@ class EventInfo extends Component {
         )}
 
         {/* Announcements */}
-        {isConfirmedGuest && appContentLoaded && announcements.length > 0 && (
+        {isConfirmedGuest && isAttendedEvent(event) && appContentLoaded && announcements.length > 0 && (
           <div className="space-y-3">
             <div className="flex items-center justify-between px-0.5">
               <p className="text-xs font-bold text-muted-foreground uppercase tracking-widest">{t('Announcements')}</p>
@@ -448,8 +450,9 @@ class EventHome extends Component {
       event: null,
       error: null,
       isLoading: true,
-      sidebarOpen: false,
-      isConfirmedGuest: false,
+      // null until it is known
+      isConfirmedGuest: null,
+      hasDocuments: false,
     };
   }
 
@@ -458,6 +461,8 @@ class EventHome extends Component {
 
     this.setState({
       isLoading: true,
+      isConfirmedGuest: null,
+      hasDocuments: false,
     });
 
     eventService.getByKey(eventKey).then((response) => {
@@ -471,24 +476,53 @@ class EventHome extends Component {
         () => {
           this.props.setEvent(eventKey, this.state.event);
           if (this.state.event) {
-            this.loadConfirmedGuest(this.state.event.id);
+            this.loadParticipation(this.state.event.id);
           }
         }
       );
     });
   };
 
-  loadConfirmedGuest = (eventId) => {
+  loadParticipation = (eventId) => {
     if (!this.props.user || !eventId) {
       return;
     }
+    const isCurrent = () => this.state.event && this.state.event.id === eventId;
     attendanceService.isConfirmedGuest(eventId).then(result => {
-      this.setState({ isConfirmedGuest: result.isConfirmedGuest });
+      if (isCurrent()) this.setState({ isConfirmedGuest: !!result.isConfirmedGuest });
+    });
+    documentsService.getAvailableDocuments(eventId).then(result => {
+      if (isCurrent()) this.setState({ hasDocuments: (result.data || []).length > 0 });
+    });
+  };
+
+  // Picks up edited details without unmounting the page that saved them.
+  onEventSaved = (eventKey) => {
+    if (eventKey !== this.state.eventKey) {
+      window.location.assign(`/${eventKey}/eventConfig`);
+      return;
+    }
+    eventService.getByKey(eventKey).then((response) => {
+      if (response.event) {
+        this.setState({ event: response.event });
+        this.props.setEvent(eventKey, response.event);
+      }
     });
   };
 
   componentDidMount() {
+    if (this.props.user) markArrived();
     this.loadEvent();
+  }
+
+  componentWillUnmount() {
+    this.props.setEvent(null, null);
+  }
+
+  componentDidUpdate(prevProps) {
+    if (prevProps.match.params.eventKey !== this.props.match.params.eventKey) {
+      this.loadEvent();
+    }
   }
 
   render() {
@@ -525,58 +559,37 @@ class EventHome extends Component {
         </div>
       );
     }
-    const { sidebarOpen } = this.state;
-    const closeSidebar = () => this.setState({ sidebarOpen: false });
 
-    const sidebarClass = `event-sidebar${sidebarOpen ? ' event-sidebar--open' : ''}`;
+    const { isConfirmedGuest, hasDocuments, eventKey } = this.state;
+    const { location } = this.props;
+    const context = { user: this.props.user, event, isConfirmedGuest, hasDocuments };
+    const navigation = describeNavigation(context, location.pathname.slice(match.url.replace(/\/$/, '').length));
+    const { currentItem, showTabs } = navigation;
+    const linkTo = path => `/${eventKey}${path}`;
+    const isCurrentPath = path => location.pathname.replace(/\/$/, '').toLowerCase() === linkTo(path).toLowerCase();
 
     return (
-      <div className="flex flex-1 min-h-0 overflow-hidden bg-[#f8f9fa] -mx-4 md:-mx-8 -mt-8 -mb-8 md:-mb-12">
-        {/* Backdrop — mobile only, shown when drawer is open */}
-        {sidebarOpen && (
-          <div
-            className="fixed inset-0 bg-black/40 z-30 md:hidden"
-            onClick={closeSidebar}
+      <SidebarLayout
+        locationKey={location.pathname}
+        bottomTabs={mobileTabs(navigation, context).map(item => ({
+          ...item, to: linkTo(item.path), active: !!currentItem && currentItem.id === item.id,
+        }))}
+        renderMenu={close => (
+          <EventNav eventKey={eventKey} event={event} navigation={navigation} onClose={close} />
+        )}
+      >
+        {showTabs && (
+          <PageTabs
+            label={this.props.t(currentItem.label)}
+            tabs={currentItem.tabs.map(tab => ({ ...tab, to: linkTo(tab.path), active: isCurrentPath(tab.path) }))}
+            action={currentItem.action && { ...currentItem.action, to: linkTo(currentItem.action.path) }}
           />
         )}
-
-        {/* Sidebar */}
-        <div className={sidebarClass}>
-          {/* Mobile close button */}
-          <div className="mobile-only justify-end mb-2 -mr-1">
-            <button
-              className="p-1.5 rounded-lg text-foreground/60 hover:bg-surface-high hover:text-foreground transition-colors"
-              onClick={closeSidebar}
-              aria-label="Close menu"
-            >
-              <i className="fas fa-times" style={{ fontSize: 18 }} />
-            </button>
-          </div>
-          <EventNav
-            eventKey={this.state.eventKey}
-            event={event}
-            user={this.props.user}
-            organisation={organisation}
-            onClose={closeSidebar}
-            isConfirmedGuest={this.state.isConfirmedGuest}
-          />
-        </div>
-
-        <div className="flex-1 overflow-y-auto py-8 px-4 md:px-8 min-w-0">
-          {/* Mobile hamburger button */}
-          <button
-            className="mobile-only items-center gap-2 mb-6 px-3 py-2 rounded-lg bg-white border border-border shadow-sm text-sm font-medium text-foreground hover:bg-surface-low transition-colors"
-            onClick={() => this.setState({ sidebarOpen: true })}
-            aria-label="Open menu"
-          >
-            <i className="fas fa-bars" style={{ fontSize: 16 }} />
-            Menu
-          </button>
           <EventLanguageNotice event={event} organisation={organisation} />
           <Route
             exact
           path={`${match.path}/`}
-          render={(props) => <EventInfoWithI18n {...props} event={event} user={this.props.user} isConfirmedGuest={this.state.isConfirmedGuest}/>}
+          render={(props) => <EventInfoWithI18n {...props} event={event} user={this.props.user} isConfirmedGuest={!!isConfirmedGuest}/>}
         />
         <Route
           exact
@@ -673,17 +686,17 @@ class EventHome extends Component {
         <Route
           exact
           path={`${match.path}/eventConfig`}
-          render={(props) => <EventConfig {...props} event={event} organisation={this.props.organisation} />}
+          render={(props) => <EventConfig {...props} event={event} organisation={this.props.organisation} section="details" onSaved={this.onEventSaved} />}
+        />
+        <Route
+          exact
+          path={`${match.path}/eventConfig/dates`}
+          render={(props) => <EventConfig {...props} event={event} organisation={this.props.organisation} section="dates" onSaved={this.onEventSaved} />}
         />
         <Route
           exact
           path={`${match.path}/tagConfig`}
           render={(props) => <TagConfig {...props} event={event} organisation={this.props.organisation} />}
-        />
-        <Route
-          exact
-          path={`${match.path}/eventStats`}
-          render={(props) => <EventStats {...props} event={event} />}
         />
         <Route
           exact
@@ -701,11 +714,6 @@ class EventHome extends Component {
           exact
           path={`${match.path}/invitedGuests`}
           render={(props) => <InvitedGuests {...props} event={event} />}
-        />
-        <Route
-          exact
-          path={`${match.path}/invitedGuests/create`}
-          render={(props) => <CreateInvitedGuests {...props} event={event} />}
         />
         <Route
           exact
@@ -745,11 +753,6 @@ class EventHome extends Component {
         />
         <Route
           exact
-          path={`${match.path}/profile-list`}
-          render={(props) => <ProfileList {...props} event={event} />}
-        />
-        <Route
-          exact
           path={`${match.path}/offer`}
           render={(props) => <Offer {...props} event={event} />}
         />
@@ -757,11 +760,6 @@ class EventHome extends Component {
           exact
           path={`${match.path}/registration`}
           render={(props) => <Registration {...props} event={event} />}
-        />
-        <Route
-          exact
-          path={`${match.path}/viewprofile/:id`}
-          render={(props) => <ViewProfile {...props} event={event} />}
         />
         <Route
           exact
@@ -776,7 +774,7 @@ class EventHome extends Component {
         <Route
           exact
           path={`${match.path}/applicationform`}
-          render={(props) => <ApplicationFormSetting
+          render={(props) => event.uses_new_forms ? <Redirect to={`/${event.key}/formConfig`} /> : <ApplicationFormSetting
             {...props}
             event={event}
             languages={getEventLanguages(event, organisation)}
@@ -785,7 +783,7 @@ class EventHome extends Component {
         <Route
           exact
           path={`${match.path}/reviewForm`}
-          render={(props) => <ReviewForm
+          render={(props) => event.uses_new_forms ? <Redirect to={`/${event.key}/formConfig`} /> : <ReviewForm
             {...props}
             event={event}
             languages={getEventLanguages(event, organisation)}
@@ -813,13 +811,10 @@ class EventHome extends Component {
         />
         <Route
           exact
-          path={`${match.path}/formManagement`}
-          render={(props) => <FormManagement {...props} event={event} user={this.props.user}/>}
-        />
-        <Route
-          exact
           path={`${match.path}/formResponses`}
-          render={(props) => <FormResponsesPage {...props} event={event} user={this.props.user} eventKey={this.state.eventKey}/>}
+          render={(props) => isEventAdmin(this.props.user, event)
+            ? <Redirect to={`/${event.key}/formConfig`} />
+            : <FormResponsesPage {...props} event={event} user={this.props.user} eventKey={this.state.eventKey}/>}
         />
         <Route
           exact
@@ -987,6 +982,8 @@ class EventHome extends Component {
             <DiscussionBoard
               {...props}
               event={event}
+              canPost={!!isConfirmedGuest}
+              fromCommunity={isConfirmedGuest === false && isCommsOfficer(this.props.user, event)}
               user={this.props.user}
             />
           )}
@@ -1009,32 +1006,42 @@ class EventHome extends Component {
             <DiscussionThread
               {...props}
               event={event}
+              canPost={!!isConfirmedGuest}
               user={this.props.user}
             />
           )}
         />
         <Route
           exact
-          path={`${match.path}/discussionReportsAdmin`}
-          render={(props) => (
-            <DiscussionReportsAdmin
+          path={`${match.path}/community`}
+          render={(props) => (isCommsOfficer(this.props.user, event) ? (
+            <DiscussionSpaces
               {...props}
               event={event}
               user={this.props.user}
+              manage
             />
-          )}
+          ) : <Redirect to={`/${event.key}/event-app/discussion`} />)}
         />
         <Route
           exact
-          path={`${match.path}/profileReportsAdmin`}
+          path={`${match.path}/communityReports`}
           render={(props) => (
-            <ProfileReportsAdmin
+            <CommunityReports
               {...props}
               event={event}
-              user={this.props.user}
+              canViewProfiles={!!isConfirmedGuest}
             />
           )}
         />
+        {['discussionReportsAdmin', 'profileReportsAdmin'].map(path => (
+          <Route
+            exact
+            key={path}
+            path={`${match.path}/${path}`}
+            render={() => <Redirect to={`/${event.key}/communityReports`} />}
+          />
+        ))}
         <Route
           exact
           path={`${match.path}/app/ticket`}
@@ -1134,10 +1141,9 @@ class EventHome extends Component {
             />
           )}
         />
-        </div>
-      </div>
+      </SidebarLayout>
     );
   }
 }
 
-export default EventHome;
+export default withTranslation()(EventHome);

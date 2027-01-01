@@ -523,7 +523,7 @@ class AttendanceTable extends React.Component {
         )}
 
         <div className="bg-white rounded-2xl shadow-sm border border-border p-8 space-y-6" key="attendance-table">
-          <h1 className="font-heading text-2xl font-bold text-foreground mb-6">{t("Check-in")}</h1>
+          <h1 className="font-heading text-2xl font-bold text-foreground mb-6">{t("Guest list")}</h1>
           <div className="mb-4 space-y-3">
             <FormTextBox
               placeholder={t("Search Full-name or Email")}

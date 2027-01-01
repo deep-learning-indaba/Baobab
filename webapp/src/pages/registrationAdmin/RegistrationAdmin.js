@@ -17,7 +17,7 @@ class RegistrationAdmin extends Component {
             {t('Registrations are confirmed automatically once the attendee’s offer is paid, or straight away when no payment is required. Invited guests are confirmed when they register.')}
           </p>
           <div className="flex flex-wrap gap-4 text-sm font-semibold">
-            <Link to={`/${event.key}/invoices-admin`} className="text-action hover:underline">{t('Invoices')}</Link>
+            <Link to={`/${event.key}/invoices-admin`} className="text-action hover:underline">{t('Payments')}</Link>
             {event.registration_form_id && (
               <Link to={`/${event.key}/form-responses/${event.registration_form_id}`} className="text-action hover:underline">
                 {t('Registration responses')}

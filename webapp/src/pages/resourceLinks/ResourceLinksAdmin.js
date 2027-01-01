@@ -447,7 +447,8 @@ class ResourceLinksAdmin extends Component {
     return (
       <div className="py-6 max-w-5xl mx-auto space-y-6">
         <Card className="p-8 rounded-2xl shadow-sm border border-border bg-white space-y-6">
-          <h1 className="font-heading text-2xl font-bold text-foreground">{t('Resource Links')}</h1>
+          <h1 className="font-heading text-2xl font-bold text-foreground">{t('Home page links')}</h1>
+          <p className="text-sm text-muted-foreground !mt-1">{t('Links and files shown to confirmed guests on the event home page.')}</p>
 
           {error && (
             <p className="text-sm text-error bg-error/10 border border-error/20 rounded-lg px-4 py-2">{error}</p>

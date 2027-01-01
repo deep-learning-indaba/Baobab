@@ -69,13 +69,23 @@ class UserDropdown extends Component {
 
           {this.state.isOpen && (
             <div className="absolute right-0 mt-2 w-48 rounded-xl shadow-lg bg-white border border-border py-1 z-50 origin-top-right">
-              <a
-                href="/profile"
-                className="block px-4 py-2 text-sm text-foreground hover:bg-surface-low transition-colors"
+              <NavLink
+                to="/profile"
+                className="block px-4 py-2 text-sm !text-foreground hover:bg-surface-low transition-colors"
                 onClick={() => this.setState({ isOpen: false })}
               >
-                {t("Profile")}
-              </a>
+                {t("Account")}
+              </NavLink>
+              {/* The profile is the same for every event, but its page needs one to load. */}
+              {this.props.eventKey && (
+                <NavLink
+                  to={`/${this.props.eventKey}/app/profile`}
+                  className="block px-4 py-2 text-sm !text-foreground hover:bg-surface-low transition-colors"
+                  onClick={() => this.setState({ isOpen: false })}
+                >
+                  {t("Public profile")}
+                </NavLink>
+              )}
               <div className="h-px bg-border/50 my-1"></div>
               <button
                 onClick={this.handleLogout}

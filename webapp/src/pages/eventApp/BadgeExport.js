@@ -184,7 +184,7 @@ class BadgeExport extends Component {
       <div className="py-6 px-4">
         <div className="flex items-center justify-between mb-6 no-print">
           <h1 className="text-2xl font-bold text-foreground">
-            {t('Badge Export')} ({allBadges.length})
+            {t('Badges')} ({allBadges.length})
           </h1>
           <div className="flex gap-3">
             <button
