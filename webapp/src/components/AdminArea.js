@@ -19,6 +19,9 @@ function AdminArea({ user, location, children }) {
   const current = items.find((page) => [page.path, ...(page.match || [])]
     .some((path) => matchPath(location.pathname, { path })));
 
+  // The page itself explains that the user has no access.
+  if (items.length === 0) return children;
+
   return (
     <SidebarLayout
       locationKey={location.pathname}

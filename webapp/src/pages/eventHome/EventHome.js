@@ -44,7 +44,7 @@ import FormResponseDetail from "../formResponseDetail";
 import ApplicationFormResponsePage from "../applicationFormResponse";
 import FormConfigPage from "../formConfig";
 import FormResponsesPage from "../formResponses";
-import { isEventAdmin } from "../../utils/user";
+import { isCommsOfficer, isEventAdmin } from "../../utils/user";
 import { withTranslation, useTranslation } from 'react-i18next';
 import { useInstall } from '../../context/InstallContext';
 import { isPushSupported, getNotificationPermission, registerPushSubscription } from '../../utils/push';
@@ -982,7 +982,8 @@ class EventHome extends Component {
             <DiscussionBoard
               {...props}
               event={event}
-              canPost={isConfirmedGuest !== false}
+              canPost={!!isConfirmedGuest}
+              fromCommunity={isConfirmedGuest === false && isCommsOfficer(this.props.user, event)}
               user={this.props.user}
             />
           )}
@@ -1005,7 +1006,7 @@ class EventHome extends Component {
             <DiscussionThread
               {...props}
               event={event}
-              canPost={isConfirmedGuest !== false}
+              canPost={!!isConfirmedGuest}
               user={this.props.user}
             />
           )}
@@ -1013,14 +1014,14 @@ class EventHome extends Component {
         <Route
           exact
           path={`${match.path}/community`}
-          render={(props) => (
+          render={(props) => (isCommsOfficer(this.props.user, event) ? (
             <DiscussionSpaces
               {...props}
               event={event}
               user={this.props.user}
               manage
             />
-          )}
+          ) : <Redirect to={`/${event.key}/event-app/discussion`} />)}
         />
         <Route
           exact

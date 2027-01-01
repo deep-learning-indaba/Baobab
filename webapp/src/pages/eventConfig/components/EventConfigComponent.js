@@ -202,7 +202,7 @@ class EventConfigComponent extends Component {
           allFieldsComplete: false,
           savedEventType: event_with_times.event_type
         });
-        this.props.onSaved(event_with_times.key);
+        if (this.props.onSaved) this.props.onSaved(event_with_times.key);
       }});
     }
     else {

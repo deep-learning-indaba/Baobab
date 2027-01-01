@@ -13,6 +13,7 @@ import {
  *   path     where the link goes, or a function of the context
  *   match    further paths that belong to the item; a path also covers everything beneath it
  *   types    event types the link is shown for (all when omitted)
+ *   applies  whether the event uses the page at all (always when omitted)
  *   visible  whether this user sees the link
  *   tabs     views of the same subject, shown as tabs above the page
  *
@@ -51,7 +52,8 @@ const REGISTRATIONS = {
   id: 'registrations', label: 'Registrations', icon: 'fa-user-check', path: '/registrationAdmin',
   types: ATTENDED_TYPES,
   // Registrations on the new form system are confirmed automatically.
-  visible: ctx => usesLegacyForms(ctx) && isRegistrationAdmin(ctx.user, ctx.event),
+  applies: usesLegacyForms,
+  visible: ctx => isRegistrationAdmin(ctx.user, ctx.event),
 };
 
 const PAYMENTS = {
@@ -165,7 +167,8 @@ const DOCUMENTS = [
     id: 'invitation-letter', label: 'Invitation Letter', icon: 'fa-envelope', path: '/invitationLetter',
     types: ATTENDED_TYPES,
     // On the new form system, generated documents take the place of this letter.
-    visible: ctx => usesLegacyForms(ctx) && isGuest(ctx),
+    applies: usesLegacyForms,
+    visible: isGuest,
   },
 ];
 
@@ -275,7 +278,9 @@ const MANAGE_SECTIONS = [
 const resolve = (value, ctx) => (typeof value === 'function' ? value(ctx) : value);
 
 const isVisible = (entry, ctx) =>
-  (!entry.types || entry.types.includes(ctx.event.event_type)) && (!entry.visible || !!entry.visible(ctx));
+  (!entry.types || entry.types.includes(ctx.event.event_type))
+  && (!entry.applies || entry.applies(ctx))
+  && (!entry.visible || !!entry.visible(ctx));
 
 const owns = (item, ctx, path) => {
   const own = resolve(item.path, ctx);
@@ -304,7 +309,7 @@ const findOwner = (sections, ctx, path) =>
  * visible sections, the current item and that item's tabs.
  *
  * The area comes from the page, so a link or a refresh always opens the right menu.
- * Hidden-by-type items still own their pages, which keep working by URL.
+ * Items hidden by `types` or `applies` still own their pages, which keep working by URL.
  */
 export function describeNavigation(ctx, path) {
   const canManage = isEventAdmin(ctx.user, ctx.event);

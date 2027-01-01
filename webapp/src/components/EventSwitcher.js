@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { eventService } from '../services/events/events.service';
+import { isEventAdmin } from '../utils/user';
 
 const ROW = 'block px-4 py-2 text-sm !text-foreground hover:bg-surface-low transition-colors';
 
@@ -14,11 +15,12 @@ const takesPart = (event) => {
 
 /** Header menu for moving between the events the user runs or takes part in. */
 export default function EventSwitcher({ user, currentEvent }) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const [open, setOpen] = useState(false);
   const [events, setEvents] = useState(null);
   const [error, setError] = useState(null);
   const ref = useRef(null);
+  const latestRequest = useRef(0);
 
   useEffect(() => {
     const close = (e) => {
@@ -32,19 +34,27 @@ export default function EventSwitcher({ user, currentEvent }) {
     };
   }, []);
 
+  // Event names come back in the current language, so a list in another language can't be shown.
+  useEffect(() => {
+    latestRequest.current += 1;
+    setEvents(null);
+  }, [i18n.language]);
+
   const toggle = () => {
     setOpen(!open);
-    // The list is slow to build on the server, so it is only fetched when first needed.
-    if (!open && !events) {
-      eventService.getEvents().then((result) => {
-        setError(result.error || null);
-        if (result.events) setEvents(result.events);
-      });
-    }
+    if (open) return;
+    // The list is slow to build on the server, so the last one is shown while it refreshes.
+    latestRequest.current += 1;
+    const request = latestRequest.current;
+    eventService.getEvents().then((result) => {
+      if (request !== latestRequest.current) return;
+      setError(result.error || null);
+      if (result.events) setEvents(result.events);
+    });
   };
 
   const roles = (user && user.roles) || [];
-  const runs = (event) => roles.some((r) => r.event_id === event.id && r.role === 'admin');
+  const runs = (event) => isEventAdmin(user, event);
   const helps = (event) => roles.some((r) => r.event_id === event.id);
   const sorted = [...(events || [])].sort(byMostRecent);
   const groups = [

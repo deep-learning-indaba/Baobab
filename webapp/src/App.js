@@ -275,15 +275,11 @@ class AppComponent extends Component {
                     />
                   )}
                 />
-                  )}
-                />
                 <Route
                   exact
                   path="/resetPassword"
                   render={props => (
                     <ResetPassword {...props} loggedIn={this.refreshUser} />
-                  )}
-                />
                   )}
                 />
                 {/* Organisation admin pages; the API refuses anyone without access.

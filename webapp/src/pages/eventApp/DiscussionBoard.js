@@ -4,6 +4,7 @@ import { discussionService } from '../../services/eventApp/discussion.service';
 import DiscussionThreadListItem from './DiscussionThreadListItem';
 import MarkdownRenderer from '../../components/MarkdownRenderer';
 
+/** The threads in a space. `fromCommunity` leads back to Community, for moderators who have no Discussion page. */
 function DiscussionBoard(props) {
   var event = props.event, history = props.history;
   var spaceId = props.match && props.match.params && props.match.params.spaceId;
@@ -37,11 +38,11 @@ function DiscussionBoard(props) {
   return (
     <div className="w-full max-w-5xl pt-6 space-y-4">
       <button
-        onClick={function () { history.push('/' + eventKey + '/event-app/discussion'); }}
+        onClick={function () { history.push('/' + eventKey + (props.fromCommunity ? '/community' : '/event-app/discussion')); }}
         className="flex items-center gap-1.5 text-sm text-primary hover:underline"
       >
         <i className="fas fa-chevron-left" style={{ fontSize: 13 }} />
-        {t('Back to Discussion')}
+        {props.fromCommunity ? t('Back to Community') : t('Back to Discussion')}
       </button>
 
       <div className="flex items-center justify-between">
