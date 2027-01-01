@@ -260,3 +260,30 @@ class ReferenceAPITest(ApiTestCase):
         response = self.app.put(
             '/api/v1/reference', data=REFERENCE_DETAIL, headers=self.headers)
         self.assertEqual(response.status_code, 403)
+
+    def test_reference_request_rolls_back_on_bad_configuration(self):
+        self._seed_data()
+        nomination_form = db.session.query(ApplicationForm).filter_by(nominations=True).first()
+        first_user = db.session.query(AppUser).filter_by(email='firstuser@mail.com').first()
+        bad_resp = self.add_response(nomination_form.id, first_user.id)
+        bad_resp_id = bad_resp.id
+        headers = self.get_auth_header_for('firstuser@mail.com')
+
+        response = self.app.post(
+            '/api/v1/reference-request',
+            data=json.dumps({
+                'response_id': bad_resp_id,
+                'title': 'Prof',
+                'firstname': 'Ref',
+                'lastname': 'Eree',
+                'relation': 'Supervisor',
+                'email': 'referee@example.com',
+            }),
+            content_type='application/json',
+            headers=headers,
+        )
+        self.assertEqual(response.status_code, 500)
+        self.assertEqual(
+            db.session.query(ReferenceRequest).filter_by(response_id=bad_resp_id).count(),
+            0,
+        )

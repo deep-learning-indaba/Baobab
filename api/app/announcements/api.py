@@ -226,7 +226,6 @@ def _enqueue(ann, event, critical, target_audience='checked_in', tag_id=None):
         db.session.bulk_insert_mappings(AnnouncementReceipt, receipts)
     queued = OutboxRepository.enqueue_many(messages)
 
-    db.session.commit()
     LOGGER.info('Announcement %s queued %s messages for %s recipients', ann.id, queued, len(users))
     return len(users), queued
 
@@ -306,9 +305,10 @@ class AnnouncementListAPI(restful.Resource):
 
         ann = AnnouncementRepository.create(
             event_id, g.current_user['id'], expiry_at, translations,
-            critical=critical, target_audience=target_audience, tag_id=tag_id)
+            critical=critical, target_audience=target_audience, tag_id=tag_id, commit=False)
 
         audience, queued = _enqueue(ann, event, critical, target_audience, tag_id)
+        db.session.commit()
 
         return {'id': ann.id, 'audience_count': audience, 'queued_count': queued}, 201
 
@@ -370,6 +370,7 @@ class AnnouncementResendAPI(restful.Resource):
 
         retried = OutboxRepository.retry_terminal(OUTBOX_SOURCE_TYPE, ann.id)
         audience, queued = _enqueue(ann, event, critical, target_audience, tag_id)
+        db.session.commit()
 
         LOGGER.info('Announcement %s resent: %s newly queued, %s retried', ann.id, queued, retried)
         return {

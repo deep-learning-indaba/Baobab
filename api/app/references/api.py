@@ -112,15 +112,15 @@ class ReferenceRequestAPI(ReferenceRequestsMixin, restful.Resource):
         if not response:
             return RESPONSE_NOT_FOUND
 
-        reference_request = ReferenceRequest(response_id=response_id,title=title,
-                firstname=firstname, lastname=lastname, relation=relation, email=email)
-        reference_request_repository.create(reference_request)
-
         try:
             candidate, candidate_firstname, nominator = _get_candidate_nominator(response)
         except ValueError as e:
             LOGGER.error(e)
             return BAD_CONFIGURATION
+
+        reference_request = ReferenceRequest(response_id=response_id, title=title,
+                firstname=firstname, lastname=lastname, relation=relation, email=email)
+        reference_request_repository.create(reference_request, commit=False)
 
         # The referee usually has no account; write to them in the language the
         # applicant uses for this event.
@@ -133,7 +133,7 @@ class ReferenceRequestAPI(ReferenceRequestsMixin, restful.Resource):
         })
 
         reference_request.set_email_sent(datetime.now())
-        reference_request_repository.add(reference_request)
+        reference_request_repository.commit()
         return reference_request, 201
 
 

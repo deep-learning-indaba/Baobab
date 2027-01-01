@@ -117,27 +117,33 @@ class UserAPI(SignupMixin, restful.Resource):
             password=password,
             organisation_id=g.organisation.id)
         user.user_primaryLanguage = user_primaryLanguage
+        if invitedGuest:
+            user.verified_email = True
 
         db.session.add(user)
 
         try:
-            db.session.commit()
+            db.session.flush()
         except IntegrityError:
             db.session.rollback()
             LOGGER.error("email: {} already in use".format(email))
             return EMAIL_IN_USE
 
-        if(not invitedGuest):
-            queue_email('verify-email', user, send_now=True, context={
-                'verification': '{}/verifyEmail?token={}'.format(misc.get_baobab_host(), user.verify_token),
-            })
+        if not invitedGuest:
+            try:
+                queue_email('verify-email', user, send_now=True, context={
+                    'verification': '{}/verifyEmail?token={}'.format(misc.get_baobab_host(), user.verify_token),
+                })
+            except Exception:
+                db.session.rollback()
+                raise
 
             LOGGER.debug("Sent verification email to {}".format(user.email))
         else:
-            user.verified_email = True
             try:
                 db.session.commit()
             except IntegrityError:
+                db.session.rollback()
                 LOGGER.error("Unable to verify email: {}".format(email))
                 return VERIFY_EMAIL_INVITED_GUEST
 
@@ -165,17 +171,18 @@ class UserAPI(SignupMixin, restful.Resource):
         user.user_primaryLanguage = user_primaryLanguage
 
         try:
-            db.session.commit()
+            db.session.flush()
+            if not user.verified_email:
+                queue_email('verify-email', user, send_now=True, context={
+                    'verification': '{}/verifyEmail?token={}'.format(misc.get_baobab_host(), user.verify_token),
+                })
+                LOGGER.debug("Sent re-verification email to {}".format(user.email))
+            else:
+                db.session.commit()
         except Exception as e:
+            db.session.rollback()
             LOGGER.error("Exception updating user profile - {}".format(e))
             return ERROR_UPDATING_USER_PROFILE
-
-        if not user.verified_email:
-            queue_email('verify-email', user, send_now=True, context={
-                'verification': '{}/verifyEmail?token={}'.format(misc.get_baobab_host(), user.verify_token),
-            })
-
-            LOGGER.debug("Sent re-verification email to {}".format(user.email))
 
         roles = db.session.query(EventRole).filter(
             EventRole.user_id == user.id).all()
@@ -363,11 +370,14 @@ class PasswordResetRequestAPI(restful.Resource):
 
         password_reset = PasswordReset(user=user)
         db.session.add(password_reset)
-        db.session.commit()
-
-        queue_email('password-reset', user, send_now=True, context={
-            'reset': '{}/resetPassword?resetToken={}'.format(misc.get_baobab_host(), password_reset.code),
-        })
+        try:
+            db.session.flush()
+            queue_email('password-reset', user, send_now=True, context={
+                'reset': '{}/resetPassword?resetToken={}'.format(misc.get_baobab_host(), password_reset.code),
+            })
+        except Exception:
+            db.session.rollback()
+            raise
 
         return {}, 201
 
@@ -447,14 +457,19 @@ class ResendVerificationEmailAPI(restful.Resource):
             user.verify_token = make_code()
 
         try:
-            db.session.commit()
+            db.session.flush()
         except IntegrityError:
+            db.session.rollback()
             LOGGER.error("Adding verify token for {} failed. ".format(email))
             return ADD_VERIFY_TOKEN_FAILED
 
-        queue_email('verify-email', user, send_now=True, context={
-            'verification': '{}/verifyEmail?token={}'.format(misc.get_baobab_host(), user.verify_token),
-        })
+        try:
+            queue_email('verify-email', user, send_now=True, context={
+                'verification': '{}/verifyEmail?token={}'.format(misc.get_baobab_host(), user.verify_token),
+            })
+        except Exception:
+            db.session.rollback()
+            raise
 
         LOGGER.debug("Resent email verification to: {}".format(email))
 

@@ -84,7 +84,7 @@ def generate_document(document_template, user, requested_by_user, event,
 
 
 def _process_row(generated_document, document_template, user, event, language,
-                  client=None, override_eligibility=False, retryable=False):
+                  client=None, override_eligibility=False, retryable=False, commit=True):
     """Runs the full pipeline against an existing `pending`/`generating`
     GeneratedDocument row and always leaves it in a terminal state
     (`generated`, or `failed` - possibly bounced back to `pending` for a
@@ -114,7 +114,8 @@ def _process_row(generated_document, document_template, user, event, language,
             generated_document.id, document_template.id, user.id, e.code, e.describe())
         generated_document.mark_failed(
             e.code, e.describe(), retryable=(retryable and e.code == 'GOOGLE_API_ERROR'))
-        db.session.commit()
+        if commit:
+            db.session.commit()
         raise
 
     blob_name = f"documents/{event.id}/{document_template.id}/{uuid.uuid4().hex}.pdf"
@@ -122,16 +123,23 @@ def _process_row(generated_document, document_template, user, event, language,
     bucket.blob(blob_name).upload_from_string(pdf_bytes, content_type='application/pdf')
 
     generated_document.mark_generated(blob_name, filename, snapshot)
-    db.session.commit()
+    db.session.flush()
 
     if document_template.delivery_mode != 'none':
         # The PDF already exists and is downloadable; a delivery problem must
         # not turn it into a failed document. An admin can resend it.
         try:
-            _enqueue_delivery_email(document_template, generated_document, user, event, filename, language)
-        except Exception:
-            db.session.rollback()
+            with db.session.begin_nested():
+                _enqueue_delivery_email(
+                    document_template, generated_document, user, event, filename, language, commit=False
+                )
+                db.session.flush()
+        except Exception as e:
             LOGGER.exception('Could not queue the delivery email for generated document %s', generated_document.id)
+            generated_document.email_skipped_reason = '{}: {}'.format(EMAIL_NOT_QUEUED_REASON, e)[:255]
+
+    if commit:
+        db.session.commit()
 
 
 def _run_pipeline(generated_document, document_template, user, event, language,
@@ -210,7 +218,7 @@ def document_email_key(document_template):
     return document_template.email_template_key or 'generated-document'
 
 
-def _enqueue_delivery_email(document_template, generated_document, user, event, filename, language):
+def _enqueue_delivery_email(document_template, generated_document, user, event, filename, language, commit=True):
     """Queue this document's delivery email through the outbox rather than
     sending it inline - the same worker that delivers announcement and push
     messages drains it, so a bulk run of hundreds never blocks on SMTP, and a
@@ -223,7 +231,7 @@ def _enqueue_delivery_email(document_template, generated_document, user, event, 
     got it.
     """
     _queue_delivery(document_template, generated_document, user, event, filename, language,
-                    idempotency_key='document:{}'.format(generated_document.id))
+                    idempotency_key='document:{}'.format(generated_document.id), commit=commit)
 
 
 def enqueue_resend(document_template, generated_document, user, event):
@@ -242,7 +250,7 @@ def enqueue_resend(document_template, generated_document, user, event):
 
 
 def _queue_delivery(document_template, generated_document, user, event, filename, language,
-                    idempotency_key=None):
+                    idempotency_key=None, commit=True):
     attachments = ()
     if document_template.delivery_mode in ('attachment', 'both'):
         attachments = [Attachment(generated_document.storage_blob_name, filename)]
@@ -256,11 +264,13 @@ def _queue_delivery(document_template, generated_document, user, event, filename
         LOGGER.warning('Delivery email for generated document %s not queued: %s', generated_document.id, e)
         reason = '{}: {}'.format(EMAIL_NOT_QUEUED_REASON, e)
         generated_document.email_skipped_reason = reason[:255]
-        db.session.commit()
+        if commit:
+            db.session.commit()
         return generated_document.email_skipped_reason
     generated_document.email_skipped_reason = None
     OutboxRepository.enqueue_many([message])
-    db.session.commit()
+    if commit:
+        db.session.commit()
     return None
 
 

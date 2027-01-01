@@ -11,7 +11,7 @@ class EventDashboard extends Component {
       <div className="py-6 max-w-5xl mx-auto space-y-6">
         <Card className="p-8 rounded-2xl shadow-sm border border-border bg-white">
           <h1 className="font-heading text-3xl font-bold text-foreground mb-2">
-            {t('Dashboard')}
+            {t('Overview')}
           </h1>
           <p className="text-muted-foreground">{event.description}</p>
         </Card>

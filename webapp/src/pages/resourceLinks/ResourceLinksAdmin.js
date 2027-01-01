@@ -4,8 +4,12 @@ import { eventService } from '../../services/events';
 import { Card } from '../../components/ui/card';
 import { ConfirmModal } from '../../components/Modal';
 import { getEventLanguages } from '../../utils/eventLanguages';
+import FileUploadField from '../../components/FileUploadField';
+import { resourceLinkHref } from './resourceLinkHref';
 
-const EMPTY_LINK = { title_en: '', title_fr: '', url: '', category: '', icon: '', sort_order: '' };
+const EMPTY_LINK = { title_en: '', title_fr: '', target: 'url', url: '', file_id: null, file_name: null, category: '', icon: '', sort_order: '' };
+
+const FILE_TYPES = ['application/pdf', 'image/png', 'image/jpeg', 'image/webp', 'image/gif'];
 
 const ICON_GROUPS = [
   {
@@ -136,7 +140,10 @@ class ResourceLinksAdmin extends Component {
         id: link.id,
         title_en: link.title_en || '',
         title_fr: link.title_fr || '',
+        target: link.file_id ? 'file' : 'url',
         url: link.url || '',
+        file_id: link.file_id || null,
+        file_name: link.file_name || null,
         category: link.category || '',
         icon: link.icon || '',
         sort_order: link.sort_order != null ? String(link.sort_order) : '',
@@ -163,8 +170,13 @@ class ResourceLinksAdmin extends Component {
       this.setState({ formError: primary === 'fr' ? t('Title (French) is required') : t('Title (English) is required') });
       return;
     }
-    if (!editingLink.url.trim()) {
+    const isFile = editingLink.target === 'file';
+    if (!isFile && !editingLink.url.trim()) {
       this.setState({ formError: t('URL is required') });
+      return;
+    }
+    if (isFile && !editingLink.file_id) {
+      this.setState({ formError: t('Upload a file') });
       return;
     }
 
@@ -172,7 +184,9 @@ class ResourceLinksAdmin extends Component {
       event_id: event.id,
       title_en: titleLanguages.includes('en') ? editingLink.title_en.trim() || undefined : undefined,
       title_fr: titleLanguages.includes('fr') ? editingLink.title_fr.trim() || undefined : undefined,
-      url: editingLink.url.trim(),
+      url: isFile ? null : editingLink.url.trim(),
+      file_id: isFile ? editingLink.file_id : null,
+      file_name: isFile ? editingLink.file_name : null,
       category: editingLink.category.trim() || undefined,
       icon: editingLink.icon.trim() || undefined,
       sort_order: editingLink.sort_order !== '' ? parseInt(editingLink.sort_order, 10) : undefined,
@@ -315,19 +329,60 @@ class ResourceLinksAdmin extends Component {
             </div>
           ))}
 
-          <div className="md:col-span-2">
-            <label className={labelClass}>
-              <span className="text-error mr-1">*</span>
-              {t('URL')}
-            </label>
-            <input
-              className={inputClass}
-              value={editingLink.url}
-              onChange={e => this.setField('url', e.target.value)}
-              placeholder="https://..."
-              type="url"
-            />
-          </div>
+          <fieldset className="md:col-span-2">
+            <legend className={labelClass}>{t('Link to')}</legend>
+            <div className="inline-flex rounded-lg border border-border bg-white overflow-hidden">
+              {[['url', t('Web address')], ['file', t('Uploaded file')]].map(([value, text]) => (
+                <label
+                  key={value}
+                  className={`px-4 py-2 text-sm font-semibold cursor-pointer transition-colors focus-within:ring-2 focus-within:ring-primary/30
+                    ${editingLink.target === value ? 'bg-primary' : 'hover:bg-primary/10'}`}
+                >
+                  <input
+                    type="radio"
+                    name="resource_link_target"
+                    value={value}
+                    checked={editingLink.target === value}
+                    onChange={() => this.setField('target', value)}
+                    className="sr-only"
+                  />
+                  {/* The global `label` colour rule overrides text utilities set on the label itself. */}
+                  <span className={editingLink.target === value ? 'text-primary-foreground' : 'text-foreground/70'}>{text}</span>
+                </label>
+              ))}
+            </div>
+          </fieldset>
+
+          {editingLink.target === 'file' ? (
+            <div className="md:col-span-2">
+              <FileUploadField
+                id="resource_link_file"
+                label={<><span className="text-error mr-1">*</span>{t('File')}</>}
+                value={editingLink.file_id}
+                fileName={editingLink.file_name}
+                accept={FILE_TYPES}
+                hint={t('PDF or image (PNG, JPEG, WebP, GIF).')}
+                typeError={t('Only PDF or image files can be uploaded here.')}
+                onChange={(fileId, fileName) => this.setState(prev => ({
+                  editingLink: { ...prev.editingLink, file_id: fileId, file_name: fileName },
+                }))}
+              />
+            </div>
+          ) : (
+            <div className="md:col-span-2">
+              <label className={labelClass}>
+                <span className="text-error mr-1">*</span>
+                {t('URL')}
+              </label>
+              <input
+                className={inputClass}
+                value={editingLink.url}
+                onChange={e => this.setField('url', e.target.value)}
+                placeholder="https://..."
+                type="url"
+              />
+            </div>
+          )}
 
           <div>
             <label className={labelClass}>{t('Category')}</label>
@@ -392,7 +447,8 @@ class ResourceLinksAdmin extends Component {
     return (
       <div className="py-6 max-w-5xl mx-auto space-y-6">
         <Card className="p-8 rounded-2xl shadow-sm border border-border bg-white space-y-6">
-          <h1 className="font-heading text-2xl font-bold text-foreground">{t('Resource Links')}</h1>
+          <h1 className="font-heading text-2xl font-bold text-foreground">{t('Home page links')}</h1>
+          <p className="text-sm text-muted-foreground !mt-1">{t('Links and files shown to confirmed guests on the event home page.')}</p>
 
           {error && (
             <p className="text-sm text-error bg-error/10 border border-error/20 rounded-lg px-4 py-2">{error}</p>
@@ -419,12 +475,13 @@ class ResourceLinksAdmin extends Component {
                         )}
                       </div>
                       <a
-                        href={link.url}
+                        href={resourceLinkHref(link)}
                         target="_blank"
                         rel="noopener noreferrer"
                         className="text-xs text-primary hover:underline truncate block mt-0.5 max-w-sm"
                       >
-                        {link.url}
+                        {link.file_id && <i className="fas fa-paperclip mr-1" aria-hidden="true" />}
+                        {link.file_id ? (link.file_name || t('Uploaded file')) : link.url}
                       </a>
                     </div>
                     <div className="flex items-center gap-3 shrink-0">

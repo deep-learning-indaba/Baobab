@@ -1,5 +1,6 @@
 import json
 from datetime import datetime, timedelta
+from unittest import mock
 from app import db, LOGGER
 
 from app.utils.testing import ApiTestCase
@@ -178,6 +179,31 @@ class OutcomeApiTest(ApiTestCase):
 
         self.assertEqual(len(data), 2)
         self.assertCountEqual([o['user']['email'] for o in data], ['something@email.com', 'something_else@email.com'])
+
+    def test_outcome_post_rolls_back_when_email_queue_fails(self):
+        self.seed_static_data()
+        event_id = self.event1.id
+        user_id = self.test_user1_id
+        prior_latest_id = self.event1_user1_outcome2_id
+        headers = self.get_auth_header_for('event1admin@email.com')
+
+        with mock.patch('app.outcome.api.queue_email', side_effect=RuntimeError('template broken')):
+            response = self.app.post(
+                '/api/v1/outcome',
+                data=json.dumps({
+                    'event_id': event_id,
+                    'user_id': user_id,
+                    'outcome': 'REJECTED',
+                }),
+                content_type='application/json',
+                headers=headers,
+            )
+        self.assertEqual(response.status_code, 500)
+        outcomes = db.session.query(Outcome).filter_by(user_id=user_id, event_id=event_id).all()
+        self.assertEqual(len(outcomes), 2)
+        latest = [o for o in outcomes if o.latest]
+        self.assertEqual(len(latest), 1)
+        self.assertEqual(latest[0].id, prior_latest_id)
     
 
 

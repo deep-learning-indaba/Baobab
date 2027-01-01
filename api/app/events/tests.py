@@ -222,6 +222,40 @@ class EventsAPITest(ApiTestCase):
         self.assertEqual(len(data), 1)
         self.assertEqual(data[0]["event_type"], 'EVENT')
 
+    def _past_event_id(self, key):
+        return self.add_event(start_date=datetime.now() - timedelta(days=30),
+                              end_date=datetime.now() - timedelta(days=30),
+                              key=key).id
+
+    def _returned_event_ids(self):
+        response = self.app.get(
+            '/api/v1/events',
+            headers=self.get_auth_header_for('something@email.com'),
+            query_string={'language': 'en'})
+        self.assertEqual(response.status_code, 200)
+        return [e['id'] for e in json.loads(response.data)]
+
+    def test_past_event_with_role(self):
+        """API should return past events the user had a role on, but not other people's."""
+        self.seed_static_data()
+        user_id = self.test_user.id
+        other_id = self.add_user(email='other@user.com').id
+        run_id = self._past_event_id('PASTRUN')
+        someone_elses_id = self._past_event_id('PASTOTHER')
+        self.add_event_role('admin', user_id, run_id)
+        self.add_event_role('admin', other_id, someone_elses_id)
+
+        self.assertEqual(self._returned_event_ids(), [1, run_id])
+
+    def test_past_event_with_role_and_attended_is_returned_once(self):
+        self.seed_static_data()
+        user_id = self.test_user.id
+        past_id = self._past_event_id('PASTBOTH')
+        self.add_event_role('admin', user_id, past_id)
+        self.add_invited_guest(user_id, past_id)
+
+        self.assertEqual(self._returned_event_ids(), [1, past_id])
+
 
 class EventsStatsAPITest(ApiTestCase):
 
@@ -1752,6 +1786,7 @@ class EventResourceLinkAPITest(ApiTestCase):
         self.seed_static_data()
         response = self.app.get(
             '/api/v1/event-resource-links',
+            headers=self.get_auth_header_for(self.admin_email),
             query_string={'event_id': self.event_id}
         )
         self.assertEqual(response.status_code, 200)
@@ -1779,6 +1814,9 @@ class EventResourceLinkAPITest(ApiTestCase):
         data = json.loads(response.data)
         self.assertEqual(data['title_en'], 'Schedule PDF')
         self.assertEqual(data['category'], 'schedule')
+        self.assertEqual(data['url'], 'https://example.com/schedule.pdf')
+        self.assertIsNone(data['file_id'])
+        self.assertIsNone(data['file_name'])
 
     def test_create_resource_link_forbidden_for_non_admin(self):
         self.seed_static_data()
@@ -1868,6 +1906,7 @@ class EventResourceLinkAPITest(ApiTestCase):
 
         response = self.app.get(
             '/api/v1/event-resource-links',
+            headers=self.get_auth_header_for(self.admin_email),
             query_string={'event_id': self.event_id, 'language': 'fr'}
         )
         self.assertEqual(response.status_code, 200)
@@ -1888,6 +1927,7 @@ class EventResourceLinkAPITest(ApiTestCase):
                                          title_fr='Stray French', url='https://example.com'))
         db.session.commit()
         response = self.app.get('/api/v1/event-resource-links',
+                                headers=self.get_auth_header_for(self.admin_email),
                                 query_string={'event_id': event_id, 'language': 'fr'})
         self.assertEqual(json.loads(response.data)[0]['title'], 'English Title')
 
@@ -1904,6 +1944,7 @@ class EventResourceLinkAPITest(ApiTestCase):
         self.assertIsNone(data['title_en'])
 
         response = self.app.get('/api/v1/event-resource-links',
+                                headers=self.get_auth_header_for(self.admin_email),
                                 query_string={'event_id': event_id, 'language': 'en'})
         self.assertEqual(json.loads(response.data)[0]['title'], 'Titre')
 
@@ -1915,6 +1956,208 @@ class EventResourceLinkAPITest(ApiTestCase):
             'event_id': event_id, 'title_en': 'Only English', 'url': 'https://example.com'
         }), content_type='application/json')
         self.assertEqual(response.status_code, 400)
+
+    # File targets
+
+    FILE_ID = 'a' * 32
+    OTHER_FILE_ID = 'b' * 32
+    INVALID_FILE_MESSAGE = 'The file must be a PDF, PNG, JPEG, WebP or GIF file.'
+    TARGET_REQUIRED_MESSAGE = 'A resource link needs either a URL or an uploaded file.'
+
+    def _start_storage(self, blobs):
+        """Patches storage so that `blobs` maps blob ids to content types; other ids don't exist."""
+        patcher = mock.patch('app.events.api.storage.get_storage_bucket')
+        bucket = patcher.start().return_value
+        self.addCleanup(patcher.stop)
+
+        def make_blob(file_id):
+            blob = mock.Mock()
+            if file_id in blobs:
+                blob.content_type = blobs[file_id]
+            else:
+                from google.cloud.exceptions import NotFound
+                blob.reload.side_effect = NotFound('missing')
+            return blob
+
+        bucket.blob.side_effect = make_blob
+
+    def _send(self, method, payload, email=None):
+        return getattr(self.app, method)(
+            '/api/v1/event-resource-links', headers=self.get_auth_header_for(email or self.admin_email),
+            data=json.dumps(payload), content_type='application/json')
+
+    def _list(self, email=None, **query):
+        query.setdefault('event_id', self.event_id)
+        headers = self.get_auth_header_for(email) if email else {}
+        return self.app.get('/api/v1/event-resource-links', headers=headers, query_string=query)
+
+    def _make_link(self, **kwargs):
+        kwargs.setdefault('title_en', 'Link')
+        link = EventResourceLink(event_id=self.event_id, **kwargs)
+        db.session.add(link)
+        db.session.commit()
+        return link.id
+
+    def _stored_link(self, link_id):
+        db.session.expire_all()
+        return db.session.query(EventResourceLink).filter_by(id=link_id).one()
+
+    def test_create_file_link(self):
+        self.seed_static_data()
+        self._start_storage({self.FILE_ID: 'application/pdf', self.OTHER_FILE_ID: 'image/png'})
+        for file_id in (self.FILE_ID, self.OTHER_FILE_ID):
+            response = self._send('post', {
+                'event_id': self.event_id, 'title_en': 'Venue map', 'file_id': file_id,
+                'file_name': 'map.pdf'})
+            self.assertEqual(response.status_code, 201)
+            data = json.loads(response.data)
+            self.assertEqual(data['file_id'], file_id)
+            self.assertEqual(data['file_name'], 'map.pdf')
+            self.assertIsNone(data['url'])
+
+        listed = json.loads(self._list(self.admin_email).data)
+        self.assertEqual([item['file_id'] for item in listed], [self.FILE_ID, self.OTHER_FILE_ID])
+        self.assertTrue(all(item['url'] is None and item['file_name'] == 'map.pdf' for item in listed))
+
+    def test_create_file_link_without_file_name(self):
+        self.seed_static_data()
+        self._start_storage({self.FILE_ID: 'image/webp'})
+        response = self._send('post', {'event_id': self.event_id, 'title_en': 'Map', 'file_id': self.FILE_ID})
+        self.assertEqual(response.status_code, 201)
+        self.assertIsNone(json.loads(response.data)['file_name'])
+
+    def test_target_required_on_post_and_put(self):
+        self.seed_static_data()
+        self._start_storage({self.FILE_ID: 'application/pdf'})
+        link_id = self._make_link(url='https://example.com/a')
+        both = {'url': 'https://example.com/b', 'file_id': self.FILE_ID}
+        for target in ({}, both, {'url': '  ', 'file_id': ''}):
+            response = self._send('post', {'event_id': self.event_id, 'title_en': 'T', **target})
+            self.assertEqual(response.status_code, 400)
+            self.assertEqual(json.loads(response.data)['message'], self.TARGET_REQUIRED_MESSAGE)
+            response = self._send('put', {'id': link_id, 'event_id': self.event_id, 'title_en': 'T', **target})
+            self.assertEqual(response.status_code, 400)
+            self.assertEqual(json.loads(response.data)['message'], self.TARGET_REQUIRED_MESSAGE)
+        self.assertEqual(self._stored_link(link_id).url, 'https://example.com/a')
+        self.assertEqual(db.session.query(EventResourceLink).count(), 1)
+
+    def test_invalid_file_rejected_and_put_leaves_link_unchanged(self):
+        self.seed_static_data()
+        self._start_storage({self.FILE_ID: 'application/pdf', self.OTHER_FILE_ID: 'image/svg+xml',
+                             'c' * 32: 'text/html'})
+        link_id = self._make_link(file_id=self.FILE_ID, file_name='map.pdf', title_en='Original')
+        for bad in ('not-hex', 'A' * 32, 'd' * 32, self.OTHER_FILE_ID, 'c' * 32):
+            response = self._send('post', {'event_id': self.event_id, 'title_en': 'T', 'file_id': bad})
+            self.assertEqual(response.status_code, 400, bad)
+            self.assertEqual(json.loads(response.data)['message'], self.INVALID_FILE_MESSAGE)
+            response = self._send('put', {
+                'id': link_id, 'event_id': self.event_id, 'title_en': 'Changed', 'file_id': bad})
+            self.assertEqual(response.status_code, 400, bad)
+            self.assertEqual(json.loads(response.data)['message'], self.INVALID_FILE_MESSAGE)
+        link = self._stored_link(link_id)
+        self.assertEqual((link.title_en, link.file_id, link.file_name, link.url),
+                         ('Original', self.FILE_ID, 'map.pdf', None))
+        self.assertEqual(db.session.query(EventResourceLink).count(), 1)
+
+    def test_file_name_is_reduced_to_basename(self):
+        self.seed_static_data()
+        self._start_storage({self.FILE_ID: 'application/pdf'})
+        cases = {
+            'C:\\fakepath\\map.pdf': 'map.pdf',
+            '/tmp/uploads/map.pdf': 'map.pdf',
+            '  plain.pdf ': 'plain.pdf',
+            'x' * 300: 'x' * 255,
+            'dir/': None,
+        }
+        for sent, stored in cases.items():
+            response = self._send('post', {
+                'event_id': self.event_id, 'title_en': 'T', 'file_id': self.FILE_ID, 'file_name': sent})
+            self.assertEqual(response.status_code, 201)
+            self.assertEqual(json.loads(response.data)['file_name'], stored, sent)
+
+    def test_file_name_not_stored_with_url(self):
+        self.seed_static_data()
+        response = self._send('post', {
+            'event_id': self.event_id, 'title_en': 'T', 'url': 'https://example.com', 'file_name': 'map.pdf'})
+        self.assertEqual(response.status_code, 201)
+        data = json.loads(response.data)
+        self.assertIsNone(data['file_name'])
+        self.assertIsNone(self._stored_link(data['id']).file_name)
+
+    def test_put_switches_between_file_and_url(self):
+        self.seed_static_data()
+        self._start_storage({self.FILE_ID: 'application/pdf'})
+        file_link_id = self._make_link(file_id=self.FILE_ID, file_name='map.pdf')
+        url_link_id = self._make_link(url='https://example.com/a')
+
+        response = self._send('put', {
+            'id': file_link_id, 'event_id': self.event_id, 'title_en': 'T', 'url': 'https://example.com/b'})
+        self.assertEqual(response.status_code, 200)
+        data = json.loads(response.data)
+        self.assertEqual((data['url'], data['file_id'], data['file_name']), ('https://example.com/b', None, None))
+        link = self._stored_link(file_link_id)
+        self.assertEqual((link.url, link.file_id, link.file_name), ('https://example.com/b', None, None))
+
+        response = self._send('put', {
+            'id': url_link_id, 'event_id': self.event_id, 'title_en': 'T',
+            'file_id': self.FILE_ID, 'file_name': 'new.pdf'})
+        self.assertEqual(response.status_code, 200)
+        data = json.loads(response.data)
+        self.assertEqual((data['url'], data['file_id'], data['file_name']), (None, self.FILE_ID, 'new.pdf'))
+        link = self._stored_link(url_link_id)
+        self.assertEqual((link.url, link.file_id, link.file_name), (None, self.FILE_ID, 'new.pdf'))
+
+    def test_non_admin_cannot_write_file_links(self):
+        self.seed_static_data()
+        self._start_storage({self.FILE_ID: 'application/pdf'})
+        link_id = self._make_link(url='https://example.com/a')
+        response = self._send('post', {
+            'event_id': self.event_id, 'title_en': 'T', 'file_id': self.FILE_ID}, email='user@test.com')
+        self.assertEqual(response.status_code, 403)
+        response = self._send('put', {
+            'id': link_id, 'event_id': self.event_id, 'title_en': 'T', 'file_id': self.FILE_ID},
+            email='user@test.com')
+        self.assertEqual(response.status_code, 403)
+        response = self.app.delete(
+            '/api/v1/event-resource-links', headers=self.get_auth_header_for('user@test.com'),
+            query_string={'event_id': self.event_id, 'id': link_id})
+        self.assertEqual(response.status_code, 403)
+
+    def test_get_orders_by_sort_order_then_id(self):
+        self.seed_static_data()
+        later = self._make_link(url='https://example.com/1', title_en='Later', sort_order=5)
+        first = self._make_link(url='https://example.com/2', title_en='First', sort_order=0)
+        second = self._make_link(url='https://example.com/3', title_en='Second', sort_order=0)
+        third = self._make_link(file_id=self.FILE_ID, title_en='Third', sort_order=0)
+        listed = json.loads(self._list(self.admin_email).data)
+        self.assertEqual([item['id'] for item in listed], [first, second, third, later])
+
+    def test_get_permissions(self):
+        self.seed_static_data()
+        guest = self.add_user('guest@test.com')
+        guest_email = guest.email
+        self.add_invited_guest(guest.id, self.event_id)
+        self._make_link(url='https://example.com/a')
+
+        self.assertEqual(self._list(self.admin_email).status_code, 200)
+        guest_response = self._list(guest_email)
+        self.assertEqual(guest_response.status_code, 200)
+        self.assertEqual(len(json.loads(guest_response.data)), 1)
+        self.assertEqual(self._list('user@test.com').status_code, 403)
+        self.assertEqual(self._list().status_code, 401)
+
+    def test_get_unknown_event_is_not_found(self):
+        self.seed_static_data()
+        self.assertEqual(self._list(self.admin_email, event_id=99999).status_code, 404)
+
+    def test_target_check_constraint(self):
+        from sqlalchemy.exc import IntegrityError
+        self.seed_static_data()
+        for kwargs in ({}, {'url': 'https://example.com', 'file_id': self.FILE_ID}):
+            db.session.add(EventResourceLink(event_id=self.event_id, title_en='T', **kwargs))
+            with self.assertRaises(IntegrityError):
+                db.session.commit()
+            db.session.rollback()
 
 class EventSurveyTimeTest(ApiTestCase):
     """Tests for Event.is_survey_time: true once the admin-configured survey_open moment (event-local) has passed."""
@@ -2733,112 +2976,3 @@ class ApplicationWindowTest(ApiTestCase):
             self.assertEqual(event['application_window'], window, key)
             self.assertEqual(event['application_open_iso'], opens.isoformat() if opens else None, key)
             self.assertEqual(event['application_close_iso'], closes.isoformat() if closes else None, key)
-
-
-class EventVenueMapTest(EventPayloadTestCase):
-    """The venue map file id on GET/POST/PUT /api/v1/event and GET /api/v1/event-by-key."""
-
-    FILE_ID = 'a' * 32
-    OTHER_FILE_ID = 'b' * 32
-
-    def setUp(self):
-        super().setUp()
-        self.seed_static_data()
-        self.bucket_patch = mock.patch('app.events.api.storage.get_storage_bucket')
-        self.bucket = self.bucket_patch.start().return_value
-        self.addCleanup(self.bucket_patch.stop)
-        self.blobs = {}
-        self.bucket.blob.side_effect = self._blob
-
-        self.guest_email = self.add_user('guest@org.com').email
-        guest_id = AppUser.query.filter_by(email=self.guest_email).one().id
-        self.add_invited_guest(guest_id, self.english_event_id)
-        self.applicant_email = self.add_user('applicant@org.com').email
-
-    def _blob(self, file_id):
-        blob = mock.Mock()
-        if file_id in self.blobs:
-            blob.content_type = self.blobs[file_id]
-        else:
-            from google.cloud.exceptions import NotFound
-            blob.reload.side_effect = NotFound('missing')
-        return blob
-
-    def _payload(self, **extra):
-        payload = self._event_payload('ENONLY', {'en': 'E'}, {'en': 'D'},
-                                      languages=['en'], event_id=self.english_event_id)
-        payload.update(extra)
-        return payload
-
-    def _get(self, email):
-        return json.loads(self.app.get(
-            'api/v1/event', headers=self.get_auth_header_for(email),
-            query_string={'id': self.english_event_id}).data)
-
-    def _by_key(self, email):
-        response = self.app.get(
-            'api/v1/event-by-key', headers=self.get_auth_header_for(email),
-            query_string={'event_key': 'ENONLY', 'language': 'en'})
-        self.assertEqual(response.status_code, 200)
-        return json.loads(response.data)
-
-    def _store(self, content_type='application/pdf'):
-        self.blobs[self.FILE_ID] = content_type
-        response = self._put(self._payload(venue_map_file_id=self.FILE_ID))
-        self.assertEqual(response.status_code, 200)
-
-    def test_put_valid_file_stored_and_visible_to_admin_only(self):
-        for content_type in ('application/pdf', 'image/png'):
-            self._store(content_type)
-            self.assertEqual(self._get(self.admin_email)['venue_map_file_id'], self.FILE_ID)
-            self.assertIsNone(self._get(self.user_email)['venue_map_file_id'])
-
-    def test_put_without_key_keeps_value(self):
-        self._store()
-        response = self._put(self._payload())
-        self.assertEqual(response.status_code, 200)
-        self.assertEqual(json.loads(response.data)['venue_map_file_id'], self.FILE_ID)
-
-    def test_put_null_or_empty_clears_value(self):
-        for cleared in (None, ''):
-            self._store()
-            response = self._put(self._payload(venue_map_file_id=cleared))
-            self.assertEqual(response.status_code, 200)
-            self.assertIsNone(json.loads(response.data)['venue_map_file_id'])
-
-    def test_put_invalid_file_rejected_and_value_unchanged(self):
-        self._store()
-        self.blobs[self.OTHER_FILE_ID] = 'image/svg+xml'
-        self.blobs['c' * 32] = 'text/html'
-        for bad in ('not-hex', 'A' * 32, 'd' * 32, self.OTHER_FILE_ID, 'c' * 32, 123):
-            response = self._put(self._payload(venue_map_file_id=bad, url='changed.com'))
-            self.assertEqual(response.status_code, 400, bad)
-            self.assertEqual(json.loads(response.data)['message'],
-                             'The venue map must be a PDF, PNG, JPEG, WebP or GIF file.')
-        self.assertEqual(self._get(self.admin_email)['venue_map_file_id'], self.FILE_ID)
-        self.assertNotEqual(self._get(self.admin_email)['url'], 'changed.com')
-
-    def test_put_non_admin_forbidden(self):
-        self.blobs[self.FILE_ID] = 'application/pdf'
-        response = self.app.put(
-            'api/v1/event', headers=self.get_auth_header_for(self.user_email),
-            data=json.dumps(self._payload(venue_map_file_id=self.FILE_ID)),
-            content_type='application/json')
-        self.assertEqual(response.status_code, 403)
-
-    def test_post_validates_and_stores(self):
-        self.blobs[self.FILE_ID] = 'image/png'
-        response = self._post(self._event_payload(
-            'newmap', {'en': 'E'}, {'en': 'D'}, languages=['en']) | {'venue_map_file_id': self.FILE_ID})
-        self.assertEqual(response.status_code, 201)
-        self.assertEqual(json.loads(response.data)['venue_map_file_id'], self.FILE_ID)
-
-        response = self._post(self._event_payload(
-            'newmap2', {'en': 'E'}, {'en': 'D'}, languages=['en']) | {'venue_map_file_id': 'd' * 32})
-        self.assertEqual(response.status_code, 400)
-
-    def test_event_by_key_visibility(self):
-        self._store()
-        self.assertEqual(self._by_key(self.guest_email)['venue_map_file_id'], self.FILE_ID)
-        self.assertEqual(self._by_key(self.admin_email)['venue_map_file_id'], self.FILE_ID)
-        self.assertIsNone(self._by_key(self.applicant_email)['venue_map_file_id'])

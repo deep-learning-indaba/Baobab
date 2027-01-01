@@ -169,7 +169,8 @@ class ApplicationFormDetailAPI(restful.Resource):
             is_open,
             nominations,
             allows_edits)
-        application_form_repository.add(app_form)
+        db.session.add(app_form)
+        db.session.flush()
         sections_data = args['sections']
 
         # Keep track of which objects match with which incoming data for populating dependencies later.
@@ -183,7 +184,8 @@ class ApplicationFormDetailAPI(restful.Resource):
                 section_data['order'],
                 key=section_data['key']
             )
-            application_form_repository.add(section)
+            db.session.add(section)
+            db.session.flush()
             section_data_map[section] = section_data
 
             languages = section_data['name'].keys()
@@ -194,7 +196,7 @@ class ApplicationFormDetailAPI(restful.Resource):
                     section_data['name'][language], 
                     section_data['description'][language],
                     section_data['show_for_values'][language])
-                application_form_repository.add(section_translation)
+                db.session.add(section_translation)
 
             for question_data in section_data['questions']:
                 # application_form_id, section_id, order, questionType, is_required=True
@@ -205,7 +207,8 @@ class ApplicationFormDetailAPI(restful.Resource):
                     question_data['type'],
                     question_data['is_required']
                 )
-                application_form_repository.add(question)
+                db.session.add(question)
+                db.session.flush()
                 question_data_map[question] = question_data
 
                 if "surrogate_id" in question_data:
@@ -222,7 +225,7 @@ class ApplicationFormDetailAPI(restful.Resource):
                         validation_text=question_data['validation_text'][language],
                         options=question_data['options'][language],
                         show_for_values=question_data['show_for_values'][language])
-                    application_form_repository.add(question_translation)
+                    db.session.add(question_translation)
 
         # Now that all the questions have been created, we can populate the dependencies
         for section, section_data in section_data_map.items():
@@ -269,18 +272,21 @@ class ApplicationFormDetailAPI(restful.Resource):
         # Delete questions in the application form that no longer exist
         all_question_ids = [q['id'] for s in incoming_sections for q in s['questions'] if 'id' in q]
         
-        for question in app_form.questions:
+        for question in list(app_form.questions):
             if question.id not in all_question_ids:
                 print("DELETING QUESTION ID ", question.id)
-                application_form_repository.delete_question(question)
+                application_form_repository.delete_question(question, commit=False)
 
         all_section_ids = [s['id'] for s in incoming_sections if 'id' in s]
         
-        for section in app_form.sections:
+        for section in list(app_form.sections):
             if section.id not in all_section_ids:
                 print("DELETING SECTION ID ", section.id)
-                application_form_repository.delete_section(section)
+                application_form_repository.delete_section(section, commit=False)
         
+        db.session.expire(app_form, ['questions', 'sections'])
+        current_sections = app_form.sections
+
         # Keep track of which objects match with which incoming data for populating dependencies later.
         section_data_map = {}
         question_data_map = {}
@@ -291,6 +297,7 @@ class ApplicationFormDetailAPI(restful.Resource):
                 # If ID is populated, then update the existing section
                 section = next((s for s in current_sections if s.id == section_data['id']), None)  # type: Section
                 if not section:
+                    db.session.rollback()
                     return SECTION_NOT_FOUND
 
                 current_translations = section.section_translations  # type: Sequence[SectionTranslation]
@@ -301,8 +308,6 @@ class ApplicationFormDetailAPI(restful.Resource):
 
                 section.key = section_data['key']
                 section.order = section_data['order']
-                
-                db.session.commit()
             else:
                 # if not populated, then add new section
                 section = Section(
@@ -310,7 +315,8 @@ class ApplicationFormDetailAPI(restful.Resource):
                     section_data['order'],
                     key=section_data['key']
                 )
-                application_form_repository.add(section)
+                db.session.add(section)
+                db.session.flush()
 
                 languages = section_data['name'].keys()
                 for language in languages:
@@ -320,7 +326,7 @@ class ApplicationFormDetailAPI(restful.Resource):
                         section_data['name'][language], 
                         section_data['description'][language],
                         section_data['show_for_values'][language])
-                    application_form_repository.add(section_translation)
+                    db.session.add(section_translation)
 
             section_data_map[section] = section_data
             try:
@@ -328,9 +334,10 @@ class ApplicationFormDetailAPI(restful.Resource):
                 question_data_map.update(question_map)
                 question_id_map.update(question_ids)
             except ValueError:
+                db.session.rollback()
                 return QUESTION_NOT_FOUND
 
-        db.session.commit()
+        db.session.flush()
 
         # Now that all the questions have been created, we can populate the dependencies
         for section, section_data in section_data_map.items():
@@ -384,7 +391,8 @@ def _process_questions(questions, application_form, section_id):
                 questionType=question_data['type'], 
                 is_required=question_data['is_required'])
             question.key = question_data['key']
-            application_form_repository.add(question)
+            db.session.add(question)
+            db.session.flush()
 
             for language in question_data['headline'].keys():
                 translation = QuestionTranslation(
@@ -397,7 +405,7 @@ def _process_questions(questions, application_form, section_id):
                     validation_text=question_data['validation_text'][language],
                     options=question_data['options'][language],
                     show_for_values=question_data['show_for_values'][language])
-                application_form_repository.add(translation)
+                db.session.add(translation)
 
             if 'surrogate_id' in question_data:
                 question_ids[question_data['surrogate_id']] = question.id

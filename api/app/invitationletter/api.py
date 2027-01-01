@@ -106,8 +106,122 @@ class InvitationLetterAPI(InvitationMixin, restful.Resource):
         if not registration:
             return errors.REGISTRATION_NOT_FOUND
 
+        # Look for travel and accommodation tags
+        if is_guest_registration and invited_guest is not None:
+            tags = [translation_for(t.tag, 'en').name for t in invited_guest.invited_guest_tags]
+        else:
+            tags = [translation_for(t.tag, 'en').name for t in offer.offer_tags if t.accepted]
+
+        accommodation = 'Accommodation' in tags
+        travel = 'Transport' in tags or 'Travel' in tags
+
+        LOGGER.info(f"Generating invitation letter for {passport_name} with accommodation: {accommodation}, Travel: {travel}")
+
+        invitation_template = (
+            db.session.query(InvitationTemplate)
+            .filter_by(
+                event_id=event_id,
+                send_for_both_travel_accommodation=travel and accommodation,
+                send_for_travel_award_only=travel and not accommodation,
+                send_for_accommodation_award_only=accommodation and not travel)
+            .first())
+
+        if not invitation_template:
+            return errors.SENDING_INVITATION_FAILED
+
+        template_url = invitation_template.template_path
+        LOGGER.info(f"Using template_url: {template_url}")
+
+        user = db.session.query(AppUser).filter(AppUser.id == user_id).first()
+
+        def make_presenting_text(bringing_question_headline: str, title_question_headline: str, description: str) -> str:
+            text = ""
+            bringing_question = find_registration_question_by_headline(bringing_question_headline, registration_form.id)
+            title_question = find_registration_question_by_headline(title_question_headline, registration_form.id)
+
+            if bringing_question is not None:
+                answer = find_registration_answer(is_guest_registration, bringing_question.id, user_id, event_id)
+                if answer is not None and answer.value == 'yes':
+                    text = description
+                    if title_question is not None:
+                        title_answer = find_registration_answer(is_guest_registration, title_question.id, user_id, event_id)
+                        if title_answer is not None and len(title_answer.value) > 0:
+                            text += f' titled "{title_answer.value}"'
+
+                    text += "."
+
+            return text
+
+        # Poster registration
+        bringing_poster = make_presenting_text(
+            "Would you like to present a poster during the Africa Research Days?",
+            "What is the provisional title of your poster?",
+            f"{user.firstname} will be presenting a poster of their research")
+
+        bringing_poster_fr = make_presenting_text(
+           "Would you like to present a poster during the Africa Research Days?",
+            "What is the provisional title of your poster?",
+            f"{user.firstname} présentera un poster de ses recherches")
+
+        if not bringing_poster:
+            bringing_poster = make_presenting_text(
+                "Do you have an African Dataset that you would like to showcase during the African Datasets Session?",
+                "What is the provisional title of your dataset?",
+                f"{user.firstname} will be presenting an African dataset")
+
+            bringing_poster_fr = make_presenting_text(
+                "Do you have an African Dataset that you would like to showcase during the African Datasets Session?",
+                "What is the provisional title of your dataset?",
+                f"{user.firstname} présentera une base de données africaine")
+
+        if not bringing_poster:
+            bringing_poster = make_presenting_text(
+                "Would you like to show a demo of something you are working on?",
+                "What is the provisional title of your demo?",
+                f"{user.firstname} will be showcasing a demo of their work")
+
+            bringing_poster_fr = make_presenting_text(
+                "Would you like to show a demo of something you are working on?",
+                "What is the provisional title of your demo?",
+                f"{user.firstname} présentera une démonstration de ses travaux")
+
+        sent_at = datetime.now()
         try:
-            if(is_guest_registration):
+            is_sent = generate(template_path=template_url,
+                               event_id=event_id,
+                               work_address=work_address,
+                               addressed_to=addressed_to,
+                               residential_address=residential_address,
+                               passport_name=passport_name,
+                               passport_no=passport_no,
+                               passport_issued_by=passport_issued_by,
+                               invitation_letter_sent_at=sent_at.strftime("%Y-%m-%d"),
+                               expiry_date=passport_expiry_date.strftime("%Y-%m-%d"),
+                               to_date=to_date.strftime("%Y-%m-%d"),
+                               from_date=from_date.strftime("%Y-%m-%d"),
+                               country_of_residence=country_of_residence,
+                               nationality=country_of_nationality,
+                               date_of_birth=date_of_birth.strftime("%Y-%m-%d"),
+                               email=user.email,
+                               user_title=user.user_title or '',
+                               firstname=user.firstname,
+                               lastname=user.lastname,
+                               bringing_poster=bringing_poster,
+                               bringing_poster_fr=bringing_poster_fr,
+                               user=user,
+                               commit=False)
+        except Exception as e:
+            db.session.rollback()
+            LOGGER.error(
+                "Failed to generate invitation letter for user with email: {} due to {}".format(user.email, e))
+            return errors.SENDING_INVITATION_FAILED
+
+        if not is_sent:
+            db.session.rollback()
+            return errors.SENDING_INVITATION_FAILED
+
+        try:
+            if is_guest_registration:
                 invitation_letter_request = InvitationLetterRequest(
                     guest_registration_id=registration.id,
                     event_id=event_id,
@@ -119,7 +233,8 @@ class InvitationLetterAPI(InvitationMixin, restful.Resource):
                     passport_issued_by=passport_issued_by,
                     passport_expiry_date=passport_expiry_date,
                     to_date=to_date,
-                    from_date=from_date
+                    from_date=from_date,
+                    invitation_letter_sent_at=sent_at
                 )
             else:
                 invitation_letter_request = InvitationLetterRequest(
@@ -133,123 +248,15 @@ class InvitationLetterAPI(InvitationMixin, restful.Resource):
                     passport_issued_by=passport_issued_by,
                     passport_expiry_date=passport_expiry_date,
                     to_date=to_date,
-                    from_date=from_date
+                    from_date=from_date,
+                    invitation_letter_sent_at=sent_at
                 )
             db.session.add(invitation_letter_request)
-            db.session.commit()
-        except Exception as e:
-            LOGGER.error('Failed to add invitation letter request for user id {} due to: {}'.format(user_id, e))
-            return errors.ADD_INVITATION_REQUEST_FAILED
-
-        # Look for travel and accommodation tags
-        if is_guest_registration and invited_guest is not None:
-            tags = [translation_for(t.tag, 'en').name for t in invited_guest.invited_guest_tags]
-        else:
-            tags = [translation_for(t.tag, 'en').name for t in offer.offer_tags if t.accepted]
-
-        accommodation = 'Accommodation' in tags
-        travel = 'Transport' in tags or 'Travel' in tags
-
-        LOGGER.info(f"Generating invitation letter for {passport_name} with accommodation: {accommodation}, Travel: {travel}")
-        
-        invitation_template = (
-            db.session.query(InvitationTemplate)
-            .filter_by(
-                event_id=event_id,
-                send_for_both_travel_accommodation=travel and accommodation,
-                send_for_travel_award_only=travel and not accommodation,
-                send_for_accommodation_award_only=accommodation and not travel)
-            .first())
-        
-        template_url = invitation_template.template_path
-        LOGGER.info(f"Using template_url: {template_url}")
-
-        user = db.session.query(AppUser).filter(AppUser.id==user_id).first()
-
-        def make_presenting_text(bringing_question_headline: str, title_question_headline: str, description: str) -> str:
-            text = ""
-            bringing_question = find_registration_question_by_headline(bringing_question_headline, registration_form.id)
-            title_question = find_registration_question_by_headline(title_question_headline, registration_form.id)
-            
-            if bringing_question is not None:
-                answer = find_registration_answer(is_guest_registration, bringing_question.id, user_id, event_id)
-                if answer is not None and answer.value == 'yes':
-                    text = description
-                    if title_question is not None:
-                        title_answer = find_registration_answer(is_guest_registration, title_question.id, user_id, event_id)
-                        if title_answer is not None and len(title_answer.value) > 0:
-                            text += f' titled "{title_answer.value}"'
-                    
-                    text += "."
-
-            return text
-
-        # Poster registration
-        bringing_poster = make_presenting_text(
-            "Would you like to present a poster during the Africa Research Days?",
-            "What is the provisional title of your poster?",
-            f"{user.firstname} will be presenting a poster of their research")
-        
-        bringing_poster_fr = make_presenting_text(
-           "Would you like to present a poster during the Africa Research Days?",
-            "What is the provisional title of your poster?",
-            f"{user.firstname} présentera un poster de ses recherches")
-
-        if not bringing_poster:
-            bringing_poster = make_presenting_text(
-                "Do you have an African Dataset that you would like to showcase during the African Datasets Session?",
-                "What is the provisional title of your dataset?",
-                f"{user.firstname} will be presenting an African dataset")
-            
-            bringing_poster_fr = make_presenting_text(
-                "Do you have an African Dataset that you would like to showcase during the African Datasets Session?",
-                "What is the provisional title of your dataset?",
-                f"{user.firstname} présentera une base de données africaine")
-        
-        if not bringing_poster:
-            bringing_poster = make_presenting_text(
-                "Would you like to show a demo of something you are working on?",
-                "What is the provisional title of your demo?",
-                f"{user.firstname} will be showcasing a demo of their work")
-            
-            bringing_poster_fr = make_presenting_text(
-                "Would you like to show a demo of something you are working on?",
-                "What is the provisional title of your demo?",
-                f"{user.firstname} présentera une démonstration de ses travaux")
-        
-        # Handling fields
-        invitation_letter_request.invitation_letter_sent_at=datetime.now()
-        is_sent = generate(template_path=template_url,
-                            event_id=event_id,
-                            work_address=work_address,
-                            addressed_to=addressed_to,
-                            residential_address=residential_address,
-                            passport_name=passport_name,
-                            passport_no=passport_no,
-                            passport_issued_by=passport_issued_by,
-                            invitation_letter_sent_at=invitation_letter_request.invitation_letter_sent_at.strftime("%Y-%m-%d"),
-                            expiry_date=passport_expiry_date.strftime("%Y-%m-%d"),
-                            to_date=to_date.strftime("%Y-%m-%d"),
-                            from_date=from_date.strftime("%Y-%m-%d"),
-                            country_of_residence=country_of_residence,
-                            nationality=country_of_nationality,
-                            date_of_birth=date_of_birth.strftime("%Y-%m-%d"),
-                            email=user.email,
-                            user_title=user.user_title or '',
-                            firstname=user.firstname,
-                            lastname=user.lastname,
-                            bringing_poster=bringing_poster,
-                            bringing_poster_fr=bringing_poster_fr,
-                            user=user
-                            )
-        if not is_sent:
-            return errors.SENDING_INVITATION_FAILED
-
-        try:
             db.session.commit()
             return invitation_info(invitation_letter_request), 201
 
         except Exception as e:
+            db.session.rollback()
             LOGGER.error(
                 "Failed to add invitation request for user with email: {} due to {}".format(user.email, e))
             return errors.ADD_INVITATION_REQUEST_FAILED

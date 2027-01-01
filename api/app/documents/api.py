@@ -305,16 +305,16 @@ class DocumentTemplateAPI(restful.Resource):
     def put(self, document_template):
         data = request.get_json() or {}
 
+        email_key_error = _email_key_error(data.get('email_template_key'))
+        if email_key_error:
+            return email_key_error
+
         if 'key' in data and data['key'] != document_template.key:
             existing = db.session.query(DocumentTemplate).filter_by(
                 event_id=document_template.event_id, key=data['key']).first()
             if existing:
                 return errors.DOCUMENT_TEMPLATE_KEY_IN_USE
             document_template.key = data['key']
-
-        email_key_error = _email_key_error(data.get('email_template_key'))
-        if email_key_error:
-            return email_key_error
 
         for field in ('self_service', 'eligibility_expression', 'delivery_mode',
                       'email_template_key', 'filename_pattern', 'allow_blank_values', 'is_active'):

@@ -1007,6 +1007,67 @@ class AnnouncementQueueingTest(ApiTestCase):
         recipients = sorted(m.recipient for m in self._messages(OutboxChannel.EMAIL))
         self.assertEqual(recipients, ['a1@test.com', 'a2@test.com', 'a3@test.com'])
 
+    def test_announcement_post_rolls_back_when_enqueue_fails(self):
+        with patch('app.announcements.api._enqueue', side_effect=RuntimeError('enqueue failed')):
+            with self.assertRaises(RuntimeError):
+                self._send(critical=True, target_audience='guest_list')
+        self.assertEqual(db.session.query(Announcement).count(), 0)
+
+    def test_announcement_resend_commits_retry_when_audience_empty(self):
+        empty_event = self.add_event(key='EMPTY2026')
+        empty_event_id = empty_event.id
+        comms = db.session.query(AppUser).filter_by(email='comms@test.com').first()
+        self.add_event_role('comms-officer', comms.id, empty_event_id)
+
+        ann = Announcement(
+            event_id=empty_event_id,
+            created_by_user_id=comms.id,
+            sent_at=datetime.utcnow(),
+            expiry_at=None,
+            critical=True,
+            target_audience='checked_in',
+            tag_id=None,
+        )
+        db.session.add(ann)
+        db.session.flush()
+        ann_id = ann.id
+
+        msg = OutboxMessage(
+            organisation_id=self.dummy_org_id,
+            event_id=empty_event_id,
+            user_id=self.attendee1_id,
+            channel=OutboxChannel.EMAIL,
+            recipient='a1@test.com',
+            subject='Alert',
+            body_text='Body',
+            sender_name='Org',
+            sender_email='org@example.com',
+            status=OutboxStatus.FAILED,
+            attempts=3,
+            source_type='announcement',
+            source_id=ann_id,
+            idempotency_key=f'announcement:{ann_id}:email:{self.attendee1_id}',
+        )
+        db.session.add(msg)
+        db.session.commit()
+        msg_id = msg.id
+
+        header = self.get_auth_header_for('comms@test.com')
+        response = self.app.post(
+            f'/api/v1/announcement/{ann_id}/resend',
+            data=json.dumps({'event_id': empty_event_id}),
+            content_type='application/json',
+            headers=header,
+        )
+        self.assertEqual(response.status_code, 200)
+        data = json.loads(response.data)
+        self.assertEqual(data['retried_count'], 1)
+        self.assertEqual(data['audience_count'], 0)
+
+        reloaded = db.session.query(OutboxMessage).get(msg_id)
+        self.assertEqual(reloaded.status, OutboxStatus.PENDING)
+        self.assertEqual(reloaded.attempts, 0)
+
 
 if __name__ == '__main__':
     unittest.main()

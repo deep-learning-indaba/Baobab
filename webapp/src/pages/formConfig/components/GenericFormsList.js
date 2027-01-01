@@ -1,6 +1,7 @@
 import React, { Component } from "react";
 import { Link } from "react-router-dom";
 import { withTranslation } from "react-i18next";
+import FormLinks from "./FormLinks";
 
 class GenericFormsList extends Component {
     constructor(props) {
@@ -64,12 +65,7 @@ class GenericFormsList extends Component {
                                                 >
                                                     {t('Edit')}
                                                 </Link>
-                                                <Link
-                                                    to={"/" + eventKey + "/form-responses/" + form.id}
-                                                    className="inline-flex items-center justify-center px-3 py-1.5 rounded-lg text-xs font-semibold border border-border text-muted-foreground hover:bg-slate-50 transition-colors"
-                                                >
-                                                    {t('Responses')}
-                                                </Link>
+                                                <FormLinks eventKey={eventKey} formId={form.id} />
                                             </div>
                                         </div>
                                     );

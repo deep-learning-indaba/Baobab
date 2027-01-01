@@ -9,7 +9,6 @@ import FormTextArea from "../../../components/form/FormTextArea";
 import FormDate from "../../../components/form/FormDate";
 import FormSelect from "../../../components/form/FormSelect";
 import { getEventLanguages } from "../../../utils/eventLanguages";
-import VenueMapField from "./VenueMapField";
 import { userService } from "../../../services/user";
 import { canCreateEvents, creatableGroupIds } from "../../../utils/user";
 
@@ -70,7 +69,6 @@ class EventConfigComponent extends Component {
       miniconf_url: "",
       contact_email: "",
       image: "",
-      venue_map_file_id: null,
       timezone: "UTC",
       checkin_mode: "per_event",
       languages: this.props.organisation.languages.map(l => l.code)
@@ -80,14 +78,17 @@ class EventConfigComponent extends Component {
       updatedEvent: this.emptyEvent,
       isNewEvent: this.props.event && this.props.event.id ? false : true,
       allFieldsComplete: false,
-      optionalFields: ["miniconf_url", "contact_email", "image", "venue_map_file_id", "timezone", "checkin_mode", "languages", "event_group_id"],
+      optionalFields: ["miniconf_url", "contact_email", "image", "timezone", "checkin_mode", "languages", "event_group_id"],
       requiredDateFields: [],
       isValid: false,
       loading: false,
       error: "",
       errors: [],
       showErrors: false,
-      eventGroups: []
+      eventGroups: [],
+      saving: false,
+      saved: false,
+      savedEventType: null
     };
   }
 
@@ -116,6 +117,7 @@ class EventConfigComponent extends Component {
           loading: false,
           updatedEvent: this.stripTimeFromDates(result.event), //dates come back from database with times; strip to ensure proper rendering in datetimepickers
           error: result.error,
+          savedEventType: result.event.event_type,
           requiredDateFields: REQUIRED_DATE_FIELDS_BY_EVENT[result.event.event_type]
         });
       });
@@ -183,15 +185,24 @@ class EventConfigComponent extends Component {
     const errors = this.validateEventDetails();
     if (errors.length === 0) { //PUT
       const event_with_times = this.addTimeToDates(this.state.updatedEvent);
+      this.setState({ saving: true });
       eventService.update(event_with_times).then(result => {
       if (result.error) {
         this.setState({
           errors: [this.props.t(result.error)],
-          showErrors: true
+          showErrors: true,
+          saving: false
         });
       }
       else {
-        this.props.history.goBack();
+        this.setState({
+          saving: false,
+          saved: true,
+          showErrors: false,
+          allFieldsComplete: false,
+          savedEventType: event_with_times.event_type
+        });
+        if (this.props.onSaved) this.props.onSaved(event_with_times.key);
       }});
     }
     else {
@@ -464,7 +475,8 @@ class EventConfigComponent extends Component {
 
   updateEventState = (event) => {
     this.setState({
-      updatedEvent: event
+      updatedEvent: event,
+      saved: false
     }, () => {
 
       const errors = this.validateEventDetails();
@@ -588,14 +600,19 @@ class EventConfigComponent extends Component {
     const groupRestricted = this.isGroupRestricted();
     const languages = this.getLanguages();
     const isMultiLingual = languages.length > 1;
+    const showDetails = isNewEvent || this.props.section === "details";
+    // Each event type needs its own dates, so changing the type asks for them alongside it.
+    const showDates = isNewEvent || this.props.section === "dates"
+      || updatedEvent.event_type !== this.state.savedEventType;
 
     return (
       <div className="w-full max-w-5xl mx-auto pt-6 text-left">
         <div className="bg-white rounded-2xl shadow-sm border border-border p-8 space-y-8">
           <h1 className="font-heading text-2xl font-bold text-foreground mb-6">
-            {isNewEvent ? t("Create New Event") : t("Event Settings")}
+            {isNewEvent ? t("Create New Event") : showDetails ? t("Event details") : t("Event Key Dates")}
           </h1>
           <form className="space-y-6">
+            {showDetails && <>
             <div className="space-y-2">
               <label
                 className="block text-sm font-semibold text-foreground/90"
@@ -919,14 +936,11 @@ class EventConfigComponent extends Component {
               </div>
             </div>
 
-            <VenueMapField
-              value={updatedEvent.venue_map_file_id}
-              onChange={fileId => this.updateEventDropDown("venue_map_file_id", { value: fileId })}
-            />
+            </>}
 
-            {updatedEvent.event_type && (
-              <div className="space-y-6 pt-4 border-t border-border/50">
-                <h3 className="text-lg font-semibold text-foreground/90 mb-4">{t("Event Key Dates")}</h3>
+            {showDates && updatedEvent.event_type && (
+              <div className={showDetails ? "space-y-6 pt-4 border-t border-border/50" : "space-y-6"}>
+                {showDetails && <h3 className="text-lg font-semibold text-foreground/90 mb-4">{t("Event Key Dates")}</h3>}
                 <div className="space-y-6">
                   {this.renderDatePickerTable()}
                 </div>
@@ -935,12 +949,16 @@ class EventConfigComponent extends Component {
           </form>
 
           <div className="flex flex-col md:flex-row items-center justify-between gap-4 pt-6 border-t border-border/50">
-            <Link 
-              to=".." 
+            {isNewEvent ? <Link
+              to="/eventGroups"
               className="inline-flex items-center justify-center px-6 py-3 rounded-lg text-sm font-semibold transition-colors bg-error text-error-foreground hover:bg-error/90 shadow-sm w-full md:w-auto text-center"
             >
               {t("Cancel")}
-            </Link>
+            </Link> : (
+              <p role="status" className="text-sm font-semibold text-success">
+                {this.state.saved && t("Saved")}
+              </p>
+            )}
             
             {isNewEvent ? (
               <button
@@ -953,7 +971,7 @@ class EventConfigComponent extends Component {
               <button
                 onClick={() => this.onClickUpdate()}
                 className="inline-flex items-center justify-center px-6 py-3 rounded-lg text-sm font-semibold transition-colors bg-primary text-primary-foreground hover:bg-primary/90 shadow-sm w-full md:w-auto disabled:opacity-50"
-                disabled={!allFieldsComplete}>
+                disabled={!allFieldsComplete || this.state.saving}>
                 {t("Update Event")}
               </button>
             )}

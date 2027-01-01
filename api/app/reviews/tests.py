@@ -12,7 +12,7 @@ from app.references.models import ReferenceRequest
 from app.references.repository import ReferenceRequestRepository as reference_request_repository
 from app.reviews.models import ReviewForm, ReviewQuestion, ReviewResponse, ReviewScore, ReviewConfiguration
 
-from app.reviews.models import ReviewForm, ReviewQuestion, ReviewQuestionTranslation, ReviewResponse, ReviewScore, ReviewConfiguration
+from app.reviews.models import ReviewForm, ReviewSection, ReviewQuestion, ReviewQuestionTranslation, ReviewResponse, ReviewScore, ReviewConfiguration
 from app.utils.errors import REVIEW_RESPONSE_NOT_FOUND, FORBIDDEN, USER_NOT_FOUND
 from unittest import skip as SkipTest
 
@@ -2949,6 +2949,37 @@ class APITest(ApiTestCase):
         del data['review_configuration']
         data["num_reviews"] = REVIEW_FORM_PUT["num_reviews"]
         self.assertEqual(data, REVIEW_FORM_PUT)
+
+    def test_put_rolls_back_on_missing_section(self):
+        self.seed_static_data()
+        self.add_review_forms()
+        existing_section = db.session.query(ReviewSection).filter_by(review_form_id=1).first()
+        existing_section_id = existing_section.id
+
+        payload = {
+            'id': 1,
+            'event_id': self.first_event_id,
+            'application_form_id': 1,
+            'stage': 1,
+            'is_open': True,
+            'deadline': '2026-06-01T00:00:00',
+            'num_reviews': 2,
+            'sections': [{
+                'id': 999999,
+                'order': 1,
+                'name': {'en': 'Missing'},
+                'description': {'en': 'Missing'},
+                'questions': [],
+            }],
+        }
+        response = self.app.put(
+            '/api/v1/review-form-detail',
+            headers=self.get_auth_header_for("event@admin.com"),
+            data=json.dumps(payload),
+            content_type='application/json',
+        )
+        self.assertEqual(response.status_code, 404)
+        self.assertIsNotNone(db.session.query(ReviewSection).get(existing_section_id))
 
 
 class ReviewerTagAPITest(ApiTestCase):

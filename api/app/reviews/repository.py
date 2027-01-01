@@ -294,13 +294,17 @@ class ReviewRepository():
         return form_id
 
     @staticmethod
-    def deactivate_review(review_response):
+    def deactivate_review(review_response, commit=True):
         scores = db.session.query(ReviewScore).filter(ReviewScore.review_response_id == review_response.id,
                                                       ReviewScore.is_active == True).all()
         for score in scores:
             score.is_active = False
             db.session.merge(score)
-        db.session.commit()
+        if commit:
+            db.session.commit()
+        else:
+            db.session.flush()
+            db.session.expire(review_response, ['review_scores'])
 
     @staticmethod
     def get_reference_models(response_id):
@@ -393,20 +397,26 @@ class ReviewRepository():
         return forms
     
     @staticmethod
-    def delete_review_question(question_to_delete: ReviewQuestion):
+    def delete_review_question(question_to_delete: ReviewQuestion, commit=True):
         db.session.query(ReviewQuestionTranslation).filter_by(review_question_id=question_to_delete.id).delete()
         db.session.query(ReviewQuestion).filter_by(id=question_to_delete.id).delete()
-        db.session.commit()
+        if commit:
+            db.session.commit()
+        else:
+            db.session.flush()
     
     @staticmethod
-    def delete_review_section(section: ReviewSection):
+    def delete_review_section(section: ReviewSection, commit=True):
         db.session.query(ReviewSectionTranslation).filter_by(review_section_id=section.id).delete()
 
-        for question in section.review_questions:
-            ReviewRepository.delete_review_question(question)
+        for question in list(section.review_questions):
+            ReviewRepository.delete_review_question(question, commit=False)
 
         db.session.query(ReviewSection).filter_by(id=section.id).delete()
-        db.session.commit()
+        if commit:
+            db.session.commit()
+        else:
+            db.session.flush()
 
 class ReviewConfigurationRepository():
 

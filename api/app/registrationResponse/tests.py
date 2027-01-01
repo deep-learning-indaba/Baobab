@@ -324,6 +324,19 @@ class RegistrationApiTest(ApiTestCase):
                     headers=self.headers)
             self.assertEqual(response.status_code, 403)
 
+    def test_get_unconfirmed_without_registration_form(self):
+        with app.app_context():
+            self.seed_static_data()
+            event = self.add_event(key='NOFORM')
+            guest = self.add_user('guest@email.com', 'Guest', 'User')
+            self.add_invited_guest(guest.id, event.id)
+            response = self.app.get(
+                '/api/v1/registration/unconfirmed?event_id={}&include_guests=true'.format(event.id),
+                headers=self.adminHeaders)
+            self.assertEqual(response.status_code, 200)
+            responses = json.loads(response.data)
+            self.assertEqual([r['user_id'] for r in responses], [guest.id])
+
     def test_get_unconfirmed(self):
         with app.app_context():
             self.seed_static_data(create_registration=True)

@@ -31,8 +31,9 @@ class GuestRegistrationRepository():
 
     @staticmethod
     def get_all_guests(event_id):
-        """Get all guests."""
-        registration_form_id = db.session.query(RegistrationForm).filter_by(event_id=event_id).first().id
+        """Get all guests, with their registration if the event has a registration form and they completed it."""
+        registration_form = db.session.query(RegistrationForm).filter_by(event_id=event_id).first()
+        registration_form_id = registration_form.id if registration_form else None
 
         return db.session.query(InvitedGuest, AppUser, GuestRegistration).join(
             AppUser, InvitedGuest.user_id == AppUser.id

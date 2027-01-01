@@ -190,16 +190,16 @@ class OfferInvoice(db.Model):
     invoice = db.relationship('Invoice', foreign_keys=[invoice_id])
 
 class StripeWebhookEvent(db.Model):
-    __table_args__ = tuple([db.UniqueConstraint('idempotency_key', name='uq_stripe_webhook_events_idempotency_key')])
+    __table_args__ = tuple([db.UniqueConstraint('stripe_event_id', name='uq_stripe_webhook_event_stripe_event_id')])
 
     id = db.Column(db.Integer(), primary_key=True)
-    idempotency_key = db.Column(db.String(50), nullable=False)
+    stripe_event_id = db.Column(db.String(255), nullable=False)
     payment_intent = db.Column(db.String(50), nullable=False)
     event = db.Column(db.JSON(), nullable=False)
     created_at = db.Column(db.DateTime(), nullable=False)
 
     def __init__(self, event):
-        self.idempotency_key = event['request']['idempotency_key']
+        self.stripe_event_id = event['id']
         self.payment_intent = event['data']['object']['id']
         self.event = event
         self.created_at = datetime.now()

@@ -3,16 +3,30 @@ from app import db
 class BaseRepository():
 
     @staticmethod
-    def add(model):
+    def add(model, commit=True):
         db.session.add(model)
-        db.session.commit()
+        if commit:
+            db.session.commit()
+        else:
+            db.session.flush()
         return model
-    
+
     @staticmethod
-    def add_all(models):
+    def add_all(models, commit=True):
         db.session.add_all(models)
-        db.session.commit()
+        if commit:
+            db.session.commit()
+        else:
+            db.session.flush()
         return models
+
+    @staticmethod
+    def flush():
+        db.session.flush()
+
+    @staticmethod
+    def rollback():
+        db.session.rollback()
 
     @staticmethod
     def save():

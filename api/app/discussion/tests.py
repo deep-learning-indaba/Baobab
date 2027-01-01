@@ -85,6 +85,21 @@ class DiscussionApiTest(ApiTestCase):
         resp = self._create_thread(self.out_header)
         self.assertEqual(resp.status_code, 403)
 
+    def test_moderator_who_is_not_a_guest_can_read_but_not_post(self):
+        thread_id = json.loads(self._create_thread(self.g1_header).data)['thread_id']
+        staff_id = self.add_user('staff@test.com').id
+        self.add_event_role('comms-officer', staff_id, self.event_id)
+        staff_header = self.get_auth_header_for('staff@test.com')
+
+        for path in ('space', 'space/{}'.format(self.space_id),
+                     'thread', 'thread/{}'.format(thread_id)):
+            url = '/api/v1/discussion/{}?event_id={}&space_id={}'.format(path, self.event_id, self.space_id)
+            self.assertEqual(self.app.get(url, headers=staff_header).status_code, 200, path)
+            self.assertEqual(self.app.get(url, headers=self.out_header).status_code, 403, path)
+
+        self.assertEqual(self._create_thread(staff_header).status_code, 403)
+        self.assertEqual(self._reply(staff_header, thread_id).status_code, 403)
+
     def test_guest_can_list_empty_board(self):
         resp = self.app.get(
             '/api/v1/discussion/thread?event_id={}&space_id={}'.format(self.event_id, self.space_id),
@@ -832,6 +847,17 @@ class DiscussionApiTest(ApiTestCase):
         summary = json.loads(resp.data)[0]
         self.assertEqual(summary['reaction_count'], 0)
         self.assertEqual(summary['top_reactions'], [])
+
+    def test_discussion_thread_post_rolls_back_when_mark_read_fails(self):
+        with patch(
+            'app.discussion.api.repo.mark_read',
+            side_effect=RuntimeError('mark_read failed'),
+        ):
+            with self.assertRaises(RuntimeError):
+                self._create_thread(self.g1_header, subject='Atomic Thread', body='Hello world')
+        self.assertEqual(db.session.query(DiscussionThread).count(), 0)
+        self.assertEqual(db.session.query(DiscussionMessage).count(), 0)
+        self.assertEqual(db.session.query(DiscussionSubscription).count(), 0)
 
     # ---------- helpers ----------
 

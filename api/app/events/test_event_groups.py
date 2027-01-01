@@ -287,6 +287,33 @@ class IsEventCreatorTest(ApiTestCase):
         self.assertFalse(AppUser.query.get(self.plain_id).is_event_creator(self.group_id))
 
 
+class EventGroupEventListForCreatorsTest(ApiTestCase):
+    def setUp(self):
+        super().setUp()
+        creator_id = self.add_user(email='creator@user.com').id
+        self.add_user(email='plain@user.com')
+        group_id = self.add_event_group({'en': 'Group A'}).id
+        other_group_id = self.add_event_group({'en': 'Group B'}).id
+        self.add_event_group_role(creator_id, group_id)
+        self.event_ids = {}
+        for key, event_group_id in (('MINE', group_id), ('OTHER', other_group_id), ('NOGROUP', None)):
+            event = self.add_event(key=key)
+            event.event_group_id = event_group_id
+            db.session.commit()
+            self.event_ids[key] = event.id
+
+    def get_events(self, email):
+        return self.app.get(URL + '/events', headers=self.get_auth_header_for(email))
+
+    def test_creator_sees_only_events_in_their_groups(self):
+        response = self.get_events('creator@user.com')
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual([e['id'] for e in json.loads(response.data)], [self.event_ids['MINE']])
+
+    def test_user_without_group_role_is_refused(self):
+        self.assertEqual(self.get_events('plain@user.com').status_code, 403)
+
+
 class EventGroupCreatorsApiTest(ApiTestCase):
     def setUp(self):
         super().setUp()

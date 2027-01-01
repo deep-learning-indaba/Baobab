@@ -82,24 +82,49 @@ def validate_offer_tags(event_id, grant_tags, note_tags):
     return validated_grant_tags, validated_note_tags, None
 
 
-def confirm_offer_payment(offer: Offer):
+def confirm_offer_payment(offer: Offer, commit=True):
+    db.session.flush()
+    ok = True
     try:
-        queue_email('offer-paid', offer.user, event=offer.event, context={'offer': offer})
-        db.session.commit()
-        form_lifecycle.on_offer_paid(offer)
-        return True
+        with db.session.begin_nested():
+            queue_email('offer-paid', offer.user, event=offer.event, context={'offer': offer})
+            db.session.flush()
     except Exception as e:
         LOGGER.error(
             'Error occured while sending email to {}: {}'.format(offer.user.email, e))
-        return False
-
-
-def notify_offer_reset(offer: Offer):
+        ok = False
     try:
-        queue_email('offer-reset', offer.user, event=offer.event, context={'offer': offer})
-        db.session.commit()
+        form_lifecycle.on_offer_paid(offer)
+    except Exception as e:
+        LOGGER.error(
+            'Error occured while queueing registration confirmation for {}: {}'.format(offer.user.email, e))
+        ok = False
+    if commit:
+        try:
+            db.session.commit()
+        except Exception as e:
+            db.session.rollback()
+            LOGGER.error(
+                'Error occured while committing payment confirmation emails for {}: {}'.format(offer.user.email, e))
+            return False
+    return ok
+
+
+def notify_offer_reset(offer: Offer, commit=True):
+    if not commit:
+        db.session.flush()
+    try:
+        if commit:
+            queue_email('offer-reset', offer.user, event=offer.event, context={'offer': offer})
+            db.session.commit()
+        else:
+            with db.session.begin_nested():
+                queue_email('offer-reset', offer.user, event=offer.event, context={'offer': offer})
+                db.session.flush()
         return True
     except Exception as e:
+        if commit:
+            db.session.rollback()
         LOGGER.error(
             'Error occured while sending offer reset email to {}: {}'.format(offer.user.email, e))
         return False
@@ -143,11 +168,7 @@ class OfferAPI(OfferMixin, restful.Resource):
             if offer and offer.user_id != user_id:
                 return errors.FORBIDDEN
 
-            declining = candidate_response == False
-            if not declining:
-                offer.responded_at = datetime.now()
-                offer.candidate_response = candidate_response
-                offer.rejected_reason = rejected_reason
+            resolved_grant_tags = []
             for gi in grant_tags:
                 tag_id = gi['id']
                 tag_accepted = gi['accepted']
@@ -155,9 +176,15 @@ class OfferAPI(OfferMixin, restful.Resource):
                     OfferTag.tag_id == tag_id, OfferTag.offer_id == offer_id).first()
                 if not offer_tag or offer_tag.offer_id != offer_id:
                     return errors.OFFER_TAG_NOT_FOUND
-                offer_tag.accepted = tag_accepted
+                resolved_grant_tags.append((offer_tag, tag_accepted))
 
-            db.session.commit()
+            declining = candidate_response == False
+            if not declining:
+                offer.responded_at = datetime.now()
+                offer.candidate_response = candidate_response
+                offer.rejected_reason = rejected_reason
+            for offer_tag, tag_accepted in resolved_grant_tags:
+                offer_tag.accepted = tag_accepted
 
             if candidate_response and offer.payment_required:
                 fee = event_repository.get_event_fee(offer.event_id, offer.event_fee_id)
@@ -166,13 +193,15 @@ class OfferAPI(OfferMixin, restful.Resource):
                     offer.expiry_date = due_date
                 else:
                     due_date = offer.expiry_date
-                invoice_service.issue_invoice_for_offer(offer, [fee], due_date, user_id)
-                db.session.commit()
-            
+                invoice_service.issue_invoice_for_offer(offer, [fee], due_date, user_id, commit=False)
+
             if declining:
-                offer_repository.decline_offer(offer, rejected_reason, user_id)
+                offer_repository.decline_offer(offer, rejected_reason, user_id, commit=False)
+
+            db.session.commit()
 
         except Exception as e:
+            db.session.rollback()
             LOGGER.error("Failed to update offer with id {} due to {}".format(args['offer_id'], e))
             return errors.ADD_OFFER_FAILED
         return offer_info(offer), 201
@@ -196,10 +225,8 @@ class OfferAPI(OfferMixin, restful.Resource):
             return errors.DUPLICATE_OFFER
 
         existing_outcome = outcome_repository.get_latest_by_user_for_event(user_id, event_id)
-        if existing_outcome:
-            if existing_outcome.status == Status.REJECTED:
-                return errors.CANDIDATE_REJECTED
-            existing_outcome.reset_latest()
+        if existing_outcome and existing_outcome.status == Status.REJECTED:
+            return errors.CANDIDATE_REJECTED
 
         if payment_required and not event_fee_id:
             return errors.EVENT_FEE_REQUIRED
@@ -212,6 +239,9 @@ class OfferAPI(OfferMixin, restful.Resource):
         validated_grant_tags, validated_note_tags, tag_error = validate_offer_tags(event_id, grant_tags, note_tags)
         if tag_error:
             return tag_error
+
+        if existing_outcome:
+            existing_outcome.reset_latest()
 
         new_outcome = Outcome(
             event_id,
@@ -249,8 +279,9 @@ class OfferAPI(OfferMixin, restful.Resource):
             )
             db.session.add(offer_tag)
 
-        db.session.commit()
-        
+        db.session.flush()
+        db.session.expire(offer_entity, ['offer_tags'])
+
         queue_email('offer', user, event=event, context={'offer': offer_entity})
         db.session.commit()
 
@@ -428,10 +459,11 @@ class OfferResetAPI(restful.Resource):
         for offer_tag in offer.offer_tags:
             offer_tag.accepted = None
 
+        email_sent = notify_offer_reset(offer, commit=False)
         db.session.commit()
 
         result = offer_info(offer)
-        result['email_sent'] = notify_offer_reset(offer)
+        result['email_sent'] = email_sent
         return result, 200
 
 

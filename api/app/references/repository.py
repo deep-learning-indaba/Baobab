@@ -15,10 +15,13 @@ class ReferenceRequestRepository():
         return db.session.query(ReferenceRequest).all()
 
     @staticmethod
-    def create(reference_request):
+    def create(reference_request, commit=True):
         reference_request.set_token(str(uuid.uuid4()))
         db.session.add(reference_request)
-        db.session.commit()
+        if commit:
+            db.session.commit()
+        else:
+            db.session.flush()
 
     @staticmethod
     def add(obj_to_commit):

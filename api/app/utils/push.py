@@ -1,5 +1,7 @@
 import json
 
+from sqlalchemy.exc import SQLAlchemyError
+
 from app import db
 from app.utils.logger import Logger
 from pywebpush import webpush, WebPushException
@@ -34,6 +36,7 @@ def push_to_user(user_id, payload, commit=True):
     if not subs:
         LOGGER.info('push_to_user(%s): no push subscriptions found for user', user_id)
 
+    pruned = False
     for sub in subs:
         try:
             webpush(
@@ -50,6 +53,7 @@ def push_to_user(user_id, payload, commit=True):
             status = getattr(getattr(e, 'response', None), 'status_code', None)
             if status in (404, 410):
                 db.session.delete(sub)
+                pruned = True
             result['failed'] += 1
             result['errors'].append('sub {} status={}: {}'.format(sub.id, status, str(e)[:200]))
             LOGGER.warning('push failed for sub %s (status %s): %s', sub.id, status, e)
@@ -57,6 +61,10 @@ def push_to_user(user_id, payload, commit=True):
             result['failed'] += 1
             result['errors'].append('sub {}: {}'.format(sub.id, str(e)[:200]))
             LOGGER.warning('push error for sub %s: %s', sub.id, e, exc_info=True)
-    if commit:
-        db.session.commit()
+    if commit and pruned:
+        try:
+            db.session.commit()
+        except SQLAlchemyError as e:
+            db.session.rollback()
+            LOGGER.warning('Failed to commit pruned push subscriptions for user %s: %s', user_id, e)
     return result

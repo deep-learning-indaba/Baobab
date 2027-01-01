@@ -463,6 +463,41 @@ class ProfileAPITest(ApiTestCase):
         )
         self.assertEqual(response.status_code, 403)
 
+    def test_profile_put_public_rejected_does_not_create_profile(self):
+        self.seed_static_data()
+        header = self.get_auth_header_for('guest@test.com')
+        response = self.app.put(
+            '/api/v1/profile',
+            data=json.dumps({'visibility': 'public', 'headline': 'Should Not Save'}),
+            content_type='application/json',
+            headers=header,
+        )
+        self.assertEqual(response.status_code, 400)
+        self.assertIsNone(
+            db.session.query(MemberProfile).filter_by(user_id=self.guest_id).first()
+        )
+
+    def test_profile_put_rolls_back_scalars_when_links_fail(self):
+        self.seed_static_data()
+        header = self.get_auth_header_for('guest@test.com')
+        with mock.patch(
+            'app.profiles.api.profile_repository.set_links',
+            side_effect=RuntimeError('link write failed'),
+        ):
+            with self.assertRaises(RuntimeError):
+                self.app.put(
+                    '/api/v1/profile',
+                    data=json.dumps({
+                        'headline': 'Partial Headline',
+                        'links': {'website': 'https://example.com'},
+                    }),
+                    content_type='application/json',
+                    headers=header,
+                )
+        self.assertIsNone(
+            db.session.query(MemberProfile).filter_by(user_id=self.guest_id).first()
+        )
+
 
 class ConsentAPITest(ApiTestCase):
 

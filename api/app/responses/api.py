@@ -151,36 +151,37 @@ class ResponseAPI(ResponseMixin, restful.Resource):
             return errors.RESPONSE_ALREADY_SUBMITTED
 
         response = Response(application_form_id, user_id, language)
-        response_repository.save(response)
+        response_repository.save(response, commit=False)
 
         answers = []
         for answer_args in args['answers']:
             answer = Answer(response.id, answer_args['question_id'], answer_args['value'])
             answers.append(answer)
-        response_repository.save_answers(answers)
+        response_repository.save_answers(answers, commit=False)
+        db.session.expire(response, ['answers'])
 
         if is_submitted:
             is_valid, validation_errors = self.validate_response(response, application_form)
             if not is_valid:
+                db.session.commit()
                 return validation_errors, 422
-            
+
             response.submit()
-            response_repository.save(response)
+            db.session.flush()
 
             try:
                 LOGGER.info('Sending confirmation email for response with ID : {id}'.format(id=response.id))
-                user = user_repository.get_by_id(user_id)
-                response = response_repository.get_by_id_and_user_id(response.id, user_id)
-                self.send_confirmation(user, response)
-                
-                event = event_repository.get_event_by_response_id(response.id)
+                self.send_confirmation(user, response, commit=False)
+
+                event = application_form.event
                 if event.event_type == EventType.JOURNAL:
                     event_admins = event_repository.get_event_admins(event_id=event.id)
                     for event_admin in event_admins:
-                        self.send_confirmation(event_admin, response)
-            except:
+                        self.send_confirmation(event_admin, response, commit=False)
+            except Exception:
                 LOGGER.warn('Failed to send confirmation email for response with ID : {id}, but the response was submitted succesfully'.format(id=response.id))
 
+        db.session.commit()
         return marshal(response, ResponseAPI.response_fields), 201
 
     @auth_required
@@ -212,36 +213,38 @@ class ResponseAPI(ResponseMixin, restful.Resource):
             existing_answers = response_repository.get_answer_by_question_id_and_response_id(answer_args['question_id'], response.id)
             for existing_answer in existing_answers:
                 existing_answer.deactivate()
-                response_repository.merge_answer(existing_answer)
+                response_repository.merge_answer(existing_answer, commit=False)
             active_answer = Answer(response.id, answer_args['question_id'], answer_args['value'])
             answers.append(active_answer)
-        response_repository.save_answers(answers)
+        response_repository.save_answers(answers, commit=False)
 
         response.language = language
-        response_repository.save(response)
+        db.session.flush()
+        db.session.expire(response, ['answers'])
 
         if is_submitted:
             is_valid, validation_errors = self.validate_response(response, application_form)
             if not is_valid:
+                db.session.commit()
                 return validation_errors, 422
-            
+
             response.submit()
-            response_repository.save(response)
+            db.session.flush()
 
             try:
                 LOGGER.info('Sending confirmation email for response with ID : {id}'.format(id=response.id))
                 user = user_repository.get_by_id(user_id)
-                response = response_repository.get_by_id_and_user_id(response.id, user_id)
-                self.send_confirmation(user, response)
-                
-                event = event_repository.get_event_by_response_id(response.id)
+                self.send_confirmation(user, response, commit=False)
+
+                event = application_form.event
                 if event.event_type == EventType.JOURNAL:
                     event_admins = event_repository.get_event_admins(event_id=event.id)
                     for event_admin in event_admins:
-                        self.send_confirmation(event_admin, response)
-            except:                
+                        self.send_confirmation(event_admin, response, commit=False)
+            except Exception:
                 LOGGER.warn('Failed to send confirmation email for response with ID : {id}, but the response was submitted succesfully'.format(id=response.id))
-            
+
+        db.session.commit()
         return marshal(response, ResponseAPI.response_fields), 200
 
     @auth_required
@@ -257,21 +260,22 @@ class ResponseAPI(ResponseMixin, restful.Resource):
             return errors.UNAUTHORIZED
 
         response.withdraw()
-        response_repository.save(response)      
+        db.session.flush()
 
         try:
             user = user_repository.get_by_id(current_user_id)
             event = response.application_form.event
 
-            queue_email('withdrawal', user, event=event)
-            db.session.commit()
-
-        except:                
+            with db.session.begin_nested():
+                queue_email('withdrawal', user, event=event)
+                db.session.flush()
+        except Exception:
             LOGGER.error('Failed to send withdrawal confirmation email for response with ID : {id}, but the response was withdrawn succesfully'.format(id=args['id']))
 
+        db.session.commit()
         return {}, 204
 
-    def send_confirmation(self, user, response):
+    def send_confirmation(self, user, response, commit=True):
         try:
             answers = response.answers
             if not answers:
@@ -283,19 +287,28 @@ class ResponseAPI(ResponseMixin, restful.Resource):
 
             event = application_form.event
             if event is None:
-                LOGGER.warn('Found no event id {event_id}'.format(form_id=application_form.event_id))
-        except:
+                LOGGER.warn('Found no event id {event_id}'.format(event_id=application_form.event_id))
+        except Exception:
             LOGGER.error('Could not connect to the database to retrieve response confirmation email data on response with ID : {response_id}'.format(response_id=response.id))
+            return
 
         try:
             language = user_language_for_event(user, event)
-            queue_email('application-submitted', user, event=event, context={'response': {
+            context = {'response': {
                 'applicant': response.user,
                 'sections': strings.response_answer_sections(answers, language, application_form),
-            }})
-            db.session.commit()
+            }}
+            if commit:
+                queue_email('application-submitted', user, event=event, context=context)
+                db.session.commit()
+            else:
+                with db.session.begin_nested():
+                    queue_email('application-submitted', user, event=event, context=context)
+                    db.session.flush()
 
         except Exception as e:
+            if commit:
+                db.session.rollback()
             LOGGER.error('Could not send confirmation email for response with id : {response_id} due to: {e}'.format(response_id=response.id, e=e))
 
 

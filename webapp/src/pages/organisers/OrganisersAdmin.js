@@ -404,9 +404,9 @@ const OrganisersAdmin = ({ event, organisation }) => {
   return (
     <div className="max-w-3xl mx-auto py-8 px-4 space-y-6">
       <div className="space-y-2">
-        <h1 className="font-heading text-2xl font-semibold text-foreground">{t('Organisers')}</h1>
+        <h1 className="font-heading text-2xl font-semibold text-foreground">{t('Committees')}</h1>
         <p className="text-sm text-muted-foreground">
-          {t('Set up the committees and roles of the people who organise this event. The list is published as JSON at the address below.')}
+          {t('The public list of people who organise this event. Being on it gives no access to Baobab. It is published as JSON at the address below.')}
         </p>
         <p className="text-sm text-foreground">
           <span className="font-semibold">{t('Public data address')}: </span>

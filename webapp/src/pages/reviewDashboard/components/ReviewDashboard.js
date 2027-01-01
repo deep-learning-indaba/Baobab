@@ -373,7 +373,7 @@ class ReviewDashboard extends Component {
             <div className="w-full pt-6 text-left space-y-8">
                 <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4 mb-6">
                     <div>
-                        <h1 className="font-heading text-2xl font-bold text-foreground mb-1">{t("Review Dashboard")}</h1>
+                        <h1 className="font-heading text-2xl font-bold text-foreground mb-1">{t("Review progress")}</h1>
                         <p className="text-sm text-muted-foreground">{t("Overview of review assignments and evaluation scoring")}</p>
                     </div>
                     {stage && (

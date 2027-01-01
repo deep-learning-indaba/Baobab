@@ -14,9 +14,10 @@ class TagRepository():
         return tag
 
     @staticmethod
-    def delete_translation(id):
+    def delete_translation(id, commit=True):
         db.session.query(TagTranslation).filter_by(id=id).delete()
-        db.session.commit()
+        if commit:
+            db.session.commit()
 
     @staticmethod
     def commit():

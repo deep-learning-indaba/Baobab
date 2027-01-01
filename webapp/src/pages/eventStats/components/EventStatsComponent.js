@@ -102,12 +102,12 @@ class EventStatsComponent extends Component {
       <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-6">
         
         {/* Applications Stats */}
-        <div className="space-y-3">
+        <div className="flex flex-col gap-3">
           <div className="flex items-center gap-2 px-1">
             <h3 className="font-semibold text-foreground text-sm tracking-wider">{t("Applications")}</h3>
             {this.getStatus(this.stageStatus('application').isOpen, this.stageStatus('application').isOpening)}
           </div>
-          <div className={"bg-white rounded-2xl shadow-sm border border-border p-6 flex flex-col items-center text-center transition-opacity" + (this.stageStatus('application').isOpening ? " opacity-60" : "")}>
+          <div className={"bg-white rounded-2xl shadow-sm border border-border p-6 flex flex-col items-center text-center transition-opacity flex-1" + (this.stageStatus('application').isOpening ? " opacity-60" : "")}>
             <div className="text-4xl font-heading font-bold text-primary mb-1">{stats.num_submitted_responses}</div>
             <div className="text-sm font-semibold text-muted-foreground tracking-wider mb-6">{t("Submitted")}</div>
             
@@ -126,12 +126,12 @@ class EventStatsComponent extends Component {
         </div>
 
         {/* Reviews Stats */}
-        <div className="space-y-3">
+        <div className="flex flex-col gap-3">
           <div className="flex items-center gap-2 px-1">
             <h3 className="font-semibold text-foreground text-sm tracking-wider">{t("Reviews")}</h3>
             {this.getStatus(this.stageStatus('review').isOpen, this.stageStatus('review').isOpening)}
           </div>
-          <div className={"bg-white rounded-2xl shadow-sm border border-border p-6 flex flex-col items-center text-center transition-opacity" + (this.stageStatus('review').isOpening ? " opacity-60" : "")}>
+          <div className={"bg-white rounded-2xl shadow-sm border border-border p-6 flex flex-col items-center text-center transition-opacity flex-1" + (this.stageStatus('review').isOpening ? " opacity-60" : "")}>
             <div className="text-4xl font-heading font-bold text-primary mb-1">{stats.reviews_completed}</div>
             <div className="text-sm font-semibold text-muted-foreground tracking-wider mb-6">{t("Completed")}</div>
             
@@ -150,27 +150,27 @@ class EventStatsComponent extends Component {
         </div>
 
         {/* Offers Stats */}
-        <div className="space-y-3">
+        <div className="flex flex-col gap-3">
           <div className="flex items-center gap-2 px-1">
             <h3 className="font-semibold text-foreground text-sm tracking-wider">{t("Offers")}</h3>
             {this.getStatus(this.props.event.is_offer_open, this.props.event.is_offer_opening)}
           </div>
-          <div className={"bg-white rounded-2xl shadow-sm border border-border p-6 flex flex-col items-center text-center transition-opacity" + (this.props.event.is_offer_opening ? " opacity-60" : "")}>
+          <div className={"bg-white rounded-2xl shadow-sm border border-border p-6 flex flex-col items-center text-center transition-opacity flex-1" + (this.props.event.is_offer_opening ? " opacity-60" : "")}>
             <div className="text-4xl font-heading font-bold text-primary mb-1">{stats.offers_allocated}</div>
             <div className="text-sm font-semibold text-muted-foreground tracking-wider mb-6">{t("Allocated")}</div>
             
-            <div className="flex w-full justify-between gap-2 border-t border-border/50 pt-4">
+            <div className="flex w-full justify-between gap-1 border-t border-border/50 pt-4">
               <div className="flex-1">
                 <div className="text-lg font-bold text-green-600">{stats.offers_accepted}</div>
-                <div className="text-xs font-semibold text-muted-foreground tracking-wider mt-1">{t("Accepted")}</div>
+                <div className="text-xs font-semibold text-muted-foreground tracking-normal mt-1">{t("Accepted")}</div>
               </div>
               <div className="flex-1">
                 <div className="text-lg font-bold text-action">{stats.offers_confirmed}</div>
-                <div className="text-xs font-semibold text-muted-foreground tracking-wider mt-1">{t("Confirmed")}</div>
+                <div className="text-xs font-semibold text-muted-foreground tracking-normal mt-1">{t("Confirmed")}</div>
               </div>
               <div className="flex-1">
                 <div className="text-lg font-bold text-error">{stats.offers_rejected}</div>
-                <div className="text-xs font-semibold text-muted-foreground tracking-wider mt-1">{t("Rejected")}</div>
+                <div className="text-xs font-semibold text-muted-foreground tracking-normal mt-1">{t("Rejected")}</div>
               </div>
             </div>
             {this.plotTimeSeries(t("Accepted"), stats.offers_accepted_timeseries)}
@@ -178,12 +178,12 @@ class EventStatsComponent extends Component {
         </div>
 
         {/* Registration Stats */}
-        <div className="space-y-3">
+        <div className="flex flex-col gap-3">
           <div className="flex items-center gap-2 px-1">
             <h3 className="font-semibold text-foreground text-sm tracking-wider">{t("Registration")}</h3>
             {this.getStatus(this.stageStatus('registration').isOpen, this.stageStatus('registration').isOpening)}
           </div>
-          <div className={"bg-white rounded-2xl shadow-sm border border-border p-6 flex flex-col items-center text-center transition-opacity h-full" + (this.stageStatus('registration').isOpening ? " opacity-60" : "")}>
+          <div className={"bg-white rounded-2xl shadow-sm border border-border p-6 flex flex-col items-center text-center transition-opacity flex-1" + (this.stageStatus('registration').isOpening ? " opacity-60" : "")}>
             <div className="text-4xl font-heading font-bold text-primary mb-1">{stats.num_registrations}</div>
             <div className="text-sm font-semibold text-muted-foreground tracking-wider mb-6">{t("Registrations")}</div>
             
@@ -201,11 +201,11 @@ class EventStatsComponent extends Component {
         </div>
 
         {/* App Usage Stats */}
-        <div className="space-y-3">
+        <div className="flex flex-col gap-3">
           <div className="flex items-center gap-2 px-1">
             <h3 className="font-semibold text-foreground text-sm tracking-wider">{t("App Usage")}</h3>
           </div>
-          <div className="bg-white rounded-2xl shadow-sm border border-border p-6 flex flex-col items-center text-center h-full">
+          <div className="bg-white rounded-2xl shadow-sm border border-border p-6 flex flex-col items-center text-center flex-1">
             <div className="text-4xl font-heading font-bold text-primary mb-1">{stats.num_app_installs}</div>
             <div className="text-sm font-semibold text-muted-foreground tracking-wider mb-6">{t("App Installs")}</div>
 
@@ -223,11 +223,11 @@ class EventStatsComponent extends Component {
         </div>
 
         {/* Attendance Stats */}
-        <div className="space-y-3">
+        <div className="flex flex-col gap-3">
           <div className="flex items-center gap-2 px-1">
             <h3 className="font-semibold text-foreground text-sm tracking-wider">{t("Attendance")}</h3>
           </div>
-          <div className="bg-white rounded-2xl shadow-sm border border-border p-6 flex flex-col items-center text-center h-full">
+          <div className="bg-white rounded-2xl shadow-sm border border-border p-6 flex flex-col items-center text-center flex-1">
             <div className="text-4xl font-heading font-bold text-primary mb-1">{stats.num_checked_in}</div>
             <div className="text-sm font-semibold text-muted-foreground tracking-wider mb-6">
               {t("Checked In")} ({this.pct(stats.num_checked_in, stats.attendee_pool_size)}%)
@@ -251,11 +251,11 @@ class EventStatsComponent extends Component {
         </div>
 
         {/* Discussion Stats */}
-        <div className="space-y-3">
+        <div className="flex flex-col gap-3">
           <div className="flex items-center gap-2 px-1">
             <h3 className="font-semibold text-foreground text-sm tracking-wider">{t("Discussion")}</h3>
           </div>
-          <div className="bg-white rounded-2xl shadow-sm border border-border p-6 flex flex-col items-center text-center h-full">
+          <div className="bg-white rounded-2xl shadow-sm border border-border p-6 flex flex-col items-center text-center flex-1">
             <div className="text-4xl font-heading font-bold text-primary mb-1">{stats.discussion_threads}</div>
             <div className="text-sm font-semibold text-muted-foreground tracking-wider mb-6">{t("Threads")}</div>
 
@@ -273,11 +273,11 @@ class EventStatsComponent extends Component {
         </div>
 
         {/* Announcement Stats */}
-        <div className="space-y-3">
+        <div className="flex flex-col gap-3">
           <div className="flex items-center gap-2 px-1">
             <h3 className="font-semibold text-foreground text-sm tracking-wider">{t("Announcements")}</h3>
           </div>
-          <div className="bg-white rounded-2xl shadow-sm border border-border p-6 flex flex-col items-center text-center h-full">
+          <div className="bg-white rounded-2xl shadow-sm border border-border p-6 flex flex-col items-center text-center flex-1">
             <div className="text-4xl font-heading font-bold text-primary mb-1">{stats.announcements_sent}</div>
             <div className="text-sm font-semibold text-muted-foreground tracking-wider mb-6">{t("Sent")}</div>
 

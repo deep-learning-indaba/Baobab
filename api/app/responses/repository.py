@@ -16,19 +16,26 @@ class ResponseRepository():
         return db.session.query(Response).get(response_id)
 
     @staticmethod
-    def save(response):
+    def save(response, commit=True):
         db.session.add(response)
-        db.session.commit()
+        if commit:
+            db.session.commit()
+        else:
+            db.session.flush()
 
     @staticmethod
-    def save_answers(answers):
+    def save_answers(answers, commit=True):
         db.session.add_all(answers)
-        db.session.commit()
+        if commit:
+            db.session.commit()
+        else:
+            db.session.flush()
 
     @staticmethod
-    def merge_answer(answer):
+    def merge_answer(answer, commit=True):
         db.session.merge(answer)
-        db.session.commit()
+        if commit:
+            db.session.commit()
 
     @staticmethod
     def get_by_id_and_user_id(response_id, user_id):

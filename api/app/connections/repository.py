@@ -33,7 +33,7 @@ class ConnectionRepository:
         return row
 
     @staticmethod
-    def set_status(event_id, from_id, to_id, status):
+    def set_status(event_id, from_id, to_id, status, commit=True):
         row = ConnectionRepository.get(event_id, from_id, to_id)
         if row is None:
             row = Connection(
@@ -43,7 +43,8 @@ class ConnectionRepository:
         else:
             row.status = status
             row.updated_at = datetime.utcnow()
-        db.session.commit()
+        if commit:
+            db.session.commit()
         return row
 
     @staticmethod
@@ -90,7 +91,7 @@ class ConnectionRepository:
         return report
 
     @staticmethod
-    def action_photo_reports(event_id, reported_id, resolver_id, extra_report=None):
+    def action_photo_reports(event_id, reported_id, resolver_id, extra_report=None, commit=True):
         """Mark every open photo report for the user (plus extra_report) as actioned.
 
         Returns the ids of the reports that were actioned.
@@ -105,5 +106,6 @@ class ConnectionRepository:
             r.status = 'actioned'
             r.resolved_by_user_id = resolver_id
             r.resolved_at = now
-        db.session.commit()
+        if commit:
+            db.session.commit()
         return sorted(r.id for r in rows)

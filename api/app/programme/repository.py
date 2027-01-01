@@ -28,9 +28,12 @@ class ProgrammeRepository:
                 .all())
 
     @staticmethod
-    def create_session(session):
+    def create_session(session, commit=True):
         db.session.add(session)
-        db.session.commit()
+        if commit:
+            db.session.commit()
+        else:
+            db.session.flush()
         return session
 
     @staticmethod

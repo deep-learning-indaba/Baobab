@@ -121,7 +121,7 @@ REGISTRATION_NOT_FOUND = (
 EMAIL_NOT_SENT = (
     {'message': 'Email failed to send'}, 500)
 INVITED_GUEST_EMAIL_FAILED = (
-    {'message': 'The invited guest was added added to the database, but the email failed to send. You may want to contact them manually.'}, 500)
+    {'message': 'Failed to send the invitation email; no changes were saved. Please try again.'}, 500)
 ATTENDANCE_ALREADY_CONFIRMED = (
     {'message': 'Attendance has already been confirmed for this user and event.'}, 400)
 ATTENDANCE_NOT_FOUND = (
@@ -184,6 +184,8 @@ BADGE_ALREADY_LINKED = ({'message': 'This badge is already linked to another att
 NOT_A_GUEST = ({'message': 'You are not a confirmed guest of this event.'}, 403)
 EVENT_RESOURCE_LINK_NOT_FOUND = ({'message': 'Event resource link not found.'}, 404)
 EVENT_RESOURCE_LINK_TITLE_REQUIRED = ({'message': "A title is required in the event's primary language."}, 400)
+EVENT_RESOURCE_LINK_TARGET_REQUIRED = ({'message': 'A resource link needs either a URL or an uploaded file.'}, 400)
+EVENT_RESOURCE_LINK_INVALID_FILE = ({'message': 'The file must be a PDF, PNG, JPEG, WebP or GIF file.'}, 400)
 SESSION_NOT_FOUND = ({'message': 'No session found with the given ID.'}, 404)
 SPEAKER_NOT_FOUND = ({'message': 'No speaker found with the given ID.'}, 404)
 SPEAKER_NAME_TAKEN = ({'message': 'A speaker with that name already exists for this event.'}, 409)
@@ -229,8 +231,6 @@ EVENT_GROUP_CREATOR_NOT_FOUND = ({'message': 'This user is not an event creator 
 
 def EVENT_GROUP_INVALID(message):
     return {'message': message}, 400
-
-EVENT_VENUE_MAP_INVALID_FILE = ({'message': 'The venue map must be a PDF, PNG, JPEG, WebP or GIF file.'}, 400)
 
 
 # Organisers. Each error has a stable `code` that the page translates; `message` is the English fallback.

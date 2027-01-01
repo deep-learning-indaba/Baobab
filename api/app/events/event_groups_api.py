@@ -9,7 +9,7 @@ from app.users.models import AppUser
 from app.users.repository import UserRepository as user_repository
 from app.utils.auth import auth_required
 from app.utils.errors import (EVENT_GROUP_CREATOR_NOT_FOUND, EVENT_GROUP_INVALID, EVENT_GROUP_NOT_FOUND,
-                              EVENT_NOT_FOUND, USER_NOT_FOUND)
+                              EVENT_NOT_FOUND, FORBIDDEN, USER_NOT_FOUND)
 
 NAME_MAX_LENGTH = 100
 
@@ -199,13 +199,24 @@ class EventGroupOrderAPI(restful.Resource):
 
 
 class EventGroupEventListAPI(restful.Resource):
-    @org_admin_required
+    """GET /api/v1/event-groups/events   every event for organisation admins; for event
+    creators, the events in the groups they create in"""
+
+    @auth_required
     def get(self):
+        user = user_repository.get_by_id(g.current_user['id'])
+        if user is None or user.organisation_id != g.organisation.id:
+            return FORBIDDEN
+
+        query = Event.query.filter_by(organisation_id=g.organisation.id)
+        if not user.is_admin:
+            group_ids = [r.event_group_id for r in user.event_group_roles if r.role == EVENT_CREATOR_ROLE]
+            if not group_ids:
+                return FORBIDDEN
+            query = query.filter(Event.event_group_id.in_(group_ids))
+
         language = request.args.get('language')
-        events = (Event.query
-                  .filter_by(organisation_id=g.organisation.id)
-                  .order_by(Event.start_date.desc(), Event.id.desc())
-                  .all())
+        events = query.order_by(Event.start_date.desc(), Event.id.desc()).all()
         return [_event_json(event, language) for event in events], 200
 
 

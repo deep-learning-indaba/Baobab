@@ -35,7 +35,7 @@ class InvoiceNegativeError(ValueError):
         super().__init__("Invoice total amount cannot be negative")
 
 
-def issue_invoice_for_offer(offer: Offer, event_fees: Sequence[EventFee], due_date: datetime, issuing_user_id: int):
+def issue_invoice_for_offer(offer: Offer, event_fees: Sequence[EventFee], due_date: datetime, issuing_user_id: int, commit=True):
     if offer.has_valid_invoice():
         raise OfferAlreadyHasInvoiceError()
     if due_date < datetime.now():
@@ -70,11 +70,14 @@ def issue_invoice_for_offer(offer: Offer, event_fees: Sequence[EventFee], due_da
         paid_status = InvoicePaymentStatus.from_baobab(PaymentStatus.PAID, issuing_user_id)
         invoice.add_invoice_payment_status(paid_status)
 
-    invoice_repository.add(invoice)
-
-    invoice_pdf, invoice_number = generator.from_invoice_model(invoice, g.organisation)
-    filename = f"invoice_{invoice_number}.pdf"
+    invoice_pdf = None
     try:
+        invoice_repository.add(invoice, commit=False)
+        db.session.expire(offer, ['offer_invoices'])
+        db.session.expire(invoice, ['invoice_payment_statuses'])
+
+        invoice_pdf, invoice_number = generator.from_invoice_model(invoice, g.organisation)
+        filename = f"invoice_{invoice_number}.pdf"
         with open(invoice_pdf, 'rb') as file:
             bytes_file = file.read()
 
@@ -89,8 +92,14 @@ def issue_invoice_for_offer(offer: Offer, event_fees: Sequence[EventFee], due_da
 
         queue_email('invoice', offer.user, event=offer.event, attachments=[attachment],
                     context={'invoice': invoice, 'offer': offer})
-        db.session.commit()
+        if commit:
+            db.session.commit()
+    except Exception:
+        if commit:
+            db.session.rollback()
+        raise
     finally:
-        os.remove(invoice_pdf)
+        if invoice_pdf and os.path.exists(invoice_pdf):
+            os.remove(invoice_pdf)
 
     return invoice
