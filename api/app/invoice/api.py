@@ -231,6 +231,8 @@ class InvoiceAdminAPI(InvoiceAdminMixin, restful.Resource):
                 invoice_repository.save()
             elif action == 'mark_as_paid':
                 invoice.mark_as_paid(current_user_id)
+                db.session.flush()
+                db.session.expire(invoice, ['invoice_payment_statuses'])
                 if invoice.offer_id:
                     LOGGER.info(f"Invoice offer ID is {invoice.offer_id}")
                     offer = offer_repository.get_by_id(invoice.offer_id)
@@ -380,15 +382,24 @@ class PaymentsWebhookAPI(PaymentsWebhookMixin, restful.Resource):
             event['created']
         ))
         try:
-            invoice_repository.add(StripeWebhookEvent(event))
+            invoice_repository.add(StripeWebhookEvent(event), commit=False)
         except IntegrityError:
             db.session.rollback()
             LOGGER.info(f"Duplicate Stripe webhook event {event['id']} already processed")
             return 200
 
+        db.session.expire(invoice, ['invoice_payment_statuses'])
+
         if invoice.is_paid and invoice.offer_id:
             LOGGER.info(f"Invoice offer ID is {invoice.offer_id}")
             offer = offer_repository.get_by_id(invoice.offer_id)
-            offer_api.confirm_offer_payment(offer, commit=True)
+            offer_api.confirm_offer_payment(offer, commit=False)
+
+        try:
+            db.session.commit()
+        except IntegrityError:
+            db.session.rollback()
+            LOGGER.info(f"Duplicate Stripe webhook event {event['id']} already processed")
+            return 200
 
         return 200
