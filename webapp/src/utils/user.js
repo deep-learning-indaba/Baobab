@@ -45,6 +45,22 @@ export const isEventAdmin = (user, event) => {
     );
   };
 
+  export const isEventTreasurer = (user, event) => {
+    if (!user) {
+      return false;
+    }
+    return (
+      user.is_admin ||
+      (user.roles &&
+        user.roles.some(
+          r =>
+            (r.role === "admin" || r.role === "treasurer") &&
+            event &&
+            r.event_id === event.id
+        ))
+    );
+  };
+
   export const isEventReviewer = (user, event) => {
     if (!user) {
       return false;

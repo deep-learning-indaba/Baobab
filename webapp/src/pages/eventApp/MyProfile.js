@@ -210,7 +210,7 @@ function MyProfile(props) {
 
   return (
     <div className="w-full max-w-5xl mx-auto pt-6 space-y-6">
-      <h1 className="text-2xl font-bold text-foreground">{t('My Profile')}</h1>
+      <h1 className="text-2xl font-bold text-foreground">{t('Public profile')}</h1>
 
       {profile && (
         <div className="bg-white rounded-2xl border border-border p-4 text-sm text-foreground/70">

@@ -1,32 +1,32 @@
 import React, { Component } from "react";
 import { getImage } from "./utils/images";
-import { Router, Route, NavLink, Switch } from "react-router-dom";
+import { Router, Route, Link, Redirect, Switch } from "react-router-dom";
 import Home from "./pages/home";
 import EventHome from "./pages/eventHome";
 import Login from "./pages/login";
 import ResetPassword from "./pages/resetPassword";
 import CreateAccount from "./pages/createAccount";
 import EventConfig from "./pages/eventConfig";
-import TagConfig from "./pages/tagConfig";
 import VerifyEmail from "./pages/verifyEmail";
 import Profile from "./pages/profile";
 import { PrivateRoute } from "./components";
 import UserDropdown from "./components/User";
+import AdminArea from "./components/AdminArea";
+import EventSwitcher from "./components/EventSwitcher";
+import { canCreateEvents } from "./utils/user";
+import { resetArrival } from "./utils/arrival";
 import InstallBanner from "./components/InstallBanner";
 import { InstallProvider } from "./context/InstallContext";
 import ViewFile from "./components/ViewFile";
 import Reference from "./pages/references";
 import GuestInvitation from "./pages/guestInvitation";
 import CookieConsent from "react-cookie-consent";
-import ResponseList from './pages/ResponseList/ResponseList';
-import { AdminMenu } from './utils/adminMenu';
 import { Payment, Success, Failed } from './pages/payment';
 
 import ReactGA from "react-ga";
 import "./App.css";
 import history from "./History";
 
-import { isEventAdmin, isRegistrationAdmin, isRegistrationVolunteer, isEventReviewer } from "./utils/user";
 import { withTranslation } from 'react-i18next';
 import { userService } from "./services/user";
 import { changeSiteLanguage } from "./utils/siteLanguage";
@@ -149,7 +149,21 @@ class AppComponent extends Component {
     });
   }
 
+  // Returns the route itself, because <Switch> reads the path from its direct children.
+  adminRoute = (path, Page) => (
+    <Route
+      exact
+      path={path}
+      render={props => this.state.user ? (
+        <AdminArea user={this.state.user}>
+          <Page {...props} user={this.state.user} organisation={this.props.organisation} />
+        </AdminArea>
+      ) : <Redirect to={{ pathname: "/login", state: { from: props.location } }} />}
+    />
+  );
+
   handleLogout = () => {
+    resetArrival();
     this.refreshUser();
     window.location = '/';
   }
@@ -211,12 +225,20 @@ class AppComponent extends Component {
                 {this.props.organisation && this.props.organisation.system_name}
               </span>
             </a>
-            <div className="navbar-collapse">
-              <ul className="navbar-nav mr-auto"></ul>
+            {this.state.user && (
+              <EventSwitcher user={this.state.user} currentEvent={this.state.currentEvent} />
+            )}
+            <div className="navbar-collapse justify-end">
+              {canCreateEvents(this.state.user) && (
+                <Link to="/eventGroups" className="px-3 py-2 text-sm font-semibold !text-white hover:!text-white/80 transition-colors">
+                  {t('Admin')}
+                </Link>
+              )}
               <LanguageSelector organisation={this.props.organisation} />
               <UserDropdown
                 logout={this.handleLogout}
                 user={this.state.user}
+                eventKey={this.state.currentEvent && this.state.currentEvent.key}
               />
             </div>
           </nav>
@@ -253,16 +275,6 @@ class AppComponent extends Component {
                     />
                   )}
                 />
-                <Route
-                  exact
-                  path="/eventConfig"
-                  render={props => (
-                    <EventConfig
-                      {...props}
-                      user={this.state.user}
-                      loggedIn={this.refreshUser}
-                      organisation={this.props.organisation}
-                    />
                   )}
                 />
                 <Route
@@ -272,31 +284,16 @@ class AppComponent extends Component {
                     <ResetPassword {...props} loggedIn={this.refreshUser} />
                   )}
                 />
-                <Route
-                  exact
-                  path="/responseList"
-                  render={props => (
-                    <ResponseList {...props} loggedIn={this.refreshUser} />
                   )}
                 />
-                <Route
-                  exact
-                  path="/tagConfig"
-                  render={props => (
-                    <TagConfig
-                      {...props}
-                      loggedIn={this.refreshUser}
-                      organisation={this.props.organisation}
-                    />
-                  )}
-                />
-                <PrivateRoute exact path="/organisationSettings" component={OrganisationSettings} />
-                <PrivateRoute exact path="/eventGroups" component={EventGroups} />
-                {/* Organisation-wide email settings, for system admins; the API refuses
-                    anyone else. Above /:eventKey so it isn't taken for an event key. */}
-                <PrivateRoute exact path="/emailSettings" component={EmailTemplatesAdmin} />
-                <PrivateRoute exact path="/emailSettings/design" component={EmailLayoutEditor} />
-                <PrivateRoute exact path="/emailSettings/edit/:key([a-z0-9-]+)" component={EmailTemplateEditor} />
+                {/* Organisation admin pages; the API refuses anyone without access.
+                    Above /:eventKey so they aren't taken for event keys. */}
+                {this.adminRoute("/eventGroups", EventGroups)}
+                {this.adminRoute("/eventConfig", EventConfig)}
+                {this.adminRoute("/organisationSettings", OrganisationSettings)}
+                {this.adminRoute("/emailSettings", EmailTemplatesAdmin)}
+                {this.adminRoute("/emailSettings/design", EmailLayoutEditor)}
+                {this.adminRoute("/emailSettings/edit/:key([a-z0-9-]+)", EmailTemplateEditor)}
                 <Route exact path="/verifyEmail" component={VerifyEmail} />
                 <Route exact path="/file/:filename" component={ViewFile} />
                 <PrivateRoute exact path="/profile" component={Profile} />

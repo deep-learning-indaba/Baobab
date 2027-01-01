@@ -222,6 +222,40 @@ class EventsAPITest(ApiTestCase):
         self.assertEqual(len(data), 1)
         self.assertEqual(data[0]["event_type"], 'EVENT')
 
+    def _past_event_id(self, key):
+        return self.add_event(start_date=datetime.now() - timedelta(days=30),
+                              end_date=datetime.now() - timedelta(days=30),
+                              key=key).id
+
+    def _returned_event_ids(self):
+        response = self.app.get(
+            '/api/v1/events',
+            headers=self.get_auth_header_for('something@email.com'),
+            query_string={'language': 'en'})
+        self.assertEqual(response.status_code, 200)
+        return [e['id'] for e in json.loads(response.data)]
+
+    def test_past_event_with_role(self):
+        """API should return past events the user had a role on, but not other people's."""
+        self.seed_static_data()
+        user_id = self.test_user.id
+        other_id = self.add_user(email='other@user.com').id
+        run_id = self._past_event_id('PASTRUN')
+        someone_elses_id = self._past_event_id('PASTOTHER')
+        self.add_event_role('admin', user_id, run_id)
+        self.add_event_role('admin', other_id, someone_elses_id)
+
+        self.assertEqual(self._returned_event_ids(), [1, run_id])
+
+    def test_past_event_with_role_and_attended_is_returned_once(self):
+        self.seed_static_data()
+        user_id = self.test_user.id
+        past_id = self._past_event_id('PASTBOTH')
+        self.add_event_role('admin', user_id, past_id)
+        self.add_invited_guest(user_id, past_id)
+
+        self.assertEqual(self._returned_event_ids(), [1, past_id])
+
 
 class EventsStatsAPITest(ApiTestCase):
 

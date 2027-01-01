@@ -215,7 +215,7 @@ class InvoiceAdminList extends Component {
         return (
             <div className="w-full pt-6 text-left space-y-6">
                 <div className="bg-white rounded-2xl shadow-sm border border-border p-8 space-y-6">
-                    <h1 className="font-heading text-2xl font-bold text-foreground mb-6">{t("Invoice Admin")}</h1>
+                    <h1 className="font-heading text-2xl font-bold text-foreground mb-6">{t("Payments")}</h1>
                     <div className="mb-4">
                         <FormTextBox
                             placeholder={t("Search Full-name or Email")}

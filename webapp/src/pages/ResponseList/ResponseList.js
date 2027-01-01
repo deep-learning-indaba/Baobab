@@ -10,7 +10,7 @@ class ResponseList extends Component {
 
         if (event && event.uses_new_forms) {
             if (!event.application_form_id) {
-                return <FormNotAvailable message={t('Create the application form in Form Configuration to start receiving applications.')} />;
+                return <FormNotAvailable message={t('Create the application form in Forms to start receiving applications.')} />;
             }
             return (
                 <FormResponseListComponent

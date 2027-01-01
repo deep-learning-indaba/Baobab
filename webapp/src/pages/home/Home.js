@@ -8,7 +8,8 @@ import { Card, CardTitle } from '../../components/ui/card';
 import { Badge } from '../../components/ui/badge';
 import { buttonVariants } from '../../components/ui/button';
 import { cn } from '../../utils/styling/styling';
-import { canCreateEvents } from '../../utils/user';
+import { isEventAdmin } from '../../utils/user';
+import { hasArrived, markArrived } from '../../utils/arrival';
 import { getEventLanguages, isEventInLanguage } from '../../utils/eventLanguages';
 
 /* ── Guest hero ─────────────────────────────────────────────── */
@@ -58,6 +59,8 @@ function findUpcomingConfirmedEvent(events) {
 }
 
 /* ── Application status stepper ─────────────────────────────── */
+const hasRole = (user, event) => (user.roles || []).some((r) => r.event_id === event.id);
+
 function getApplicationStep(event) {
   const s = event?.status;
   if (!s) return 0;
@@ -417,6 +420,7 @@ class Home extends Component {
       calls: null,
       programmes: null,
       attended: null,
+      past: null,
       organisation: null,
       errors: [],
       loading: true,
@@ -425,7 +429,8 @@ class Home extends Component {
   }
 
   componentDidMount() {
-    if (this.props.user) {
+    const { user } = this.props;
+    if (user) {
       eventService.getEvents().then((response) => {
         if (response.error) {
           this.setState((prev) => ({ errors: [...prev.errors, response.error], loading: false }));
@@ -433,7 +438,8 @@ class Home extends Component {
         if (response.events) {
           const ev = response.events;
 
-          const upcomingConfirmedEvent = findUpcomingConfirmedEvent(ev);
+          const upcomingConfirmedEvent = !hasArrived() && findUpcomingConfirmedEvent(ev);
+          markArrived();
           if (upcomingConfirmedEvent && this.props.history) {
             this.props.history.push(`/${upcomingConfirmedEvent.key}`);
             return;
@@ -447,6 +453,8 @@ class Home extends Component {
             calls:          ev.filter((e) => e.event_type === 'CALL' && (e.is_event_opening || e.is_event_open)),
             programmes:     ev.filter((e) => e.event_type === 'PROGRAMME' && (e.is_event_opening || e.is_event_open)),
             attended:       ev.filter((e) => !e.is_event_opening && e.status?.is_event_attendee),
+            past:           ev.filter((e) => !e.is_event_opening && (e.status?.is_event_attendee
+              || (!e.is_event_open && hasRole(user, e)))),
             loading: false,
           });
         }
@@ -469,7 +477,7 @@ class Home extends Component {
 
   render() {
     const { t, user, i18n } = this.props;
-    const { organisation, upcomingEvents, awards, journals, calls, programmes, attended, allEvents, errors, loading, pastEventsExpanded } = this.state;
+    const { organisation, upcomingEvents, awards, journals, calls, programmes, attended, past, allEvents, errors, loading, pastEventsExpanded } = this.state;
 
     let logo = organisation?.large_logo;
     if (organisation?.name === 'AI4D Africa' && i18n?.language === 'fr') {
@@ -496,7 +504,7 @@ class Home extends Component {
     const hasOpenOpportunities = (upcomingEvents?.length || 0) + (awards?.length || 0) +
       (calls?.length || 0) + (programmes?.length || 0) + (journals?.length || 0) > 0;
 
-    const isEmpty = !loading && !hasOpenOpportunities && (!attended || attended.length === 0);
+    const isEmpty = !loading && !hasOpenOpportunities && (!past || past.length === 0);
 
     return (
       <div className="py-6">
@@ -563,31 +571,8 @@ class Home extends Component {
               </section>
             )}
 
-            {canCreateEvents(user) && (
-              <div>
-                <a href="../eventConfig" className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-sm font-semibold transition-colors shadow-sm border border-transparent !text-white !bg-action hover:!bg-action-container">
-                  <i className="fas fa-plus" style={{ fontSize: 14 }} />
-                  {t('Create New Event')}
-                </a>
-                {user.is_admin && (<>
-                <a href="../emailSettings" className="ml-2 inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-sm font-semibold transition-colors border border-action !text-action hover:bg-surface-low">
-                  <i className="fas fa-envelope" style={{ fontSize: 14 }} />
-                  {t('Email settings')}
-                </a>
-                <a href="../organisationSettings" className="ml-2 inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-sm font-semibold transition-colors border border-action !text-action hover:bg-surface-low">
-                  <i className="fas fa-cog" style={{ fontSize: 14 }} />
-                  {t('Organisation settings')}
-                </a>
-                <a href="../eventGroups" className="ml-2 inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-sm font-semibold transition-colors border border-action !text-action hover:bg-surface-low">
-                  <i className="fas fa-layer-group" style={{ fontSize: 14 }} />
-                  {t('Event groups')}
-                </a>
-                </>)}
-              </div>
-            )}
-
             {/* Past events — collapsible */}
-            {attended && attended.length > 0 && (
+            {past && past.length > 0 && (
               <section>
                 <button
                   onClick={() => this.setState((s) => ({ pastEventsExpanded: !s.pastEventsExpanded }))}
@@ -595,14 +580,14 @@ class Home extends Component {
                 >
                   <h2 className="text-xl font-bold text-foreground">{t('Past Events')}</h2>
                   <span className="flex items-center gap-1.5 text-sm text-muted-foreground group-hover:text-foreground transition-colors">
-                    <span>{pastEventsExpanded ? t('Hide') : t('Show')} ({attended.length})</span>
+                    <span>{pastEventsExpanded ? t('Hide') : t('Show')} ({past.length})</span>
                     <i className={cn('fas fa-chevron-down transition-transform', pastEventsExpanded ? 'rotate-180' : '')} style={{ fontSize: 13 }} />
                   </span>
                 </button>
 
                 {pastEventsExpanded && (
                   <Card className="p-0 overflow-hidden">
-                    {attended.map((e, i) => {
+                    {past.map((e, i) => {
                       const surveyPending = e.survey_form_id && e.is_survey_time
                         && e.status && e.status.survey_status !== 'Submitted';
                       return (
@@ -610,7 +595,7 @@ class Home extends Component {
                           key={e.key}
                           className={cn(
                             'flex items-center justify-between gap-4 px-5 py-4 hover:bg-surface-low transition-colors',
-                            i < attended.length - 1 && 'border-b border-border/50'
+                            i < past.length - 1 && 'border-b border-border/50'
                           )}
                         >
                           <div className="flex flex-col min-w-0">
@@ -631,8 +616,13 @@ class Home extends Component {
                             >
                               {t('Fill in Survey')}
                             </NavLink>
-                          ) : (
+                          ) : e.status?.is_event_attendee && (
                             <Badge variant="secondary" className="shrink-0">{t('Attended')}</Badge>
+                          )}
+                          {isEventAdmin(user, e) && (
+                            <NavLink to={`/${e.key}/dashboard`} className="shrink-0 text-sm font-semibold text-action hover:underline">
+                              {t('Manage')}
+                            </NavLink>
                           )}
                         </div>
                       );

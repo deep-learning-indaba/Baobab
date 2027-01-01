@@ -68,7 +68,7 @@ function ProfileBrowser(props) {
 
   return (
     <div className="w-full max-w-5xl mx-auto pt-6 space-y-4">
-      <h1 className="text-2xl font-bold text-foreground">{t('Browse attendees')}</h1>
+      <h1 className="text-2xl font-bold text-foreground">{t('People')}</h1>
 
       <div className="flex gap-3 flex-wrap">
         <input

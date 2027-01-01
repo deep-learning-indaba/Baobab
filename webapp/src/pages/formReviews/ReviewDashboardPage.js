@@ -307,13 +307,13 @@ export default function ReviewDashboardPage({ event }) {
     });
   };
 
-  if (error) return <PageMessage icon="fa-exclamation-triangle" title={t('Review Dashboard')} tone="error">{error}</PageMessage>;
+  if (error) return <PageMessage icon="fa-exclamation-triangle" title={t('Review progress')} tone="error">{error}</PageMessage>;
   if (!stages) return <Spinner />;
   if (stages.stages.length === 0) {
     return (
-      <PageMessage icon="fa-clipboard-check" title={t('Review Dashboard')}>
+      <PageMessage icon="fa-clipboard-check" title={t('Review progress')}>
         {t('No review form has been created for this event yet.')}{' '}
-        <Link to={`/${event.key}/formConfig`} className="font-semibold text-action hover:underline">{t('Form Configuration')}</Link>
+        <Link to={`/${event.key}/formConfig`} className="font-semibold text-action hover:underline">{t('Forms')}</Link>
       </PageMessage>
     );
   }
@@ -329,7 +329,7 @@ export default function ReviewDashboardPage({ event }) {
     <div className="w-full max-w-6xl mx-auto pt-6 px-4 space-y-6 text-left">
       <header className="flex flex-col md:flex-row md:items-end md:justify-between gap-4">
         <div className="space-y-1">
-          <h1 className="font-heading text-2xl font-bold text-foreground">{t('Review Dashboard')}</h1>
+          <h1 className="font-heading text-2xl font-bold text-foreground">{t('Review progress')}</h1>
           <p className="text-sm text-muted-foreground">
             {selectedStage && (selectedStage.form_name || t('Review'))}
           </p>

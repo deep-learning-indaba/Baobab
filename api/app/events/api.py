@@ -596,9 +596,16 @@ class EventsAPI(restful.Resource):
         upcoming_events = event_repository.get_upcoming_for_organisation(g.organisation.id)
         attended_events = event_repository.get_attended_by_user_for_organisation(g.organisation.id, user_id)
 
-        returnEvents = []
+        past_role_events = event_repository.get_past_with_role_for_organisation(g.organisation.id, user_id)
 
-        for event in itertools.chain(upcoming_events, attended_events):
+        returnEvents = []
+        # An event can be in both past lists: someone may have run an event they also attended.
+        events_by_id = {
+            event.id: event
+            for event in itertools.chain(upcoming_events, attended_events, past_role_events)
+        }
+
+        for event in events_by_id.values():
             status = None if user_id == 0 else event_status.get_event_status(event.id, user_id)
             returnEvents.append(event_info(user_id, event, status, language))
         return returnEvents, 200

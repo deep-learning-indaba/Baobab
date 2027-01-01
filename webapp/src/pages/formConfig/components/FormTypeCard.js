@@ -1,6 +1,7 @@
 import React, { Component } from "react";
 import { Link } from "react-router-dom";
 import { withTranslation } from "react-i18next";
+import FormLinks from "./FormLinks";
 
 class FormTypeCard extends Component {
     render() {
@@ -29,14 +30,9 @@ class FormTypeCard extends Component {
         return (
             <div className={"bg-white rounded-2xl shadow-sm border p-6 mb-3 transition-colors " + (isNew ? "border-green-200 bg-green-50/5" : hasLegacyForm ? "border-amber-200 bg-amber-50/5" : "border-slate-200 bg-slate-50/5")}>
                 <div className="space-y-4">
-                    <div className="flex justify-between items-start gap-3">
+                    <div className="flex flex-wrap justify-between items-start gap-3">
                         <div className="space-y-1 min-w-0">
                             <h5 className="text-base font-bold text-foreground">{title}</h5>
-                            {isNew && (
-                                <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold bg-green-50 text-green-700 border border-green-200/50">
-                                    {t('New System')}
-                                </span>
-                            )}
                             {hasLegacyForm && (
                                 <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold bg-amber-50 text-amber-700 border border-amber-200">
                                     {t('Legacy System')}
@@ -126,6 +122,8 @@ class FormTypeCard extends Component {
                             )}
                         </div>
                     )}
+
+                    {isNew && <FormLinks eventKey={eventKey} formId={formTypeData.form_id} className="w-full" />}
 
                     {hasLegacyForm && (
                         <p className="text-xs text-muted-foreground">

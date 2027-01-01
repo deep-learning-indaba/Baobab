@@ -12,7 +12,8 @@ from datetime import datetime, timedelta
 import click
 
 from app import app, db
-from app.events.models import Event, EventRole, EventType
+from app.events.models import (EVENT_CREATOR_ROLE, Event, EventGroup, EventGroupRole, EventRole,
+                               EventType)
 from app.forms.models import (Form, FormAnswer, FormQuestion, FormQuestionTranslation,
                               FormResponse, FormSection, FormSectionTranslation,
                               FormTranslation)
@@ -30,7 +31,18 @@ ACCOUNTS = {
     'reviewer': ('claude-reviewer@baobab.test', 'Claude', 'Reviewer', False),
     'applicant': ('claude-applicant@baobab.test', 'Claude', 'Applicant', False),
     'guest': ('claude-guest@baobab.test', 'Claude', 'Guest', False),
+    'registration-admin': ('claude-registration-admin@baobab.test', 'Claude', 'RegistrationAdmin', False),
+    'registration-volunteer': ('claude-registration-volunteer@baobab.test', 'Claude', 'RegistrationVolunteer', False),
+    'treasurer': ('claude-treasurer@baobab.test', 'Claude', 'Treasurer', False),
+    'programme-editor': ('claude-programme-editor@baobab.test', 'Claude', 'ProgrammeEditor', False),
+    'comms-officer': ('claude-comms-officer@baobab.test', 'Claude', 'CommsOfficer', False),
+    'form-viewer': ('claude-form-viewer@baobab.test', 'Claude', 'FormViewer', False),
+    'event-creator': ('claude-event-creator@baobab.test', 'Claude', 'EventCreator', False),
 }
+
+# Accounts whose key above is also the name of their role on the event.
+STAFF_ROLES = ['reviewer', 'registration-admin', 'registration-volunteer', 'treasurer',
+               'programme-editor', 'comms-officer', 'form-viewer']
 
 APPLICATION_QUESTIONS = [
     # key, type, en headline, fr headline, options, applicant's answer
@@ -158,6 +170,19 @@ def _role(event, user, role):
         db.session.add(EventRole(role, user.id, event.id))
 
 
+def _event_creator(event, user):
+    """Put the event in a group that `user` may create events in."""
+    if event.event_group_id is None:
+        group = EventGroup(event.organisation_id, {'en': 'Agent Test Group', 'fr': "Groupe de test de l'agent"},
+                           sort_order=EventGroup.query.filter_by(organisation_id=event.organisation_id).count())
+        db.session.add(group)
+        db.session.flush()
+        event.event_group_id = group.id
+    if not EventGroupRole.query.filter_by(event_group_id=event.event_group_id, user_id=user.id,
+                                          role=EVENT_CREATOR_ROLE).first():
+        db.session.add(EventGroupRole(EVENT_CREATOR_ROLE, user.id, event.event_group_id))
+
+
 def _submitted_application(app_form, applicant, questions):
     response = FormResponse.query.filter_by(form_id=app_form.id, user_id=applicant.id).first()
     if response is None:
@@ -198,7 +223,9 @@ def seed_agent(org_domain):
     app_form, review_form, questions = _forms(event, users['event-admin'])
 
     _role(event, users['event-admin'], 'admin')
-    _role(event, users['reviewer'], 'reviewer')
+    for role in STAFF_ROLES:
+        _role(event, users[role], role)
+    _event_creator(event, users['event-creator'])
     if not InvitedGuest.query.filter_by(event_id=event.id, user_id=users['guest'].id).first():
         db.session.add(InvitedGuest(event.id, users['guest'].id, 'Guest'))
 
@@ -210,4 +237,4 @@ def seed_agent(org_domain):
 
     click.echo('Seeded event {!r} (id {}) in organisation {!r}.'.format(EVENT_KEY, event.id, org.name))
     for role, (email, _, _, _) in ACCOUNTS.items():
-        click.echo('  {:<12} {}'.format(role, email))
+        click.echo('  {:<22} {}'.format(role, email))

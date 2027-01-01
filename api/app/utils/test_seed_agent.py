@@ -1,11 +1,11 @@
 from datetime import datetime, timedelta
 
 from app import app, bcrypt, db
-from app.events.models import Event, EventRole
+from app.events.models import EVENT_CREATOR_ROLE, Event, EventGroupRole, EventRole
 from app.forms.models import Form, FormAnswer, FormResponse
 from app.invitedGuest.models import InvitedGuest
 from app.users.models import AppUser
-from app.utils.seed_agent import ACCOUNTS, EVENT_KEY
+from app.utils.seed_agent import ACCOUNTS, EVENT_KEY, STAFF_ROLES
 from app.utils.testing import ApiTestCase
 
 
@@ -53,7 +53,9 @@ class SeedAgentCommandTest(ApiTestCase):
             self.assertEqual(user.organisation_id, self.org_id)
 
         roles = {(r.user_id, r.role) for r in EventRole.query.filter_by(event_id=event.id)}
-        self.assertEqual(roles, {(users['event-admin'].id, 'admin'), (users['reviewer'].id, 'reviewer')})
+        self.assertEqual(roles, {(users['event-admin'].id, 'admin')} | {(users[role].id, role) for role in STAFF_ROLES})
+        group_role = EventGroupRole.query.filter_by(event_group_id=event.event_group_id).one()
+        self.assertEqual((group_role.user_id, group_role.role), (users['event-creator'].id, EVENT_CREATOR_ROLE))
         self.assertEqual(InvitedGuest.query.filter_by(event_id=event.id).one().user_id, users['guest'].id)
 
         app_form = Form.query.filter_by(event_id=event.id, form_type='application').one()

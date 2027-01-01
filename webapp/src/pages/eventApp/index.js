@@ -1,4 +1,3 @@
-export { default as EventAppHome } from './EventAppHome';
 export { default as EventAppProgramme } from './EventAppProgramme';
 export { default as ProgrammeEditor } from './ProgrammeEditor';
 export { default as EventAppAnnouncements, AnnouncementDetail } from './EventAppAnnouncements';
@@ -16,5 +15,4 @@ export { default as DiscussionSpaces } from './DiscussionSpaces';
 export { default as DiscussionBoard } from './DiscussionBoard';
 export { default as DiscussionThread } from './DiscussionThread';
 export { default as NewDiscussionThread } from './NewDiscussionThread';
-export { default as DiscussionReportsAdmin } from './DiscussionReportsAdmin';
-export { default as ProfileReportsAdmin } from './ProfileReportsAdmin';
+export { default as CommunityReports } from './CommunityReports';

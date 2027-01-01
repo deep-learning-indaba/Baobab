@@ -282,7 +282,7 @@ class AnnouncementsAdmin extends Component {
 
     return (
       <div className="w-full max-w-5xl mx-auto pt-6 space-y-6">
-        <h1 className="font-heading text-2xl font-bold text-foreground text-left">{t('Announcements Admin')}</h1>
+        <h1 className="font-heading text-2xl font-bold text-foreground text-left">{t('Announcements')}</h1>
 
         {/* Tabs */}
         <div className="flex gap-2 border-b border-border">

@@ -79,7 +79,10 @@ class EventRoleAdminComponent extends Component {
 
         return (
         <div className="w-full pt-6 text-left space-y-8">
-            <h1 className="font-heading text-2xl font-bold text-foreground mb-6">{this.props.t("Event Role Admin")}</h1>
+            <div className="mb-6">
+                <h1 className="font-heading text-2xl font-bold text-foreground mb-1">{this.props.t("Access")}</h1>
+                <p className="text-sm text-muted-foreground">{this.props.t("Who can manage, review or help run this event in Baobab.")}</p>
+            </div>
             
             <div className="bg-white rounded-2xl shadow-sm border border-border p-6 space-y-6">
                 <div className="border-b border-border/50 pb-4">

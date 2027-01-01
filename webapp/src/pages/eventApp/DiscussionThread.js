@@ -14,7 +14,7 @@ function MessageCard(props) {
   var msg = props.msg, t = props.t, timezone = props.timezone;
   var onEdit = props.onEdit, onDelete = props.onDelete, onReport = props.onReport;
   var onAddReaction = props.onAddReaction, onRemoveReaction = props.onRemoveReaction;
-  var reported = props.reported;
+  var reported = props.reported, canPost = props.canPost;
 
   var [menuOpen, setMenuOpen] = useState(false);
   var [editing, setEditing] = useState(false);
@@ -51,7 +51,7 @@ function MessageCard(props) {
             {msg.edited_at && <span className="ml-1.5">· {t('edited')}</span>}
           </p>
         </div>
-        {(msg.can_edit || msg.can_delete || !msg.can_edit) && (
+        {(canPost || msg.can_delete) && (
           <div className="relative flex-shrink-0">
             <button
               onClick={function () { setMenuOpen(!menuOpen); }}
@@ -81,7 +81,7 @@ function MessageCard(props) {
                     {t('Delete')}
                   </button>
                 )}
-                {!msg.can_edit && (
+                {canPost && !msg.can_edit && (
                   <button
                     onClick={function () {
                       setMenuOpen(false);
@@ -143,6 +143,7 @@ function MessageCard(props) {
           reactions={msg.reactions} t={t}
           onAdd={function (emoji) { return onAddReaction(msg.id, emoji); }}
           onRemove={function (emoji) { return onRemoveReaction(msg.id, emoji); }}
+          readOnly={!canPost}
         />
       )}
     </div>
@@ -150,7 +151,8 @@ function MessageCard(props) {
 }
 
 function DiscussionThread(props) {
-  var event = props.event, history = props.history;
+  // Moderators who aren't confirmed guests can read and moderate, but not take part.
+  var event = props.event, history = props.history, canPost = props.canPost;
   var threadId = props.match && props.match.params && props.match.params.threadId;
   var { t } = useTranslation();
   var eventId = event && event.id;
@@ -247,7 +249,7 @@ function DiscussionThread(props) {
 
       <div className="flex items-center justify-between gap-3">
         <h1 className="font-heading text-xl font-bold text-foreground">{thread.subject || t('(no subject)')}</h1>
-        <button
+        {canPost && <button
           onClick={handleSubscriptionToggle}
           disabled={subToggling}
           className={'flex-shrink-0 text-sm font-semibold px-4 py-2 rounded-full border transition-colors disabled:opacity-50 ' +
@@ -255,13 +257,13 @@ function DiscussionThread(props) {
           title={thread.is_subscribed ? t("You'll be notified of new replies") : ''}
         >
           {thread.is_subscribed ? t('Subscribed') : t('Subscribe')}
-        </button>
+        </button>}
       </div>
 
       <div className="space-y-3">
         {root && (
           <MessageCard
-            msg={root} t={t} timezone={timezone}
+            msg={root} t={t} timezone={timezone} canPost={canPost}
             onEdit={handleEdit} onDelete={handleDelete} onReport={handleReport}
             onAddReaction={handleAddReaction} onRemoveReaction={handleRemoveReaction}
             reported={!!reportedIds[root.id]}
@@ -271,7 +273,7 @@ function DiscussionThread(props) {
           return (
             <MessageCard
               key={msg.id}
-              msg={msg} t={t} timezone={timezone}
+              msg={msg} t={t} timezone={timezone} canPost={canPost}
               onEdit={handleEdit} onDelete={handleDelete} onReport={handleReport}
               onAddReaction={handleAddReaction} onRemoveReaction={handleRemoveReaction}
               reported={!!reportedIds[msg.id]}
@@ -280,7 +282,7 @@ function DiscussionThread(props) {
         })}
       </div>
 
-      <div className="bg-white rounded-2xl border border-border shadow-sm p-4 space-y-2">
+      {canPost && <div className="bg-white rounded-2xl border border-border shadow-sm p-4 space-y-2">
         <textarea
           className="w-full border border-border rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-primary/30"
           rows={3}
@@ -302,7 +304,7 @@ function DiscussionThread(props) {
             {sending ? t('Sending...') : t('Send')}
           </button>
         </div>
-      </div>
+      </div>}
     </div>
   );
 }

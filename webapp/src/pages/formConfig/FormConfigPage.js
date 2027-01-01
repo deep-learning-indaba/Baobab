@@ -3,6 +3,7 @@ import { withTranslation } from "react-i18next";
 import { Link } from "react-router-dom";
 import { formConfigService } from "../../services/formConfig/formConfig.service";
 import FormTypeCard from "./components/FormTypeCard";
+import FormLinks from "./components/FormLinks";
 import GenericFormsList from "./components/GenericFormsList";
 import SurveyFormConfig from "./components/SurveyFormConfig";
 import { ConfirmModal } from "../../components/Modal";
@@ -57,9 +58,8 @@ class FormConfigPage extends Component {
 
     handleSwitchSystem = () => {
         var event = this.props.event;
-        var usesNewForms = !this.state.config.uses_new_forms;
         this.setState({ confirmSwitchVisible: false, switching: true, createError: null });
-        formConfigService.setUsesNewForms(event.id, usesNewForms).then(function(result) {
+        formConfigService.setUsesNewForms(event.id, true).then(function(result) {
             this.setState({ switching: false });
             if (result.error) {
                 this.setState({ createError: result.error });
@@ -73,20 +73,17 @@ class FormConfigPage extends Component {
 
     renderSystemSwitch() {
         var t = this.props.t;
-        var usesNewForms = this.state.config.uses_new_forms;
         return (
             <div className="bg-white rounded-2xl shadow-sm border border-border p-6 flex flex-col md:flex-row md:items-center gap-4">
                 <div className="flex-1 space-y-1">
                     <div className="flex items-center gap-2">
                         <h2 className="text-base font-bold text-foreground">{t('Form system')}</h2>
-                        <span className={"inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold border " + (usesNewForms ? "bg-green-50 text-green-700 border-green-200" : "bg-amber-50 text-amber-700 border-amber-200")}>
-                            {usesNewForms ? t('New System') : t('Legacy System')}
+                        <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold border bg-amber-50 text-amber-700 border-amber-200">
+                            {t('Legacy System')}
                         </span>
                     </div>
                     <p className="text-sm text-muted-foreground">
-                        {usesNewForms
-                            ? t('Applications, reviews and registrations for this event use the new form system.')
-                            : t('Applications, reviews and registrations for this event use the legacy forms.')}
+                        {t('Applications, reviews and registrations for this event use the legacy forms.')}
                     </p>
                 </div>
                 <button
@@ -95,7 +92,7 @@ class FormConfigPage extends Component {
                     onClick={function() { this.setState({ confirmSwitchVisible: true }); }.bind(this)}
                     disabled={this.state.switching}
                 >
-                    {usesNewForms ? t('Switch to legacy forms') : t('Switch to new forms')}
+                    {t('Switch to new forms')}
                 </button>
                 <ConfirmModal
                     visible={this.state.confirmSwitchVisible}
@@ -105,9 +102,10 @@ class FormConfigPage extends Component {
                     cancelText={t('Cancel')}
                 >
                     <p className="font-semibold mb-2">
-                        {usesNewForms ? t('Switch this event to legacy forms?') : t('Switch this event to new forms?')}
+                        {t('Switch this event to new forms?')}
                     </p>
                     <p>{t('Applicants, reviewers and organisers will immediately start using the other system. Responses already collected in this system are kept, but are not visible while the event uses the other one.')}</p>
+                    <p className="mt-2">{t('You cannot switch back to the legacy forms here.')}</p>
                 </ConfirmModal>
             </div>
         );
@@ -144,13 +142,13 @@ class FormConfigPage extends Component {
         return (
             <div className="w-full max-w-5xl mx-auto pt-6 text-left space-y-6">
                 <div>
-                    <h1 className="font-heading text-2xl font-bold text-foreground mb-1">{t('Form Configuration')}</h1>
+                    <h1 className="font-heading text-2xl font-bold text-foreground mb-1">{t('Forms')}</h1>
                     <p className="text-sm text-muted-foreground">
-                        {t('Manage which form system is used for each form type for this event.')}
+                        {t('Edit and preview the forms of this event, and view and export their responses.')}
                     </p>
                 </div>
 
-                {config && this.renderSystemSwitch()}
+                {config && !config.uses_new_forms && this.renderSystemSwitch()}
 
                 {createError && (
                     <div className="bg-error/10 text-error border border-error/20 p-4 rounded-xl text-sm flex justify-between items-center w-full" role="alert">
@@ -238,6 +236,7 @@ class FormConfigPage extends Component {
                                                     >
                                                         {t('Edit')}
                                                     </Link>
+                                                    <FormLinks eventKey={eventKey} formId={stage.form_id} className="ml-2" />
                                                 </td>
                                             </tr>
                                         );

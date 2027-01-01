@@ -55,7 +55,7 @@ function DiscussionBoard(props) {
             </div>
           )}
         </div>
-        {space && !space.is_archived && (
+        {props.canPost && space && !space.is_archived && (
           <button
             onClick={function () { history.push('/' + eventKey + '/event-app/discussion/space/' + spaceId + '/new'); }}
             className="bg-primary text-primary-foreground text-sm font-semibold px-4 py-2 rounded-full">
