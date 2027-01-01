@@ -131,14 +131,14 @@ class GuestRegistrationApi(restful.Resource):
                 user_id=user_id,
                 confirmed=True,
                 created_at=date.today(),
-                confirmation_email_sent_at=date.today()  # None
+                confirmation_email_sent_at=None
             )
 
             db.session.add(registration)
-            db.session.commit()
+            db.session.flush()
 
             event = event_repository.get_by_id(registration_form.event_id)
-            accept_on_registration(user_id, event.id)
+            accept_on_registration(user_id, event.id, commit=False)
             for answer_args in args['answers']:
                 if db.session.query(RegistrationQuestion).filter(
                         RegistrationQuestion.id == answer_args['registration_question_id']).first():
@@ -147,7 +147,7 @@ class GuestRegistrationApi(restful.Resource):
                                                      value=answer_args['value'], is_active=True,
                                                      created_on=datetime.now())
                     db.session.add(answer)
-            db.session.commit()
+            db.session.flush()
 
             registration_answers = db.session.query(GuestRegistrationAnswer).filter(
                 GuestRegistrationAnswer.guest_registration_id == registration.id,
@@ -155,16 +155,18 @@ class GuestRegistrationApi(restful.Resource):
             registration_questions = db.session.query(RegistrationQuestion).filter(
                 RegistrationQuestion.registration_form_id == args['registration_form_id']).all()
 
-            email_sent = self.send_confirmation(current_user, registration_questions, registration_answers, event)
+            email_sent = self.send_confirmation(current_user, registration_questions, registration_answers, event, commit=False)
             if email_sent:
                 registration.confirmation_email_sent_at = date.today()
-                db.session.commit()
+            db.session.commit()
 
             return registration, 201  # 201 is 'CREATED' status code
         except SQLAlchemyError as e:
+            db.session.rollback()
             LOGGER.error("Database error encountered: {}".format(e))
             return errors.DB_NOT_AVAILABLE
         except Exception as e:
+            db.session.rollback()
             LOGGER.error("Encountered unknown error: {}".format(traceback.format_exc()))
             return errors.DB_NOT_AVAILABLE
 
@@ -189,7 +191,6 @@ class GuestRegistrationApi(restful.Resource):
             if not invited_guest_repository.get_active_for_event_and_user(target_form.event_id, user_id):
                 return errors.INVITED_GUEST_NOT_FOUND
             registration.registration_form_id = args['registration_form_id']
-            db.session.commit()
 
             for answer_args in args['answers']:
                 answer = db.session.query(GuestRegistrationAnswer).filter(
@@ -216,7 +217,7 @@ class GuestRegistrationApi(restful.Resource):
                                                      created_on=datetime.now())
 
                     db.session.add(answer)
-            db.session.commit()
+            db.session.flush()
 
             current_user = user_repository.get_by_id(user_id)
 
@@ -232,16 +233,17 @@ class GuestRegistrationApi(restful.Resource):
 
             event = event_repository.get_by_id(registration_form.event_id)
 
-            email_sent = self.send_confirmation(current_user, registration_questions, registration_answers, event)
+            email_sent = self.send_confirmation(current_user, registration_questions, registration_answers, event, commit=False)
             if email_sent:
                 registration.confirmation_email_sent_at = date.today()
-                db.session.commit()
+            db.session.commit()
 
             return 200
         except Exception as e:
+            db.session.rollback()
             return 'Could not access DB', 400
 
-    def send_confirmation(self, user, questions, answers, event):
+    def send_confirmation(self, user, questions, answers, event, commit=True):
         if answers is None:
             LOGGER.warn(
                 'Found no answers associated with response with id {response_id}'.format(response_id=user.id))
@@ -256,13 +258,21 @@ class GuestRegistrationApi(restful.Resource):
                         pairs.append({'question': question.headline,
                                       'answer': _get_answer_value(answer, question)})
 
-            queue_email('guest-registration-confirmation', user, event=event,
-                        context={'registration': {'confirmed': True, 'answers': pairs}})
-            db.session.commit()
+            if commit:
+                queue_email('guest-registration-confirmation', user, event=event,
+                            context={'registration': {'confirmed': True, 'answers': pairs}})
+                db.session.commit()
+            else:
+                with db.session.begin_nested():
+                    queue_email('guest-registration-confirmation', user, event=event,
+                                context={'registration': {'confirmed': True, 'answers': pairs}})
+                    db.session.flush()
 
             return True
 
-        except:
+        except Exception:
+            if commit:
+                db.session.rollback()
             LOGGER.error('Could not send confirmation email for response with id : {response_id}'.format(
                 response_id=user.id))
             return False

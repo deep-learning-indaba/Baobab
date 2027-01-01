@@ -15,11 +15,16 @@ class ApplicationFormRepository():
             .filter_by(event_id=event_id)\
             .first()
 
-    def add(obj):
+    @staticmethod
+    def add(obj, commit=True):
         db.session.add(obj)
-        db.session.commit()
+        if commit:
+            db.session.commit()
+        else:
+            db.session.flush()
         return obj
-    
+
+    @staticmethod
     def save():
         db.session.commit()
 
@@ -33,7 +38,7 @@ class ApplicationFormRepository():
                     .all())
 
     @staticmethod
-    def delete_question(question_to_delete: Question):
+    def delete_question(question_to_delete: Question, commit=True):
         # Remove any dependencies
         for question in question_to_delete.application_form.questions:
             if question.depends_on_question_id == question_to_delete.id:
@@ -42,19 +47,25 @@ class ApplicationFormRepository():
             if section.depends_on_question_id == question_to_delete.id:
                 section.depends_on_question_id = None
 
-        db.session.commit()
-        
+        db.session.flush()
+
         # Delete question and translations
         db.session.query(QuestionTranslation).filter_by(question_id=question_to_delete.id).delete()
         db.session.query(Question).filter_by(id=question_to_delete.id).delete()
-        db.session.commit()
+        if commit:
+            db.session.commit()
+        else:
+            db.session.flush()
 
     @staticmethod
-    def delete_section(section):
+    def delete_section(section, commit=True):
         db.session.query(SectionTranslation).filter_by(section_id=section.id).delete()
 
         for question in db.session.query(Question).filter_by(section_id=section.id).all():
-            ApplicationFormRepository.delete_question(question)
+            ApplicationFormRepository.delete_question(question, commit=False)
 
         db.session.query(Section).filter_by(id=section.id).delete()
-        db.session.commit()
+        if commit:
+            db.session.commit()
+        else:
+            db.session.flush()

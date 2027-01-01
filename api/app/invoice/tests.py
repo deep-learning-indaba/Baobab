@@ -6,7 +6,7 @@ import warnings
 import os
 
 from app import db
-from app.invoice.models import PaymentStatus, InvoicePaymentStatus, StripeWebhookEvent
+from app.invoice.models import Invoice, PaymentStatus, InvoicePaymentStatus, StripeWebhookEvent
 from app.invoice.repository import InvoiceRepository as invoice_repository
 from app.utils.auth import sign_payload
 from app.utils.testing import ApiTestCase
@@ -546,6 +546,108 @@ class InvoiceAdminApiTest(BaseInvoiceApiTest):
         self.assertEqual(response.status_code, 400)
         self.assertEqual(data["message"], "Cannot cancel an invoice that's already been paid.")
 
+    def test_issue_invoices_batch_rolls_back_all_on_second_failure(self):
+        fee = self.add_event_fee(self.event_id, self.treasurer_id, amount=100.00)
+        fee_id = fee.id
+        other_applicant = self.add_user("second_applicant@user.com")
+        offer1 = self.add_offer(self.applicant_id, self.event_id, payment_required=True)
+        offer2 = self.add_offer(other_applicant.id, self.event_id, payment_required=True)
+        offer1_id, offer2_id = offer1.id, offer2.id
+
+        from app.invoice import generator as invoice_generator
+        real_from_invoice_model = invoice_generator.from_invoice_model
+        calls = {'n': 0}
+
+        def fail_on_second(invoice, org):
+            calls['n'] += 1
+            if calls['n'] == 2:
+                raise RuntimeError('generator failed on second invoice')
+            return real_from_invoice_model(invoice, org)
+
+        due_date = (datetime.utcnow() + timedelta(days=10)).strftime('%Y-%m-%dT%H:%M:%SZ')
+        header = self.get_auth_header_for(self.treasurer_email)
+        with patch('app.invoice.service.generator.from_invoice_model', side_effect=fail_on_second):
+            with self.assertRaises(RuntimeError):
+                self.app.post(
+                    self.url,
+                    headers=header,
+                    data=json.dumps({
+                        'event_id': self.event_id,
+                        'due_date': due_date,
+                        'offer_ids': [offer1_id, offer2_id],
+                        'event_fee_ids': [fee_id],
+                    }),
+                    content_type='application/json',
+                )
+        self.assertEqual(db.session.query(Invoice).count(), 0)
+
+    def test_zero_fee_invoice_email_renders_invoice_number_and_paid_status(self):
+        from app.outbox.models import OutboxMessage
+
+        self.add_email_template(
+            'invoice',
+            template='Invoice={{ offer.invoice_number }} Paid={{ offer.is_paid }}',
+            event_id=self.event_id,
+        )
+        fee = self.add_event_fee(self.event_id, self.treasurer_id, amount=0.00)
+        fee_id = fee.id
+        offer = self.add_offer(self.applicant_id, self.event_id, payment_required=True)
+        offer_id = offer.id
+
+        due_date = (datetime.utcnow() + timedelta(days=10)).strftime('%Y-%m-%dT%H:%M:%SZ')
+        header = self.get_auth_header_for(self.treasurer_email)
+        response = self.app.post(
+            self.url,
+            headers=header,
+            data=json.dumps({
+                'event_id': self.event_id,
+                'due_date': due_date,
+                'offer_ids': [offer_id],
+                'event_fee_ids': [fee_id],
+            }),
+            content_type='application/json',
+        )
+        self.assertEqual(response.status_code, 201)
+        invoice = db.session.query(Invoice).one()
+        email = db.session.query(OutboxMessage).filter_by(template_key='invoice').one()
+        self.assertIn(f'Invoice={invoice.invoice_number}', email.body_text)
+        self.assertIn('Paid=true', email.body_text)
+
+    def test_mark_as_paid_refreshes_offer_is_paid_in_email(self):
+        from app.outbox.models import OutboxMessage
+
+        self.add_email_template(
+            'offer-paid',
+            template='Paid={{ offer.is_paid }}',
+            event_id=self.event_id,
+        )
+        offer = self.add_offer(self.applicant_id, self.event_id, payment_required=True)
+        offer_id = offer.id
+        invoice = self.add_invoice(
+            self.treasurer_id,
+            self.applicant_id,
+            self.get_default_line_items(),
+            self.applicant_email,
+        )
+        invoice.link_offer(offer_id)
+        db.session.commit()
+        invoice_id = invoice.id
+
+        header = self.get_auth_header_for(self.treasurer_email)
+        response = self.app.put(
+            self.url,
+            headers=header,
+            data=json.dumps({
+                'event_id': self.event_id,
+                'invoice_id': invoice_id,
+                'action': 'mark_as_paid',
+            }),
+            content_type='application/json',
+        )
+        self.assertEqual(response.status_code, 200)
+        email = db.session.query(OutboxMessage).filter_by(template_key='offer-paid').one()
+        self.assertIn('Paid=true', email.body_text)
+
 class PaymentsApiTest(BaseInvoiceApiTest):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
@@ -831,6 +933,41 @@ class PaymentsWebhookRobustnessTest(BaseInvoiceApiTest):
 
         self.assertEqual(response.status_code, 200)
         self.assertEqual(db.session.query(StripeWebhookEvent).count(), 0)
+
+    def test_webhook_commits_payment_marker_and_confirmation_email_atomically(self):
+        from app.outbox.models import OutboxMessage
+
+        self.add_email_template(
+            'offer-paid',
+            template='Paid={{ offer.is_paid }}',
+            event_id=self.event_id,
+        )
+        offer = self.add_offer(self.applicant_id, self.event_id, payment_required=True)
+        invoice = self.add_invoice(
+            self.treasurer_id,
+            self.applicant_id,
+            self.get_default_line_items(),
+            self.applicant_email,
+        )
+        invoice.link_offer(offer.id)
+        invoice.add_payment_intent(self.payment_intent)
+        db.session.commit()
+        invoice_id = invoice.id
+
+        with patch('app.invoice.api.db.session.commit', side_effect=RuntimeError('db commit failed')):
+            with self.assertRaises(RuntimeError):
+                self.post_event(self.data)
+
+        self.assertEqual(db.session.query(StripeWebhookEvent).count(), 0)
+        self.assertEqual(self.current_status(invoice_id), PaymentStatus.UNPAID.value)
+        self.assertEqual(db.session.query(OutboxMessage).filter_by(template_key='offer-paid').count(), 0)
+
+        retry_response = self.post_event(self.data)
+        self.assertEqual(retry_response.status_code, 200)
+        self.assertEqual(db.session.query(StripeWebhookEvent).count(), 1)
+        self.assertEqual(self.current_status(invoice_id), PaymentStatus.PAID.value)
+        email = db.session.query(OutboxMessage).filter_by(template_key='offer-paid').one()
+        self.assertIn('Paid=true', email.body_text)
 
     def test_canceled_event_marks_invoice_failed(self):
         invoice_id = self.add_invoice_with_payment_intent()

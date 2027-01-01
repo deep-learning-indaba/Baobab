@@ -206,7 +206,7 @@ class SessionListAPI(restful.Resource):
             if lang and title:
                 session.translations.append(SessionTranslation(None, lang, title, desc))
 
-        ProgrammeRepository.create_session(session)
+        ProgrammeRepository.create_session(session, commit=False)
 
         for speaker_id in (body.get('speaker_ids') or []):
             spk = ProgrammeRepository.get_speaker(speaker_id)

@@ -833,6 +833,17 @@ class DiscussionApiTest(ApiTestCase):
         self.assertEqual(summary['reaction_count'], 0)
         self.assertEqual(summary['top_reactions'], [])
 
+    def test_discussion_thread_post_rolls_back_when_mark_read_fails(self):
+        with patch(
+            'app.discussion.api.repo.mark_read',
+            side_effect=RuntimeError('mark_read failed'),
+        ):
+            with self.assertRaises(RuntimeError):
+                self._create_thread(self.g1_header, subject='Atomic Thread', body='Hello world')
+        self.assertEqual(db.session.query(DiscussionThread).count(), 0)
+        self.assertEqual(db.session.query(DiscussionMessage).count(), 0)
+        self.assertEqual(db.session.query(DiscussionSubscription).count(), 0)
+
     # ---------- helpers ----------
 
     def _create_thread_ids(self, header, space_id=None):

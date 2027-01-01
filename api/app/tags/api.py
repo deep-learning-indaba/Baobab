@@ -103,9 +103,9 @@ class TagAPI(restful.Resource):
             else:
                 tag.translations.append(TagTranslation(tag.id, language, name, description))
 
-        for translation in tag.translations:
+        for translation in list(tag.translations):
             if translation.language not in name_translations:
-                tag_repository.delete_translation(translation.id)
+                tag_repository.delete_translation(translation.id, commit=False)
 
         tag_repository.commit()
 

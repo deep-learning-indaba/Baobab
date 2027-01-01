@@ -178,7 +178,6 @@ class AttendanceAPI(AttendanceMixin, restful.Resource):
         attendance = attendance_repository.get_or_create(event_id, user_id, registration_user_id)
         attendance.sign_indemnity()
         attendance.confirm()
-        attendance_repository.save()
 
         # Keep the Checkin table (which drives "already checked in" detection,
         # the guest list's Checked In status, and badge-export bookkeeping) in
@@ -189,7 +188,7 @@ class AttendanceAPI(AttendanceMixin, restful.Resource):
         else:
             day = None
         if not checkin_repository.is_checked_in(event_id, user_id, day):
-            checkin_repository.create(event_id, user_id, registration_user_id, 'manual', day)
+            checkin_repository.create(event_id, user_id, registration_user_id, 'manual', day, commit=False)
 
         queue_email('attendance-confirmation', user, event=event)
         db.session.commit()
@@ -225,7 +224,7 @@ class AttendanceAPI(AttendanceMixin, restful.Resource):
         # indemnity_signed record physical facts (a badge was printed, a
         # form was signed) that don't stop being true just because someone
         # undoes a check-in.
-        checkin_repository.delete_for_event_user(event_id, user_id)
+        checkin_repository.delete_for_event_user(event_id, user_id, commit=False)
         attendance.unconfirm()
         attendance_repository.save()
 
@@ -283,14 +282,11 @@ class IndemnityAPI(restful.Resource):
         attendance.sign_indemnity()
         LOGGER.info(f"Signed indemnity on attendance record")
 
-        attendance_repository.save()
-        LOGGER.info(f"Saved")
-
         queue_email('indemnity-signed', user, event=event, context={
             'indemnity': indemnity.indemnity_form.format(attendee_name=user.full_name),
         })
         db.session.commit()
-        LOGGER.info(f"Emailed")
+        LOGGER.info(f"Saved and emailed")
 
         return {
             'indemnity_form': indemnity.indemnity_form.format(attendee_name=user.full_name),
@@ -514,7 +510,7 @@ class CheckinAPI(restful.Resource):
                 'tags': get_checkin_tag_names(event_id, target_user_id),
             }, 200
 
-        checkin = checkin_repository.create(event_id, target_user_id, by_user_id, method, day)
+        checkin = checkin_repository.create(event_id, target_user_id, by_user_id, method, day, commit=False)
 
         attendance = attendance_repository.get_or_create(event_id, target_user_id, current_user_id)
         if args['indemnity_signed']:
@@ -522,13 +518,12 @@ class CheckinAPI(restful.Resource):
         is_first_checkin = not attendance.confirmed
         if not attendance.confirmed:
             attendance.confirm()
-        attendance_repository.save()
 
         user = user_repository.get_by_id(target_user_id)
 
         if is_first_checkin:
             queue_email('attendance-confirmation', user, event=event)
-            db.session.commit()
+        db.session.commit()
 
         return {
             'checked_in': True,
@@ -559,11 +554,14 @@ class BadgeExportAPI(restful.Resource):
 
         guests = attendance_repository.get_all_guests_for_event(event_id)
         host = get_baobab_host()
+        tokens_by_user = qr_token_repository.get_or_create_many(
+            event_id, [row.AppUser.id for row in guests]
+        )
 
         result = []
         for row in guests:
             user = row.AppUser
-            token = qr_token_repository.get_or_create(event_id, user.id)
+            token = tokens_by_user[user.id]
             qr_url = '{}/{}/connect?t={}'.format(host, event.key, token.token)
             invited_guest = attendance_repository.get_invited_guest(event_id, user.id)
             role = invited_guest.role if invited_guest else 'General Attendee'

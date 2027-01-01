@@ -33,7 +33,7 @@ class AnnouncementRepository:
 
     @staticmethod
     def create(event_id, user_id, expiry_at, translations, critical=None,
-               target_audience=None, tag_id=None):
+               target_audience=None, tag_id=None, commit=True):
         ann = Announcement(
             event_id=event_id,
             created_by_user_id=user_id,
@@ -55,7 +55,10 @@ class AnnouncementRepository:
             )
             db.session.add(t)
 
-        db.session.commit()
+        if commit:
+            db.session.commit()
+        else:
+            db.session.flush()
         return ann
 
     @staticmethod

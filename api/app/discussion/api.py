@@ -151,9 +151,14 @@ def _notify_subscribers(thread, event, actor_user_id, actor_name):
                 'body': '{} replied'.format(actor_name),
                 'url': url,
                 'tag': 'discussion-{}'.format(thread.id),  # coalesces multiple replies on one thread
-            })
+            }, commit=False)
         except Exception as e:  # noqa: BLE001
             LOGGER.warning('discussion push failed for user %s (thread %s): %s', uid, thread.id, e)
+    try:
+        db.session.commit()
+    except Exception as e:  # noqa: BLE001
+        db.session.rollback()
+        LOGGER.warning('Failed to commit pruned push subscriptions for thread %s: %s', thread.id, e)
 
 
 def _rate_limited(user_id, event_id):
@@ -338,12 +343,14 @@ class DiscussionThreadListAPI(restful.Resource):
         if _rate_limited(user_id, event_id):
             return errors.TOO_MANY_REQUESTS
 
-        thread, root = repo.create_thread(event_id, space_id, user_id, subject, body_markdown)
+        thread, root = repo.create_thread(event_id, space_id, user_id, subject, body_markdown, commit=False)
         if space.subscribe_on_reply:
-            repo.auto_subscribe(thread.id, user_id)
-        repo.mark_read(thread.id, user_id)  # the author has necessarily "seen" their own post
-        _emit(event, user_id, 'thread_created', {'thread_id': thread.id})
-        return {'thread_id': thread.id, 'message_id': root.id}, 201
+            repo.auto_subscribe(thread.id, user_id, commit=False)
+        repo.mark_read(thread.id, user_id, commit=False)  # the author has necessarily "seen" their own post
+        db.session.commit()
+        thread_id, root_id = thread.id, root.id
+        _emit(event, user_id, 'thread_created', {'thread_id': thread_id})
+        return {'thread_id': thread_id, 'message_id': root_id}, 201
 
 
 # ---------------- Thread detail + reply ----------------
@@ -404,17 +411,19 @@ class DiscussionReplyAPI(restful.Resource):
         if _rate_limited(user_id, event_id):
             return errors.TOO_MANY_REQUESTS
 
-        reply = repo.create_reply(thread, user_id, body_markdown)
+        reply = repo.create_reply(thread, user_id, body_markdown, commit=False)
         space = repo.get_space(thread.space_id)
         if space.subscribe_on_reply:
-            repo.auto_subscribe(thread.id, user_id)
-        repo.mark_read(thread.id, user_id)  # replying bumps last_activity_at; don't self-mark unread
+            repo.auto_subscribe(thread.id, user_id, commit=False)
+        repo.mark_read(thread.id, user_id, commit=False)  # replying bumps last_activity_at; don't self-mark unread
+        db.session.commit()
+        reply_id = reply.id
 
         actor = user_repository.get_by_id(user_id)
         actor_name = '{} {}'.format(actor.firstname, actor.lastname) if actor else 'Someone'
         _notify_subscribers(thread, event, user_id, actor_name)
         _emit(event, user_id, 'reply_posted', {'thread_id': thread.id})
-        return {'message_id': reply.id}, 201
+        return {'message_id': reply_id}, 201
 
 
 # ---------------- Edit / delete a message ----------------

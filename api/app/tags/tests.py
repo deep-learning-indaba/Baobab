@@ -1,4 +1,5 @@
 import json
+from unittest import mock
 from app.utils.testing import ApiTestCase
 from app.tags.models import Tag, TagTranslation
 from app import db
@@ -253,3 +254,30 @@ class ReviewsApiTest(ApiTestCase):
         self.assertEqual(data[0]['tag_type'], 'REGISTRATION')
         self.assertEqual(data[0]['name'], 'English Tag 1 Event 2')
         self.assertEqual(data[0]['description'], 'English Tag 1 Event 2 Description')
+
+    def test_tag_put_rolls_back_when_commit_fails(self):
+        self.seed_static_data()
+        tag_id = 1
+        payload = {
+            'id': tag_id,
+            'event_id': 1,
+            'tag_type': 'RESPONSE',
+            'active': True,
+            'name': {'en': 'English Tag 1 Updated'},
+            'description': {'en': 'English Tag 1 Updated Description'},
+        }
+        with mock.patch('app.tags.api.tag_repository.commit', side_effect=RuntimeError('commit failed')):
+            with self.assertRaises(RuntimeError):
+                self.app.put(
+                    '/api/v1/tag',
+                    data=json.dumps(payload),
+                    content_type='application/json',
+                    headers=self.user1_headers,
+                )
+        langs = {
+            t.language
+            for t in db.session.query(TagTranslation).filter_by(tag_id=tag_id).all()
+        }
+        self.assertEqual(langs, {'en', 'fr'})
+        en_trans = db.session.query(TagTranslation).filter_by(tag_id=tag_id, language='en').first()
+        self.assertEqual(en_trans.name, 'English Tag 1 Event 1')

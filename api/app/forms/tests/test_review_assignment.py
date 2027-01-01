@@ -1,6 +1,8 @@
 """Tests for FormReviewAssignmentAPI - review assignment via FormResponse."""
 import json
+from unittest import mock
 from app import db
+from app.events.models import EventRole
 from app.forms.models import Form, FormSection, FormQuestion, FormResponse, FormAnswer, FormTranslation
 from app.utils.testing import ApiTestCase
 
@@ -345,3 +347,31 @@ class FormReviewAssignmentAPITest(ApiTestCase):
         )
 
         self.assertEqual(response.status_code, 403)
+
+    def test_assign_reviews_rolls_back_when_email_fails(self):
+        self.seed_static_data()
+        review_form_id = self.review_form.id
+        event_id = self.event.id
+        reviewer_id = self.reviewer.id
+
+        with mock.patch('app.forms.api.queue_email', side_effect=RuntimeError('mail down')):
+            response = self.app.post(
+                '/api/v1/forms/{}/review-assignments'.format(review_form_id),
+                headers=self.get_auth_header_for('admin@test.com'),
+                data=json.dumps({
+                    'event_id': event_id,
+                    'reviewer_user_email': 'reviewer@test.com',
+                    'num_reviews': 1,
+                }),
+                content_type='application/json',
+            )
+        self.assertEqual(response.status_code, 500)
+        self.assertEqual(
+            db.session.query(FormResponse).filter_by(form_id=review_form_id).count(),
+            0,
+        )
+        self.assertIsNone(
+            db.session.query(EventRole)
+            .filter_by(user_id=reviewer_id, event_id=event_id, role='reviewer')
+            .first()
+        )

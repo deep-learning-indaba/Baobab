@@ -62,9 +62,11 @@ class OutcomeAPI(restful.Resource):
             return outcome
 
         except SQLAlchemyError as e:
-            LOGGER.error("Database error encountered: {}".format(e))            
+            db.session.rollback()
+            LOGGER.error("Database error encountered: {}".format(e))
             return errors.DB_NOT_AVAILABLE
-        except: 
+        except Exception:
+            db.session.rollback()
             LOGGER.error("Encountered unknown error: {}".format(traceback.format_exc()))
             return errors.DB_NOT_AVAILABLE
 
@@ -103,19 +105,20 @@ class OutcomeAPI(restful.Resource):
                     g.current_user['id'])
 
             outcome_repository.add(outcome)
-            db.session.commit()
 
-            if (status == Status.REJECTED or status == Status.WAITLIST):  # Email will be sent with offer for accepted candidates  
+            if (status == Status.REJECTED or status == Status.WAITLIST):  # Email will be sent with offer for accepted candidates
                 queue_email('outcome-rejected' if status == Status.REJECTED else 'outcome-waitlist',
                             user, event=event)
-                db.session.commit()
 
+            db.session.commit()
             return outcome, 201
 
         except SQLAlchemyError as e:
-            LOGGER.error("Database error encountered: {}".format(e))            
+            db.session.rollback()
+            LOGGER.error("Database error encountered: {}".format(e))
             return errors.DB_NOT_AVAILABLE
-        except: 
+        except Exception:
+            db.session.rollback()
             LOGGER.error("Encountered unknown error: {}".format(traceback.format_exc()))
             return errors.DB_NOT_AVAILABLE
 
@@ -132,9 +135,11 @@ class OutcomeListAPI(restful.Resource):
             outcomes = outcome_repository.get_latest_for_event(event_id)
             return outcomes
         except SQLAlchemyError as e:
-            LOGGER.error("Database error encountered: {}".format(e))            
+            db.session.rollback()
+            LOGGER.error("Database error encountered: {}".format(e))
             return errors.DB_NOT_AVAILABLE
-        except: 
+        except Exception:
+            db.session.rollback()
             LOGGER.error("Encountered unknown error: {}".format(traceback.format_exc()))
             return errors.DB_NOT_AVAILABLE
 

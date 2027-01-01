@@ -225,7 +225,6 @@ def _serialize_review_form(review_form: ReviewForm, language: str) -> Mapping[st
 def _add_reviewer_role(user_id, event_id):
     event_role = EventRole('reviewer', user_id, event_id)
     db.session.add(event_role)
-    db.session.commit()
 
 def _is_visible(answer: Answer, answers: Sequence[Answer], language: str) -> bool:
     section = answer.question.section
@@ -488,7 +487,7 @@ class ReviewResponseAPI(GetReviewResponseMixin, PostReviewResponseMixin, restful
         if review_response is None:
             return REVIEW_RESPONSE_NOT_FOUND
 
-        review_repository.deactivate_review(review_response)
+        review_repository.deactivate_review(review_response, commit=False)
         review_response.review_scores = self.get_review_scores(scores)
         if is_submitted:
             review_response.submit()
@@ -620,12 +619,11 @@ class ReviewAssignmentAPI(GetReviewAssignmentMixin, PostReviewAssignmentMixin, r
                                                       num_reviews_required, filter_tags)
         response_reviewers = [ResponseReviewer(response_id, reviewer_user.id) for response_id in response_ids]
         db.session.add_all(response_reviewers)
-        db.session.commit()
 
         if len(response_ids) > 0:
             queue_email('reviews-assigned', reviewer_user, event=event,
                         context={'reviews': len(response_ids)})
-            db.session.commit()
+        db.session.commit()
         return {'reviews_assigned': len(response_ids)}, 201
 
     @event_admin_required
@@ -669,11 +667,6 @@ class ReviewAssignmentAPI(GetReviewAssignmentMixin, PostReviewAssignmentMixin, r
         response_tag_ids = [rt.tag_id for rt in response.response_tags]
         LOGGER.info(f"Response tag ids: {response_tag_ids}")
         return all(t in response_tag_ids for t in tags)
-
-    def add_reviewer_role(self, user_id, event_id):
-        event_role = EventRole('reviewer', user_id, event_id)
-        db.session.add(event_role)
-        db.session.commit()
 
     def get_eligible_response_ids(self, event_id, reviewer_user_id, num_reviews, reviews_required, tags):
         candidate_responses = review_repository.get_candidate_responses(event_id, reviewer_user_id, reviews_required)
@@ -832,12 +825,11 @@ class ResponseReviewAssignmentAPI(restful.Resource):
 
         response_reviewers = [ResponseReviewer(response_id, reviewer_user.id) for response_id in response_ids]
         db.session.add_all(response_reviewers)
-        db.session.commit()
 
         if len(response_ids) > 0:
             queue_email('reviews-assigned', reviewer_user, event=event,
                         context={'reviews': len(response_ids)})
-            db.session.commit()
+        db.session.commit()
         return {}, 201
 
     @event_admin_required
@@ -1105,11 +1097,13 @@ class ReviewFormDetailAPI(restful.Resource):
         review_config = ReviewConfiguration(num_reviews_required=num_reviews, 
                                             num_optional_reviews=0)
         review_form.review_configuration = review_config
-        review_repository.add_model(review_form)
+        db.session.add(review_form)
+        db.session.flush()
 
         for section_data in sections_data:
             section = ReviewSection(review_form.id, section_data['order'])
-            review_repository.add_model(section)
+            db.session.add(section)
+            db.session.flush()
 
             languages = section_data['name'].keys()
             for language in languages:
@@ -1118,7 +1112,7 @@ class ReviewFormDetailAPI(restful.Resource):
                     language=language,
                     headline=section_data['name'][language],
                     description=section_data['description'][language])
-                review_repository.add_model(section_translation)
+                db.session.add(section_translation)
 
             for question_data in section_data['questions']:
                 question = ReviewQuestion(
@@ -1129,7 +1123,8 @@ class ReviewFormDetailAPI(restful.Resource):
                     order=question_data['order'],
                     weight=question_data['weight'])
                 
-                review_repository.add_model(question)
+                db.session.add(question)
+                db.session.flush()
 
                 languages = question_data['headline'].keys()
                 for language in languages:
@@ -1143,8 +1138,9 @@ class ReviewFormDetailAPI(restful.Resource):
                         validation_regex=question_data["validation_regex"][language], 
                         validation_text=question_data["validation_text"][language])
 
-                    review_repository.add_model(question_translation)
+                    db.session.add(question_translation)
 
+        db.session.commit()
         new_review_form = review_repository.get_review_form_by_id(review_form.id)
         new_review_form.event_id = event_id
 
@@ -1196,21 +1192,24 @@ class ReviewFormDetailAPI(restful.Resource):
 
         # Delete questions in the review form that no longer exist
         all_question_ids = [q["id"] for s in sections_data for q in s["questions"] if "id" in q]
-        for section in review_form.review_sections:
-            for question in section.review_questions:
+        for section in list(review_form.review_sections):
+            for question in list(section.review_questions):
                 if question.id not in all_question_ids:
-                    review_repository.delete_review_question(question)
+                    review_repository.delete_review_question(question, commit=False)
         
         all_section_ids = [s["id"] for s in sections_data if "id" in s]
-        for section in review_form.review_sections:
+        for section in list(review_form.review_sections):
             if section.id not in all_section_ids:
-                review_repository.delete_review_section(section)
+                review_repository.delete_review_section(section, commit=False)
+
+        db.session.expire(review_form, ['review_sections'])
 
         for section_data in sections_data:
             if 'id' in section_data:
                 # If ID is populated, then update the existing section
                 section = next((s for s in review_form.review_sections if s.id == section_data['id']), None)  # type: ReviewSection
                 if not section:
+                    db.session.rollback()
                     return SECTION_NOT_FOUND
 
                 current_translations = section.translations  # type: Sequence[ReviewSectionTranslation]
@@ -1222,7 +1221,8 @@ class ReviewFormDetailAPI(restful.Resource):
             else:
                 # if not populated, then add new section
                 section = ReviewSection(review_form.id, section_data["order"])
-                review_repository.add_model(section)
+                db.session.add(section)
+                db.session.flush()
 
                 languages = section_data['name'].keys()
                 for language in languages:
@@ -1231,12 +1231,13 @@ class ReviewFormDetailAPI(restful.Resource):
                         language, 
                         section_data['name'][language], 
                         section_data['description'][language])
-                    review_repository.add_model(section_translation)
+                    db.session.add(section_translation)
 
             for question_data in section_data["questions"]:
                 if "id" in question_data:
                     current_question = next((q for q in section.review_questions if q.id == question_data['id']), None)  # type: ReviewQuestion
                     if not current_question:
+                        db.session.rollback()
                         return QUESTION_NOT_FOUND
 
                     current_question.question_id = question_data["question_id"] or None
@@ -1262,7 +1263,8 @@ class ReviewFormDetailAPI(restful.Resource):
                         order=question_data["order"],
                         weight=question_data["weight"])
 
-                    review_repository.add_model(question)
+                    db.session.add(question)
+                    db.session.flush()
 
                     for language in question_data['headline'].keys():
                         translation = ReviewQuestionTranslation(
@@ -1275,10 +1277,9 @@ class ReviewFormDetailAPI(restful.Resource):
                             validation_regex=question_data["validation_regex"][language],
                             validation_text=question_data["validation_text"][language])
 
-                        review_repository.add_model(translation)
+                        db.session.add(translation)
 
-
-            db.session.commit()
+        db.session.commit()
 
         review_form = review_repository.get_review_form_by_id(id)
         review_form.event_id = event_id

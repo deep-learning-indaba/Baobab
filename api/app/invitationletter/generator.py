@@ -88,7 +88,8 @@ def _create_drive_service():
 
 def generate(template_path, event_id, work_address, addressed_to, residential_address, passport_name,
              passport_no, passport_issued_by, invitation_letter_sent_at, to_date, from_date, country_of_residence,
-             nationality, date_of_birth, email, user_title, firstname, lastname, bringing_poster, bringing_poster_fr, expiry_date, user):
+             nationality, date_of_birth, email, user_title, firstname, lastname, bringing_poster, bringing_poster_fr, expiry_date, user,
+             commit=True):
 
     check_values(template_path, event_id, work_address, addressed_to, residential_address, passport_name,
         passport_no, passport_issued_by, invitation_letter_sent_at, to_date, from_date, country_of_residence,
@@ -105,60 +106,72 @@ def generate(template_path, event_id, work_address, addressed_to, residential_ad
 
     copied_document = drive_service.files().copy(fileId=document_id, body={'name': f"Copy of {document_id}"}).execute()
     copied_document_id = copied_document.get('id')
-
-    replace_variables = {
-        '%WORK_ADDRESS%': work_address,
-        '%ADDRESSED_TO%': addressed_to,
-        '%RESIDENTIAL_ADDRESS%': residential_address,
-        '%PASSPORT_NAME%': passport_name,
-        '%PASSPORT_NO%': passport_no,
-        '%PASSPORT_ISSUED_BY%': passport_issued_by,
-        '%INVITATION_LETTER_SENT_AT%': invitation_letter_sent_at,
-        '%TO_DATE%': to_date,
-        '%FROM_DATE%': from_date,
-        '%COUNTRY_OF_RESIDENCE%': country_of_residence,
-        '%NATIONALITY%': nationality,
-        '%DATE_OF_BIRTH%': date_of_birth,
-        '%EMAIL%': email,
-        '%USER_TITLE%': user_title,
-        '%FIRSTNAME%': firstname,
-        '%LASTNAME%': lastname,
-        '%BRINGING_POSTER%': bringing_poster,
-        '%BRINGING_POSTER_FR%': bringing_poster_fr,
-        '%EXPIRY_DATE%': expiry_date
-    }
-
-    # Iterate through variables and perform replacements
-    replace_requests = []
-    for key, value in replace_variables.items():
-        replace_requests.append({
-            'replaceAllText': {
-                'containsText': {"text": key, "matchCase": True},
-                "replaceText": value
-            }
-        })
-
-    # Batch update the document with replacements
-    if replace_requests:
-        batch = doc_service.documents().batchUpdate(documentId=copied_document_id, body={'requests': replace_requests}).execute()
-    
-    export_request = drive_service.files().export(fileId=copied_document_id, mimeType='application/pdf').execute()
-    output_file = os.path.join('/tmp', str(uuid.uuid4()) + ".pdf")
-
-    with open(output_file, "wb") as f:
-        f.write(export_request)
+    output_file = None
 
     try:
+        replace_variables = {
+            '%WORK_ADDRESS%': work_address,
+            '%ADDRESSED_TO%': addressed_to,
+            '%RESIDENTIAL_ADDRESS%': residential_address,
+            '%PASSPORT_NAME%': passport_name,
+            '%PASSPORT_NO%': passport_no,
+            '%PASSPORT_ISSUED_BY%': passport_issued_by,
+            '%INVITATION_LETTER_SENT_AT%': invitation_letter_sent_at,
+            '%TO_DATE%': to_date,
+            '%FROM_DATE%': from_date,
+            '%COUNTRY_OF_RESIDENCE%': country_of_residence,
+            '%NATIONALITY%': nationality,
+            '%DATE_OF_BIRTH%': date_of_birth,
+            '%EMAIL%': email,
+            '%USER_TITLE%': user_title,
+            '%FIRSTNAME%': firstname,
+            '%LASTNAME%': lastname,
+            '%BRINGING_POSTER%': bringing_poster,
+            '%BRINGING_POSTER_FR%': bringing_poster_fr,
+            '%EXPIRY_DATE%': expiry_date
+        }
+
+        # Iterate through variables and perform replacements
+        replace_requests = []
+        for key, value in replace_variables.items():
+            replace_requests.append({
+                'replaceAllText': {
+                    'containsText': {"text": key, "matchCase": True},
+                    "replaceText": value
+                }
+            })
+
+        # Batch update the document with replacements
+        if replace_requests:
+            doc_service.documents().batchUpdate(documentId=copied_document_id, body={'requests': replace_requests}).execute()
+
+        export_request = drive_service.files().export(fileId=copied_document_id, mimeType='application/pdf').execute()
+        output_file = os.path.join('/tmp', str(uuid.uuid4()) + ".pdf")
+
+        with open(output_file, "wb") as f:
+            f.write(export_request)
+
         with open(output_file, 'rb') as f:
             attachment = upload_attachment(f.read(), 'InvitationLetter.pdf')
         queue_email('invitation-letter', user, event=event, attachments=[attachment])
-        db.session.commit()
+        if commit:
+            db.session.commit()
 
         LOGGER.debug('successfully sent email...')
         return True
     except ValueError:
+        if commit:
+            db.session.rollback()
         LOGGER.debug('Did not send email...')
         return False
     finally:
-        os.remove(output_file)
-        drive_service.files().delete(fileId=copied_document_id).execute()
+        if output_file and os.path.exists(output_file):
+            try:
+                os.remove(output_file)
+            except OSError as e:
+                LOGGER.warning('Failed to remove temporary invitation letter %s: %s', output_file, e)
+        if copied_document_id:
+            try:
+                drive_service.files().delete(fileId=copied_document_id).execute()
+            except Exception as e:
+                LOGGER.warning('Failed to delete temporary Google Doc %s: %s', copied_document_id, e)

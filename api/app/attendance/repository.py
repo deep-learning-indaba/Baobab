@@ -340,6 +340,29 @@ class QRTokenRepository():
         return token
 
     @staticmethod
+    def get_or_create_many(event_id, user_ids):
+        """Return {user_id: EventQRToken}, creating any missing tokens in one commit."""
+        unique_ids = list(dict.fromkeys(user_ids))
+        if not unique_ids:
+            return {}
+        existing = (
+            db.session.query(EventQRToken)
+            .filter(EventQRToken.event_id == event_id, EventQRToken.user_id.in_(unique_ids))
+            .all()
+        )
+        tokens_by_user = {t.user_id: t for t in existing}
+        created = False
+        for uid in unique_ids:
+            if uid not in tokens_by_user:
+                token = EventQRToken(event_id, uid)
+                db.session.add(token)
+                tokens_by_user[uid] = token
+                created = True
+        if created:
+            db.session.commit()
+        return tokens_by_user
+
+    @staticmethod
     def resolve(token_str):
         return db.session.query(EventQRToken).filter_by(token=token_str).first()
 
@@ -383,11 +406,14 @@ class CheckinRepository():
                 .first())
 
     @staticmethod
-    def create(event_id, user_id, by_user_id, method, day):
+    def create(event_id, user_id, by_user_id, method, day, commit=True):
         c = Checkin(event_id=event_id, user_id=user_id,
                     checked_in_by_user_id=by_user_id, method=method, day=day)
         db.session.add(c)
-        db.session.commit()
+        if commit:
+            db.session.commit()
+        else:
+            db.session.flush()
         return c
 
     @staticmethod
@@ -404,6 +430,7 @@ class CheckinRepository():
         return [(day, count) for day, count in rows if day is not None]
 
     @staticmethod
-    def delete_for_event_user(event_id, user_id):
+    def delete_for_event_user(event_id, user_id, commit=True):
         db.session.query(Checkin).filter_by(event_id=event_id, user_id=user_id).delete()
-        db.session.commit()
+        if commit:
+            db.session.commit()

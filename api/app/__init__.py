@@ -1,4 +1,4 @@
-from flask import Flask, g, request
+from flask import Flask, g, got_request_exception, request
 import flask_restful as restful
 from flask_sqlalchemy import SQLAlchemy
 from flask_bcrypt import Bcrypt
@@ -66,6 +66,15 @@ def is_from_stripe():
 @app.route('/_ah/warmup')
 def appengine_lifecycle():
     return 'OK', 200
+
+
+def _rollback_on_exception(sender, exception, **extra):
+    """Ensure any uncommitted writes or failed statements in the request
+    session are rolled back immediately when a handler raises."""
+    db.session.rollback()
+
+
+got_request_exception.connect(_rollback_on_exception, app)
 
 
 @app.before_request

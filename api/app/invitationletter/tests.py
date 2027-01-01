@@ -334,3 +334,57 @@ class CheckValuesTest(ApiTestCase):
                      nationality='South African', date_of_birth='1990-01-01', email='a@a.com',
                      user_title='', firstname='Some', lastname='Thing', bringing_poster='',
                      bringing_poster_fr='', expiry_date='2030-01-01')
+
+    def test_drive_cleanup_error_does_not_discard_invitation_letter(self):
+        from unittest import mock
+        from app.email_template.service import Attachment
+        from app.outbox.models import OutboxMessage
+
+        user = self.add_user('letter@example.com', 'Jane', 'Doe', 'Dr')
+        event = self.add_event(key='LETTER2026')
+        event_id = event.id
+        user_id = user.id
+
+        mock_doc_service = mock.MagicMock()
+        mock_drive_service = mock.MagicMock()
+        mock_drive_service.files.return_value.copy.return_value.execute.return_value = {'id': 'tmp-doc-1'}
+        mock_drive_service.files.return_value.export.return_value.execute.return_value = b'%PDF-1.4 fake'
+        mock_drive_service.files.return_value.delete.return_value.execute.side_effect = RuntimeError('drive cleanup failed')
+
+        user = db.session.query(AppUser).get(user_id)
+        with mock.patch('app.invitationletter.generator._create_doc_service', return_value=mock_doc_service), \
+             mock.patch('app.invitationletter.generator._create_drive_service', return_value=mock_drive_service), \
+             mock.patch('app.invitationletter.generator.upload_attachment',
+                        return_value=Attachment('blob/letter.pdf', 'InvitationLetter.pdf')):
+            result = generate(
+                template_path='template-id',
+                event_id=event_id,
+                work_address='123 Lab',
+                addressed_to='Embassy',
+                residential_address='456 Home',
+                passport_name='Jane Doe',
+                passport_no='P12345',
+                passport_issued_by='RSA',
+                invitation_letter_sent_at='2026-01-01',
+                to_date='2026-06-10',
+                from_date='2026-06-01',
+                country_of_residence='South Africa',
+                nationality='South African',
+                date_of_birth='1990-01-01',
+                email='letter@example.com',
+                user_title='Dr',
+                firstname='Jane',
+                lastname='Doe',
+                bringing_poster='',
+                bringing_poster_fr='',
+                expiry_date='2030-01-01',
+                user=user,
+                commit=False,
+            )
+            db.session.commit()
+
+        self.assertTrue(result)
+        self.assertEqual(
+            db.session.query(OutboxMessage).filter_by(template_key='invitation-letter').count(),
+            1,
+        )
